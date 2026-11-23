@@ -40,16 +40,16 @@ echo "work files: $WORK"
 if [[ -n "$VERIFY" ]]; then
   # PowerPoint is sandboxed; it reads and writes inside its own container
   BOX="$HOME/Library/Containers/com.microsoft.Powerpoint/Data/Documents/deck-export-check"
+  CHECK="$BOX/deck-export-check"
   mkdir -p "$BOX" "$VERIFY"
-  cp "$OUT" "$BOX/check.pptx"
-  osascript -e "tell application \"Microsoft PowerPoint\"
-open POSIX file \"$BOX/check.pptx\"
-set p to active presentation
-save p in POSIX file \"$BOX/check.pdf\" as save as PDF
-close p saving no
-end tell"
-  pdftoppm -png -r 96 "$BOX/check.pdf" "$WORK/ppt"
-  rm "$BOX/check.pptx" "$BOX/check.pdf"
+  cp "$OUT" "$CHECK.pptx"
+  # ppt_to_pdf.applescript starts PowerPoint first; see the trap note in that file
+  if ! osascript "$HERE/ppt_to_pdf.applescript" "$CHECK.pptx" "$CHECK.pdf"; then
+    rm -f "$CHECK.pptx" "$CHECK.pdf"; rmdir "$BOX" 2>/dev/null
+    echo "PowerPoint step failed. The pptx is fine: $OUT"; exit 1
+  fi
+  pdftoppm -png -r 96 "$CHECK.pdf" "$WORK/ppt"
+  rm -f "$CHECK.pptx" "$CHECK.pdf"
   rmdir "$BOX"
   uv run -q --with pillow python "$HERE/compare.py" "$WORK" "$VERIFY"
   echo "compare images: $VERIFY/cmp-*.png (read them before you deliver)"
