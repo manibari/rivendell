@@ -7,6 +7,10 @@ CLAUDE_DEPLOY_TARGET="$HOME/.claude/skills"
 CODEX_DEPLOY_TARGET="${CODEX_HOME:-$HOME/.codex}/skills"
 DEPLOY_TARGETS="$CLAUDE_DEPLOY_TARGET
 $CODEX_DEPLOY_TARGET"
+# Claude Code subagent definitions (subagents/<name>.md → ~/.claude/agents/<name>.md).
+# Codex has no subagent files, so only the Claude target gets them.
+SUBAGENTS_DIR="$REPO_DIR/subagents"
+SUBAGENT_DEPLOY_TARGET="$HOME/.claude/agents"
 
 # Colors
 RED='\033[0;31m'
@@ -27,8 +31,10 @@ usage() {
 Usage: ./bin/sk <command> [args]
 
 Commands:
-  deploy              Symlink all skills → ~/.claude/skills/ and ~/.codex/skills/
-  undeploy            Remove repo symlinks from ~/.claude/skills/ and ~/.codex/skills/
+  deploy              Symlink all skills → ~/.claude/skills/ and ~/.codex/skills/,
+                      and subagents/*.md → ~/.claude/agents/
+  undeploy            Remove repo symlinks from ~/.claude/skills/, ~/.codex/skills/
+                      and ~/.claude/agents/
   create <cat/name>   Scaffold new skill + auto-deploy (e.g. platform/my-skill)
   rename <old> <new>  Rename a skill: refs checklist (dry-run) / --apply to execute
   import <name>       Import from SkillsMP via agent-skills-cli
@@ -100,6 +106,11 @@ all_skill_dirs() {
   find "$SKILLS_DIR" -name "SKILL.md" -maxdepth 3 -exec dirname {} \; | sort
 }
 
+all_subagent_files() {
+  [ -d "$SUBAGENTS_DIR" ] || return 0
+  find "$SUBAGENTS_DIR" -maxdepth 1 -name "*.md" -type f | sort
+}
+
 deploy_targets() {
   printf '%s\n' "$DEPLOY_TARGETS" | sed '/^$/d'
 }
@@ -110,6 +121,8 @@ deploy_label() {
     echo "claude"
   elif [ "$target" = "$CODEX_DEPLOY_TARGET" ]; then
     echo "codex"
+  elif [ "$target" = "$SUBAGENT_DEPLOY_TARGET" ]; then
+    echo "agents"
   else
     basename "$(dirname "$target")"
   fi
@@ -174,6 +187,16 @@ cmd_deploy() {
   done < <(all_skill_dirs)
   echo -e "\n${GREEN}Deployed $count skill link(s).${NC}"
 
+  local agent_count=0
+  mkdir -p "$SUBAGENT_DEPLOY_TARGET"
+  while IFS= read -r agent_file; do
+    [ -z "$agent_file" ] && continue
+    if link_skill_to_target "$agent_file" "$SUBAGENT_DEPLOY_TARGET"; then
+      agent_count=$((agent_count+1))
+    fi
+  done < <(all_subagent_files)
+  echo -e "${GREEN}Deployed $agent_count subagent link(s).${NC}"
+
   # Install service templates. These are launchd-shaped (com.*.plist) and only
   # meaningful on macOS; linux/WSL agents are generated from agents.json by
   # svc_generate instead, so there is nothing to copy.
@@ -216,6 +239,19 @@ cmd_undeploy() {
     done < <(deploy_targets)
   done < <(all_skill_dirs)
   echo -e "\n${GREEN}Undeployed $count skill link(s).${NC}"
+
+  local agent_count=0
+  while IFS= read -r agent_file; do
+    [ -z "$agent_file" ] && continue
+    local target
+    target="$SUBAGENT_DEPLOY_TARGET/$(basename "$agent_file")"
+    if [ -L "$target" ] && [[ "$(readlink "$target")" == "$REPO_DIR"/* ]]; then
+      rm "$target"
+      echo -e "${GREEN}unlink${NC}  agents/$(basename "$agent_file")"
+      agent_count=$((agent_count+1))
+    fi
+  done < <(all_subagent_files)
+  echo -e "${GREEN}Undeployed $agent_count subagent link(s).${NC}"
 }
 
 cmd_create() {
@@ -2262,6 +2298,28 @@ cmd_maintain() {
       fi
     done
   done < <(deploy_targets)
+
+  # Subagents: link a missing one; keep a regular file (a machine's own copy) and say so.
+  mkdir -p "$SUBAGENT_DEPLOY_TARGET"
+  while IFS= read -r agent_file; do
+    [ -z "$agent_file" ] && continue
+    local agent_target
+    agent_target="$SUBAGENT_DEPLOY_TARGET/$(basename "$agent_file")"
+    if [ ! -L "$agent_target" ] && [ ! -e "$agent_target" ]; then
+      ln -s "$agent_file" "$agent_target"
+      echo -e "  ${GREEN}deployed${NC} agents/$(basename "$agent_file")"
+      deployed=$((deployed+1))
+    elif [ ! -L "$agent_target" ]; then
+      echo -e "  ${YELLOW}local copy${NC} agents/$(basename "$agent_file") (not linked: merge it into subagents/, delete it, run sk deploy)"
+    fi
+  done < <(all_subagent_files)
+  for link in "$SUBAGENT_DEPLOY_TARGET"/*.md; do
+    if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$REPO_DIR"/* ]]; then
+      rm "$link"
+      echo -e "  ${YELLOW}cleaned${NC} agents/$(basename "$link") (dangling)"
+      cleaned=$((cleaned+1))
+    fi
+  done
 
   if [ "$deployed" -eq 0 ] && [ "$cleaned" -eq 0 ]; then
     echo -e "  ${GREEN}All symlinks OK${NC}"

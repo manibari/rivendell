@@ -75,6 +75,7 @@ rivendell/
 │   ├── content/videos/        Notes, transcripts, index, subscriptions
 │   └── entities/kg.py        Entity knowledge API; store in ~/.claude/knowledge/
 ├── skills/                   Canonical ability packages
+├── subagents/                Claude Code subagent definitions; sk deploy links them into ~/.claude/agents/
 ├── bin/                      Stable CLI and scheduler commands
 ├── scripts/                  Compatibility entry points and remaining adapters
 ├── docs/                     Design, mockups, and archived plans

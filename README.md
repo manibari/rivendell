@@ -13,6 +13,7 @@ The repository is organized by ownership. See [repository layout](docs/architect
 | `knowledge/` | Content notes and entity knowledge API |
 | `apps/` | Dashboard web, Dashboard API, avatar gateway, legacy dashboard |
 | `skills/` | Canonical ability packages and their private tools |
+| `subagents/` | Claude Code subagent definitions (`sales`, `rd`, `manager`); `sk deploy` links them into `~/.claude/agents/` |
 | `bin/` | Stable command and scheduler entry points |
 | `docs/` | Design, operations, mockups, and archived plans |
 
