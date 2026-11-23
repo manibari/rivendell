@@ -19,15 +19,17 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.5.0
+version: 2.6.0
 languages: all
 ---
 
 # agent-code-dispatch
 
-Claude is the planner and the reviewer. An executor writes the code. The user
-receives the work only after Claude reviewed it. The procedure is the same for
-every executor; only step 3 changes.
+Claude is the planner and the reviewer. An executor writes the code. Codex also
+does the read-only work around it: the scout before the brief (step 1b) and the
+evidence pass before the review (step 5a). The user receives the work only after
+Claude reviewed it. The procedure is the same for every executor; only step 3
+changes.
 
 ## Pick the executor
 
@@ -116,6 +118,35 @@ git -C <repo> worktree add .claude/worktrees/<executor>-<slug> -b <executor>/<sl
 
 The executor never works in the main tree or in a tree that another session
 uses. For `claude`, the Agent tool makes the worktree.
+
+### 1b. Scout the repo (read-only, Codex)
+
+Before you write the brief, let Codex read the repo. Then write the brief from
+the scout notes, not from your own file reads. (Owner 2026-11-23: Codex takes
+more of the reading work. Claude keeps the talk with the user and the decisions.
+Trial to 2026-11-30.)
+
+Skip the scout when the ticket changes one or two files that you already read.
+
+```bash
+codex exec -s read-only -C <repo> -o <scratchpad>/scout-<slug>.md - < <scratchpad>/scout-q-<slug>.md
+```
+
+Run it with `run_in_background`. The question file holds:
+
+- Context, 200 words maximum: what the user confirmed, what is out of scope,
+  the acceptance. Codex cannot see this conversation.
+- The rule: "Read only. Do not change files. Answer in Traditional Chinese."
+- The output, 400 words maximum:
+  1. The files to change, with `path:line` and the current behavior.
+  2. The tests that cover them, and the test command.
+  3. The guards and the AGENTS.md or CLAUDE.md rules that apply.
+  4. Open questions for the user.
+  Mark each item as evidence (a `path:line` or a command output) or as a guess.
+
+Read the notes. Open two or three of the `path:line` references yourself. Ask
+the user the open questions before you dispatch. The scout does not decide the
+scope. Claude decides it.
 
 ### 2. Write the brief
 
@@ -289,11 +320,41 @@ and Codex run"). Each fork started with 270k to 620k tokens of context and made
 
 ### 4. Read the result
 
-Read the report (`last.md`, or the subagent result) and `summary.json`. Then
-read the full diff: `git -C <worktree> diff` and `git -C <worktree> status --short`.
-If `error` is set, report it to the user and stop.
+Read the report (`last.md`, or the subagent result) and `summary.json`.
+If `error` is set, report it to the user and stop. Then read
+`git -C <worktree> status --short` and `git -C <worktree> diff --stat`.
+For a diff of fewer than about 50 lines, read the full diff and skip step 5a.
 
 ### 5. Review gate (mandatory, every executor)
+
+#### 5a. Evidence pass (read-only, a second executor)
+
+Before you check the items, let a second executor collect the evidence for them.
+The pass collects facts. It does not approve. Claude approves.
+
+| The code was written by | The evidence pass |
+|---|---|
+| gemini, qwen, or claude | Codex |
+| codex | a new `codex exec`, not the session that wrote the code |
+
+```bash
+codex exec -s read-only -C <worktree> -o <scratchpad>/evidence-<slug>.md - < <scratchpad>/evidence-q-<slug>.md
+```
+
+Run it with `run_in_background`. The question file holds the brief path, the
+base branch, and this request: "Read only. For each of the six items below, write
+one row: item | evidence (`path:line`, a diff hunk, or a command output) | pass,
+fail, or unknown. Do not run the full test suite. Write the test command."
+
+Then do the six items below with the table:
+
+- Item 4 (tests): run the tests yourself, as before. The pass does not replace it.
+- Open each `fail` and `unknown` row. Read the hunks that the row points to.
+- Check a sample of the `pass` rows. Always check item 6 when the diff changes a
+  test file.
+- In the report, write which rows you checked yourself.
+
+#### 5b. The six items
 
 Check each item. Write the result of each item in your report.
 
@@ -338,14 +399,19 @@ for example a registry import. Keep such an import with `# noqa: F401`.
 ### 7. Report to the user (Traditional Chinese)
 
 Result first. Then the executor, the six review items, time, tokens, and the
-defects found.
+defects found. Also write: scout yes or no, the evidence-pass executor, the rows
+you checked yourself, and the number of fix rounds. (Trial to 2026-11-30: these
+numbers and the weekly quota of both sides decide if the scout and the evidence
+pass stay.)
 
 ## Commands
 
 ```bash
 CR="${CLAUDE_SKILL_DIR}/scripts/code-run"
 python3 "$CR" exec --executor <qwen|codex|gemini> -C <dir> --brief-file <file> [-m <model>] [--network]
-                  [--idle-min 1 (gemini 3)] [--retries 1] [--timeout-min 90]
+                  [--idle-min 1 (gemini 3)] [--retries 1] [--timeout-min 90] [--all-skills]
+# Skills not in scripts/executor-skills-keep.txt are off for the run (about 1.6K tokens
+# less per request, 2026-11-23). --all-skills keeps every skill for one run.
 python3 "$CR" proxy start|stop|status     # GMI proxy for qwen
 python3 "$CR" key-check                   # GMI key for qwen
 ```
