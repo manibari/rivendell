@@ -3,7 +3,7 @@
 
 Usage:
   code-run exec --executor qwen|codex|gemini -C <dir> (--brief-file <file> | --brief <text>)
-                [-m <model>] [--network]
+                [-m <model>] [--network] [--all-skills]
   code-run proxy start|stop|status      (the GMI proxy that the qwen executor uses)
   code-run key-check [--executor qwen|gemini]   (the GMI key or the Chimes Gateway key)
 
@@ -15,6 +15,9 @@ Executors:
          CODEX_HOME=~/.codex-gemini. No proxy: codex calls the gateway directly.
 The claude executor is not run here: Claude runs it as a worktree subagent
 (see SKILL.md).
+
+Executor runs disable skills outside executor-skills-keep.txt. Use
+--all-skills to keep every skill for one run. Interactive Codex is unchanged.
 
 --executor has no default on purpose. The default executor is a rule in the
 global CLAUDE.md, and the caller passes it each time, so there is one source.
@@ -51,6 +54,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import code_run_liveness as liveness  # noqa: E402
 PROXY = HERE / "qwen_codex_proxy.py"
+SKILLS_KEEP = HERE / "executor-skills-keep.txt"
 HOME = Path.home() / ".codex-qwen"
 PID_FILE = HOME / "proxy.pid"
 RUNS = Path.home() / ".local" / "state" / "sk" / "code-runs"
@@ -230,6 +234,40 @@ def add_usage(total: dict, usage: dict) -> dict:
     return total
 
 
+def skill_config_args(codex_home: Path, keep_file: Path = SKILLS_KEEP, *,
+                      home: Path | None = None,
+                      roots: tuple[Path, Path] | None = None) -> list[str]:
+    """Disable installed skills outside the keep list for one Codex run."""
+    if not keep_file.is_file():
+        return []
+    keep = {line.strip() for line in keep_file.read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")}
+    if roots is None:
+        home = home if home is not None else Path.home()
+        roots = (codex_home / "skills", home / ".agents" / "skills")
+    def listed(folder: Path):
+        """Yield the skill folders of one level, sorted, without dot names."""
+        for skill in sorted(folder.iterdir()):
+            if skill.is_dir() and not skill.name.startswith("."):
+                yield skill
+
+    paths = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        # A pack such as ~/.agents/skills/gstack keeps its skills one level down
+        # (gstack/<name>/SKILL.md); codex lists those too.
+        for top in listed(root):
+            for skill in (top, *listed(top)):
+                if skill.name not in keep and (skill / "SKILL.md").is_file():
+                    paths.append(skill / "SKILL.md")
+    if not paths:
+        return []
+    config = ",".join(f"{{path={json.dumps(str(path), ensure_ascii=False)},enabled=false}}"
+                      for path in paths)
+    return ["-c", f"skills.config=[{config}]"]
+
+
 def cmd_exec(args) -> int:
     cwd = Path(args.C).resolve()
     if not cwd.is_dir():
@@ -270,6 +308,10 @@ def cmd_exec(args) -> int:
                 "-c", 'model_providers.gmi.wire_api="responses"']
         # The proxy holds the real key; codex only needs a non-empty token.
         env.update(CODEX_HOME=str(HOME), QWEN_PROXY_TOKEN="local")
+    skill_args = [] if args.all_skills else skill_config_args(
+        Path(env.get("CODEX_HOME") or Path.home() / ".codex"))
+    cmd += skill_args
+    skills_off = skill_args[1].count("enabled=false") if skill_args else 0
     if model:
         cmd += ["-m", model]
     if args.network:
@@ -308,6 +350,7 @@ def cmd_exec(args) -> int:
         "attempts": attempt + 1,
         "idle_min": args.idle_min,
         "stalls": stalls,
+        "skills_off": skills_off,
         "changed": [c for c in git_changes(cwd) if c not in before],
         "run_dir": str(run_dir),
     }
@@ -337,6 +380,8 @@ def main() -> int:
                     help="stop codex after this many minutes in total")
     ex.add_argument("--network", action="store_true",
                     help="allow network in the sandbox (needed for a local DB or a dev server)")
+    ex.add_argument("--all-skills", action="store_true",
+                    help="keep every installed skill for this run")
     px = sub.add_parser("proxy")
     px.add_argument("action", choices=["start", "stop", "status"])
     kc = sub.add_parser("key-check")
