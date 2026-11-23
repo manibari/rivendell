@@ -1,0 +1,9 @@
+# Keep these skills available in code-run executor requests.
+# In November 2026, 19 of 687 executor runs opened a skill.
+# Only the six skills below were opened in those runs.
+chimesflow-design
+frontend-design
+mockup
+qa-dataflow
+sow-writer
+odb-dfm-reference
