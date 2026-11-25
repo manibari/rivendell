@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.6.0
+version: 2.7.0
 languages: all
 ---
 
@@ -174,6 +174,15 @@ Write the brief to the scratchpad as `brief-<slug>.md`. Use this order:
 # Goal
 <one paragraph: what the user gets>
 
+# User task (a ticket that adds or changes a screen or a flow)
+<who uses it, what they want done, the steps in their order; what the user must not have to decide>
+
+# Reference (a ticket that adds or changes a screen)
+<the product screen to copy that the owner named or approved (path to the screenshot), and what to copy from it>
+
+# Do not (a ticket that adds or changes a screen)
+<the prohibited patterns of the project's UI handbook that this screen could fall into>
+
 # Scope
 <files or directories the executor may change>
 
@@ -324,6 +333,7 @@ Read the report (`last.md`, or the subagent result) and `summary.json`.
 If `error` is set, report it to the user and stop. Then read
 `git -C <worktree> status --short` and `git -C <worktree> diff --stat`.
 For a diff of fewer than about 50 lines, read the full diff and skip step 5a.
+Then look for the possible bugs of step 5a yourself, with the same five kinds.
 
 ### 5. Review gate (mandatory, every executor)
 
@@ -344,7 +354,16 @@ codex exec -s read-only -C <worktree> -o <scratchpad>/evidence-<slug>.md - < <sc
 Run it with `run_in_background`. The question file holds the brief path, the
 base branch, and this request: "Read only. For each of the six items below, write
 one row: item | evidence (`path:line`, a diff hunk, or a command output) | pass,
-fail, or unknown. Do not run the full test suite. Write the test command."
+fail, or unknown. Do not run the full test suite. Write the test command.
+Then list at most five possible bugs that the tests do not cover. Look for five
+kinds: logic errors, edge cases (empty, zero, one, duplicate, time zone), error
+paths, data written to the wrong place, and security (input checks, secrets,
+permissions). One row each: `path:line` | the input or the case | why it fails |
+evidence or guess. Write 「無」 when you find none."
+
+The six items check that the executor kept to the brief. The possible bugs look
+for errors that the tests do not reach. (2026-11-24: in 14 days and 148 sessions,
+no review looked for bugs outside the tests.)
 
 Then do the six items below with the table:
 
@@ -352,11 +371,21 @@ Then do the six items below with the table:
 - Open each `fail` and `unknown` row. Read the hunks that the row points to.
 - Check a sample of the `pass` rows. Always check item 6 when the diff changes a
   test file.
+- Open each possible-bug row. Confirm it (read the hunk, or run the case) or
+  reject it with one reason. A confirmed bug is a defect for step 6.
 - In the report, write which rows you checked yourself.
+
+#### Screen first (before step 3)
+
+A ticket that adds or changes a screen or a user flow does not go to an executor before the owner saw the target:
+a mockup (the `mockup` skill) or before/after screenshots (inject the CSS on the real page), next to the reference
+product. Write the approved reference in the brief. (2026-11-25, ChimesERP: in one afternoon the owner sent back the
+expense tabs copied 1:1 from hr forms, trip forms side by side, pill buttons everywhere, and the calendar arrows:
+「你有沒有搞清楚啊」. The manual reading page, shown first as before/after screenshots, passed in one round.)
 
 #### 5b. The six items
 
-Check each item. Write the result of each item in your report.
+Check each item (item 7 only for a screen change). Write the result of each item in your report.
 
 1. Scope: every changed file is in "Scope".
 2. Guards: no change to conftest, fixtures, guards, skip markers, CI config, or
@@ -372,6 +401,9 @@ Check each item. Write the result of each item in your report.
    agree with a defect. Fix the code, not the test.
    (2026-10-08: Qwen changed an expected 5M to 4M. The code counted "no model"
    as a model. All tests passed.)
+7. Screen (a ticket that changes a screen): screenshots at the target widths next to the reference in the
+   brief. Check the user task's steps in order, alignment, spacing, corner radius, hierarchy, and every item of
+   "Do not". Show the owner the screenshots with the result.
 
 After an auto-fix in the review (`ruff --fix`, `eslint --fix`), read the diff of the
 imports. `ruff --fix` removes an import that a module keeps only for its side effect,
@@ -395,12 +427,29 @@ for example a registry import. Keep such an import with `# noqa: F401`.
   merge flow for one ticket"): ticket to `review`, one new version, the release record,
   the blueprint, generated data, then push. (2026-10-28 to 11-01: ChimesERP and TWstock
   merged tickets with no new version, and the developer pages disagreed.)
+- Write the review record in the body of the merge commit, so that git keeps who
+  checked the ticket and how. When the ticket merges through a PR, put the same
+  block in the PR body. (2026-11-24: the result was only in the chat and in a
+  temporary folder, and most repos merge with no PR.)
+
+      Review (agent-code-dispatch step 5):
+      - Executor: codex. Evidence pass: codex (a new exec).
+      - Items 1-6: pass. Item 6: no expected value changed.
+      - Claude checked: item 4 (ran the tests), rows 5 and 6, 2 of 4 pass rows.
+      - Possible bugs: 3 listed; 1 confirmed and fixed (app/x.py:42), 2 rejected.
+      - Tests: <command> -> <result>
+      - Fix rounds: 0
+
+- After the push, remove the ticket's worktree (`git worktree remove`, no `--force`) and delete its branch, local
+  (`git branch -d`) and on the remote if it was pushed. Keep a worktree that a running server uses. (2026-11-23,
+  ChimesERP: 305 worktrees used 91 GB of a disk with 91 GB free; the owner: 「清」.)
 
 ### 7. Report to the user (Traditional Chinese)
 
 Result first. Then the executor, the six review items, time, tokens, and the
 defects found. Also write: scout yes or no, the evidence-pass executor, the rows
-you checked yourself, and the number of fix rounds. (Trial to 2026-11-30: these
+you checked yourself, the possible bugs (listed, confirmed, rejected), and the
+number of fix rounds. (Trial to 2026-11-30: these
 numbers and the weekly quota of both sides decide if the scout and the evidence
 pass stay.)
 
