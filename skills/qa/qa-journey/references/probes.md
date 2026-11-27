@@ -44,3 +44,5 @@ python3 scripts/probes/dead-links.py <frontend/src>
 每次改動探針後，都要跑 `node --test scripts/probes/tests/probes.browser.test.mjs`：每個 kind 有已知壞頁與已知好頁，並涵蓋橫向捲動列、溢出隱藏的縮放畫布、原生 `required`、距檔案欄六層的拖放區與數字輸入欄。靜態連結檢查另跑 `python3 -m pytest -q scripts/probes/tests/test_dead_links.py`。若某 kind 出現誤報，先由人查看對應裁切圖，再決定是否開票；修正後增補校正頁。受測系統的測試資料若預期回傳 403，也須先由人判讀。
 
 ChimesERP 第一輪實例為 189 條路由、4 個角色；這組巡檢與角色劇本的發現進入 ERP-869、ERP-870、ERP-871、ERP-872、ERP-873。這些數字是來源案例，不是其他專案的門檻或預期值。
+
+| `E-tab-lands-elsewhere` | `--interact` | A tab of a tab bar (a nav or tablist that marks one item current) opens a page where another tab, or none, is marked current. Shortcut rows are skipped. |

@@ -123,6 +123,28 @@ known-bad and a known-good page). Open the crops of a kind that had a false posi
 were found and fixed: the End key on macOS, fast typing, numeric fields, horizontal scroll rows, a drop zone far up the
 tree, a pan/zoom canvas.)
 
+## Step 2c — Compare with the system it replaces, and find what you sent
+
+A page that loads and has its buttons can still be wrong. When the product replaces another system (a port), the old
+system is the reference. Do these before you report "no bugs".
+
+1. **Field parity.** For each ported form, one table: old field (label, required, rule) | new field or 「缺」. Let a
+   read-only executor read both repositories; open a sample of its `path:line` rows yourself.
+2. **Function parity.** List every page of the old system (each `page.tsx` or route). For each: who uses it, the new
+   page or 「缺」, how a person reaches it from the new home (menu path, or 「只能打網址」), and missing flow steps
+   (who approves, reply, notify, calendar, export, print). Check each 「缺」 yourself: a page may exist under another
+   name or only in another deployment.
+3. **Tabs land where they say.** The `tabProbe` of `page-probes.cjs` clicks each tab of a tab bar and checks that the
+   page marks the same tab current. A row of shortcuts marks nothing, so the probe skips it.
+4. **Seed each flow first.** A role with no trips never opens a trip page. Before a role day, create the records the
+   day needs (through the API as that role) and approve them as the approver role.
+5. **Submit, then find it.** Each role day ends with: find each record this role sent (my list of the area, 我送出的,
+   the approver's inbox) and check that the row says what it is (purpose, date), not only the form name.
+
+(2026-11-28, ChimesERP: six role days passed; the owner found in one minute that the 費用報支 tab jumped to this
+month, the expense report missed ten hr fields, and 1 對 1 went to HR instead of the manager. Steps 1 to 5 then found
+the domestic trips missing from the trip list, three identical request summaries, and nine missing hr functions.)
+
 ## Step 2b — Keep the app up for the whole walk
 
 A journey (or a batch of acceptance journeys) can run for many minutes. The app must
