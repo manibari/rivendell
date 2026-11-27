@@ -141,6 +141,10 @@ system is the reference. Do these before you report "no bugs".
 5. **Submit, then find it.** Each role day ends with: find each record this role sent (my list of the area, 我送出的,
    the approver's inbox) and check that the row says what it is (purpose, date), not only the form name.
 
+6. **Check each save.** A click on 儲存 or 送出 passes even when the form refuses to save. Follow each save with an
+   `expect` on the result page (the new record's name), so a refused save fails the step. (2026-11-28: the sales day
+   showed 建立商機 as passed for two runs; the form had refused it because 業態 was empty.)
+
 (2026-11-28, ChimesERP: six role days passed; the owner found in one minute that the 費用報支 tab jumped to this
 month, the expense report missed ten hr fields, and 1 對 1 went to HR instead of the manager. Steps 1 to 5 then found
 the domestic trips missing from the trip list, three identical request summaries, and nine missing hr functions.)
