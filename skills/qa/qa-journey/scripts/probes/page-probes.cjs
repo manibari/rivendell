@@ -228,6 +228,45 @@ async function submitProbe(page, route) {
   else if (result.inView === 0) record(route, "K-error-out-of-view", `${result.total} messages, none in view; first 「${result.firstText}」 at y=${result.firstTop}`);
 }
 
+async function tabProbe(page, route) {
+  // E: each tab of a tab bar lands on a page where that same tab is marked current.
+  const tabs = await page.evaluate(() => {
+    const bars = [...document.querySelectorAll('main [role=tablist], main nav, header nav, .module-switch')]
+      .filter((bar) => bar.querySelectorAll('a[href], [role=tab]').length >= 2)
+      // A tab bar marks the current tab; a row of shortcuts does not.
+      .filter((bar) => bar.querySelector('[aria-current=page], [aria-selected=true], .active, [data-active=true]'));
+    const seen = new Set(); const out = [];
+    for (const bar of bars) for (const el of bar.querySelectorAll('a[href], [role=tab]')) {
+      const label = (el.innerText || "").trim().replace(/\s+/g, " ");
+      const href = el.getAttribute("href");
+      if (!label || label.length > 16 || seen.has(label)) continue;
+      if (href && (/^https?:/.test(href) || href.startsWith("#"))) continue;
+      seen.add(label); out.push({ label, href });
+    }
+    return out.slice(0, 8);
+  });
+  if (tabs.length < 2) return;
+  const start = page.url();
+  for (const tab of tabs) {
+    try {
+      const target = page.locator('main [role=tablist] a[href], main [role=tablist] [role=tab], main nav a[href], header nav a[href], .module-switch a[href], main [role=tab]')
+        .filter({ hasText: new RegExp("^\\s*" + tab.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$") }).first();
+      if (!(await target.isVisible().catch(() => false))) continue;
+      await target.click({ timeout: 2000 });
+      await page.waitForTimeout(1500);
+      const state = await page.evaluate((label) => {
+        const marked = [...document.querySelectorAll('[aria-current=page], [aria-selected=true], .active, [data-active=true]')]
+          .map((el) => (el.innerText || "").trim().replace(/\s+/g, " ")).filter(Boolean);
+        const anyTabs = document.querySelectorAll('main [role=tablist], main nav, header nav, .module-switch').length > 0;
+        return { marked, anyTabs, h1: (document.querySelector("main h1")?.innerText || "").trim() };
+      }, tab.label);
+      const ok = state.marked.some((text) => text === tab.label || text.startsWith(tab.label + " ") || text.startsWith(tab.label + "\n"));
+      if (!ok) record(route, "E-tab-lands-elsewhere", `「${tab.label}」 -> ${page.url().replace(/^https?:\/\/[^/]+/, "")} h1 「${state.h1}」, current tab ${JSON.stringify(state.marked.slice(0, 3))}`);
+    } catch { /* the tab moved or the page changed */ }
+    if (page.url() !== start) { await page.goto(start, { waitUntil: "load" }).catch(() => {}); await page.waitForTimeout(1200); }
+  }
+}
+
 async function runPage(page, route, { interact = false, noInteract = [] } = {}) {
   await passive(page, route);
   if (noInteract.some((pattern) => new RegExp(pattern).test(route))) return;
@@ -235,11 +274,12 @@ async function runPage(page, route, { interact = false, noInteract = [] } = {}) 
     await overlayProbe(page, route);
     await editProbe(page, route);
     await submitProbe(page, route);
+    await tabProbe(page, route);
   }
   await dropProbe(page, route);
 }
 
-return { passive, overlayProbe, editProbe, dropProbe, submitProbe, runPage };
+return { passive, overlayProbe, editProbe, dropProbe, submitProbe, tabProbe, runPage };
 }
 
 async function main(args = process.argv.slice(2)) {

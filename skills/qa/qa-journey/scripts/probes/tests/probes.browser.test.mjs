@@ -20,6 +20,7 @@ const cases = [
   ['page-error', 'K-page-error', 1440, '/fixture'],
   ['blank-page', 'K-blank-page', 1440, '/fixture'],
   ['blank-page-permission', 'K-blank-page', 1440, '/fixture'],
+  ['tab-lands-elsewhere', 'E-tab-lands-elsewhere', 1440, '/fixture'],
   ['submit-no-reaction', 'K-submit-no-reaction', 1440, '/new'],
   ['error-out-of-view', 'K-error-out-of-view', 1440, '/new'],
 ];
