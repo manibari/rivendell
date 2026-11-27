@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.7.0
+version: 2.8.0
 languages: all
 ---
 
@@ -383,9 +383,10 @@ product. Write the approved reference in the brief. (2026-11-25, ChimesERP: in o
 expense tabs copied 1:1 from hr forms, trip forms side by side, pill buttons everywhere, and the calendar arrows:
 「你有沒有搞清楚啊」. The manual reading page, shown first as before/after screenshots, passed in one round.)
 
-#### 5b. The six items
+#### 5b. The review items
 
-Check each item (item 7 only for a screen change). Write the result of each item in your report.
+Check each item (item 7 only for a screen change, item 8 only for a change of who sees what). Write the result
+of each item in your report.
 
 1. Scope: every changed file is in "Scope".
 2. Guards: no change to conftest, fixtures, guards, skip markers, CI config, or
@@ -404,6 +405,14 @@ Check each item (item 7 only for a screen change). Write the result of each item
 7. Screen (a ticket that changes a screen): screenshots at the target widths next to the reference in the
    brief. Check the user task's steps in order, alignment, spacing, corner radius, hierarchy, and every item of
    "Do not". Show the owner the screenshots with the result.
+8. Permissions (a change of what a role sees or may do): sort each gate into one of three cases.
+   - The role decides (an HR page, an admin page): the screen gates before any request.
+   - The record decides (contacts of one deal, approvals of one quote): the screen calls the API as usual. On a
+     403 only, it shows one grey line and hides the edit buttons. The screen cannot know this from the role.
+   - Any other error (404, 5xx, network): the normal load error, never the permission text.
+   Walk the changed pages with each affected role and count the 403 calls before and after.
+   (2026-11-27, ChimesERP ERP-871: round 1 gated record-scoped blocks by role, so a 專案經理 lost contacts that
+   the backend let them read. Only the role walk showed it.)
 
 After an auto-fix in the review (`ruff --fix`, `eslint --fix`), read the diff of the
 imports. `ruff --fix` removes an import that a module keeps only for its side effect,

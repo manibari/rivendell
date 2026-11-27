@@ -19,7 +19,7 @@ description: >
   PR diff 審查（gstack-review）；repo 健康度總評（github-repo-audit）；
   安全稽核（gstack-cso）；只是要畫流程圖、沒有要驗證（mermaid-diagram / user-flow）。
 tags: [qa, architecture, verification]
-version: 2.0.0
+version: 2.1.0
 user_invocable: true
 allowed-tools: "Read, Write, Edit, Bash, Glob, Grep"
 ---
@@ -214,6 +214,10 @@ bash <skill-dir>/scripts/seam-scan.sh [repo-path]
 | **雙路徑 parity** | 兩個來源的同一欄位逐欄相同 | 遷移／切換期間，抓漂移特別靈 |
 | **外部真值 baseline** | 對第三方工具或人工真值逐筆零差異 | 有權威答案可比時（別自己跟自己對）|
 | **筆數守恆** | 入口 N 筆，每站還剩幾筆 | 漏單、去重過頭、靜默截斷 |
+
+**外部服務先真打一次。** 第三方接縫（AI 閘道、公開資料 API、公司登記查詢）每次改動後，用真的服務呼叫一次，
+把遮蔽後的回應「形狀」（欄位、型別、list 還是 dict）存成契約樣本；單元測試的假資料要跟這份樣本的形狀一致。
+（2026-11-27 ChimesERP：閘道把 grounding metadata 回成 list，單元測試的假資料是 dict，測試全綠、上線才壞。）
 
 **測試 skip 掉等於沒測。** fixture 缺、DB 沒起、外部服務不在，就讓它**紅**，
 不要 skip 成綠燈 —— 「跳過了還報綠」正是這個 skill 要防的那種失敗，

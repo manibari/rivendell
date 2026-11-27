@@ -182,10 +182,10 @@ as release notes.
 | Skill | 觸發方式 | 說明 |
 |-------|---------|------|
 | **qa-auto** | `/qa-auto` | 從 QA 計畫或 diff 自動產生測試程式碼、執行測試、報告覆蓋率缺口 |
-| **qa-dataflow** | `/qa-dataflow` 或自動 | 驗證資料流是否照宣稱在跑，以及路上的關卡到底擋不擋得住（寫了沒人讀、閘門不擋、基準永不報警）；產出功能關係主表 + 落差報告 |
+| **qa-dataflow** | `/qa-dataflow` 或自動 | 驗證資料流是否照宣稱在跑，以及路上的關卡到底擋不擋得住（寫了沒人讀、閘門不擋、基準永不報警）；外部服務改動後先真打一次存契約樣本；產出功能關係主表 + 落差報告 |
 | **qa-feature-tree** | `/qa-feature-tree` 或自動 | One feature tree per system (module > screen > control > case) as the single… |
-| **qa-journey** | `/qa-journey` 或自動 | Persona-driven journey QA — simulate a REAL user (with limited knowledge and |
-| **qa-planner** | `/qa-planner` | 分析程式碼變更產生結構化 QA 計畫：影響分析、測試案例、風險評估 |
+| **qa-journey** | `/qa-journey` 或自動 | 用角色的眼光走完一件事、記下卡住的地方；附共用探針（`scripts/probes/`）實際量測下拉被蓋、游標亂跳、不能拖放、錯誤在畫面外、死連結，跨角色流程要換角色走到底 |
+| **qa-planner** | `/qa-planner` | 分析程式碼變更產生結構化 QA 計畫：先對各環境版本與資料庫版本，再做影響分析、測試案例、風險評估 |
 | **qa-testing** | `/qa-testing` 或自動 | 跨框架測試指導：pytest / Vitest / Swift Testing 的策略、mock 模式、模板 |
 
 ### quality/ — 程式品質

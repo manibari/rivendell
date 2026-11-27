@@ -16,7 +16,7 @@ description: >
   writing test code (use qa-testing), planning test cases from a diff (use qa-planner),
   or designing the flow diagram itself (use user-flow).
 when_to_use: when a web app needs end-to-end UX validation through a persona's eyes — task completion, navigation wiring, and friction measurement rather than functional bug hunting
-version: 1.1.0
+version: 1.2.0
 tags: [quality, ux, journey, persona]
 languages: all
 user_invocable: true
@@ -98,6 +98,30 @@ Each ledger entry: step number, screen (screenshot path), what the persona was t
 to do, what happened, event type. Functional bugs found along the way (500s, broken
 buttons) go in a separate list — they are gstack-qa territory, report them but do not
 let them dominate the friction narrative.
+
+A task that hands off to another role (submit, then approve, then notify) ends only when the last role acts.
+Switch to each role and walk it to the end; record who saw what at each hand-off.
+(2026-11-27, ChimesERP: a leave request reached the approver's inbox. Only walking the approval showed that a
+notify-only step looked like a signature.)
+
+## Step 2a — Measure, do not only look
+
+A walk finds the friction a person feels. It misses defects that a screenshot hides: a list under the next field, a
+caret that jumps, a file drop that the page ignores, an error 1700 px above the button. Measure them with the shared
+probes in `scripts/probes/` (usage, config, and the table of kinds: [references/probes.md](references/probes.md)):
+
+- `page-probes.cjs` visits every route as each role, at 1440 and 375 px, and writes one JSON line per finding with a
+  crop. With `--interact` it opens lists, types in the middle of fields, drops a file, and presses submit on empty
+  new-record forms.
+- `journey.cjs` runs a role-day script (steps, clicks, scrolls, screenshots) so the same day can be repeated after
+  each release.
+- `dead-links.py` checks every literal in-app link against the routes (Next.js app router).
+
+Calibrate before you trust a kind: after any probe change, run `tests/probes.browser.test.mjs` (each kind has a
+known-bad and a known-good page). Open the crops of a kind that had a false positive before you open a ticket for it.
+(2026-11-27, ChimesERP: 189 routes x 4 roles; five tickets came from probe findings; six false-positive patterns
+were found and fixed: the End key on macOS, fast typing, numeric fields, horizontal scroll rows, a drop zone far up the
+tree, a pan/zoom canvas.)
 
 ## Step 2b — Keep the app up for the whole walk
 

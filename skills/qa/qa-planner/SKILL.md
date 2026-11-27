@@ -9,7 +9,7 @@ description: >
   DO NOT TRIGGER when: writing test code (use qa-testing), running existing tests (use gstack-qa),
   debugging failures (use gstack-investigate), or user explicitly skips QA.
 when_to_use: when a feature or fix is complete and needs a structured QA plan before testing
-version: 1.0.0
+version: 1.1.0
 tags: [quality, testing, planning]
 languages: all
 user_invocable: true
@@ -26,6 +26,26 @@ writing-plans → executing-plans → [code complete] → QA PLANNER → qa-auto
                                                      ^^^^^^^^^^^
                                                      you are here
 ```
+
+## Phase 0: Environments agree
+
+Before you plan tests, compare the places the change will run. A screen that "shows nothing" is often an environment
+that is behind, not a defect.
+
+| Check | Where to read it |
+|---|---|
+| Code version and commit | main, the dev site, production, the test server |
+| Database revision | each database the test will use (for Alembic: `alembic current` against it) |
+| Docs or asset bundles | the build or bundle size and date on each site |
+
+Each mismatch is a finding with its cause ("production was deployed from main; the dev site was skipped"). A test
+database behind main cannot test the new screens: bring it up to date first, or say which screens are not tested.
+(2026-11-27, ChimesERP: the dev site was two versions behind production; a QA database was one migration behind
+the screens under test.)
+
+When the request only says "測試", ask which kind before you plan: test cases for a diff (this skill), a person's
+task walk (`qa-journey`), every control of the system (`qa-feature-tree`), where the data goes (`qa-dataflow`), or
+unit tests (`qa-auto`).
 
 ## Phase 1: Change Analysis
 
