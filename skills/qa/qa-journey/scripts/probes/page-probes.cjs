@@ -70,10 +70,12 @@ async function passive(page, route) {
       if (keyLike.test(value) || bad.test(value)) leaks.push(value.slice(0, 80));
     }
     const length = (main.innerText || "").replace(/\s+/g, "").length;
-    return { leaks: [...new Set(leaks)].slice(0, 8), length, hasHeading: !!main.querySelector("h1, h2") };
+    // A short page that explains missing access is an answer, not a blank page.
+    const explainsAccess = /權限|無權|permission|forbidden|not allowed/i.test(main.innerText || "");
+    return { leaks: [...new Set(leaks)].slice(0, 8), length, hasHeading: !!main.querySelector("h1, h2"), explainsAccess };
   });
   for (const leak of text.leaks) record(route, "G-leaked-code-text", leak);
-  if (text.length < 15 && !text.hasHeading) record(route, "K-blank-page", `main text ${text.length} chars`);
+  if (text.length < 15 && !text.hasHeading && !text.explainsAccess) record(route, "K-blank-page", `main text ${text.length} chars`);
   if (width < 500) {
     const overflow = await page.evaluate(() => {
       const docWide = document.documentElement.scrollWidth - window.innerWidth;

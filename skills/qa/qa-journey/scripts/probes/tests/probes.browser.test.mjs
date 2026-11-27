@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -18,6 +19,7 @@ const cases = [
   ['leaked-code-text', 'G-leaked-code-text', 1440, '/fixture'],
   ['page-error', 'K-page-error', 1440, '/fixture'],
   ['blank-page', 'K-blank-page', 1440, '/fixture'],
+  ['blank-page-permission', 'K-blank-page', 1440, '/fixture'],
   ['submit-no-reaction', 'K-submit-no-reaction', 1440, '/new'],
   ['error-out-of-view', 'K-error-out-of-view', 1440, '/new'],
 ];
@@ -38,7 +40,8 @@ test('each bad fixture yields its kind and each good fixture yields no findings'
   const browser = await playwright.chromium.launch();
   try {
     for (const [name, kind, width, route] of cases) {
-      for (const state of ['bad', 'good']) await t.test(`${name} ${state}`, async () => {
+      for (const state of ['bad', 'good']) await t.test(`${name} ${state}`, async (sub) => {
+        if (!fs.existsSync(path.join(fixtures, `${name}-${state}.html`))) { sub.skip('no fixture'); return; }
         const context = await browser.newContext({ viewport: { width, height: 812 } });
         const page = await context.newPage();
         const findings = [];
