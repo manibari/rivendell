@@ -1,0 +1,11 @@
+{
+  "id": "example-day",
+  "role": "member",
+  "width": 1440,
+  "steps": [
+    { "task": "Review the dashboard", "goto": "/", "say": "Open the entry page" },
+    { "expect": "Dashboard", "by": "role", "role": "heading", "say": "Confirm the dashboard is visible" },
+    { "click": "Profile", "by": "role", "role": "link", "say": "Open the profile from the page" },
+    { "expect": "Profile", "by": "role", "role": "heading", "say": "Confirm the profile is visible" }
+  ]
+}

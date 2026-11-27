@@ -1,0 +1,14 @@
+{
+  "baseUrl": "http://127.0.0.1:3000",
+  "auth": {
+    "storageStateDir": "./auth"
+  },
+  "noInteract": [
+    "^/settings(?:/|$)"
+  ],
+  "viewport": {
+    "375": { "height": 812, "hasTouch": true, "isMobile": true },
+    "768": { "height": 900 },
+    "1440": { "height": 900 }
+  }
+}
