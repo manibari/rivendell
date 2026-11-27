@@ -14,7 +14,8 @@ A container with no project folder, or a folder with no git history, is
 reported as 未判讀 and is not stopped.
 
 A container that started less than RECENT_START_H hours ago is kept, because
-somebody just started it. A container in a restart loop gets no such pass.
+somebody just started it (the Air's trip-atlas auto-cycle starts its OTP here
+over ssh when it needs it). A container in a crash loop gets no such pass.
 `docker stop` keeps the data; `docker start <name>` brings a container back.
 """
 from __future__ import annotations
@@ -35,6 +36,9 @@ from port_registry import CONF, Claim, parse_conf  # noqa: E402
 
 DAYS = 7
 RECENT_START_H = 24
+# A crash loop: restarting now, or restarted this many times. One restart is
+# not a loop (trip-atlas-otp restarted once; the AutoML workers did 4,000 times).
+CRASH_LOOP = 5
 
 
 @dataclass
@@ -68,7 +72,7 @@ def _parse_time(value: str | None) -> datetime | None:
 
 def running_containers() -> tuple[list[Container], str | None]:
     try:
-        ids = subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, timeout=8)
+        ids = subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, timeout=30)
     except FileNotFoundError:
         return [], "docker not installed"
     except Exception as exc:  # noqa: BLE001
@@ -79,7 +83,7 @@ def running_containers() -> tuple[list[Container], str | None]:
         return [], None
     try:
         data = json.loads(subprocess.run(["docker", "inspect", *ids.stdout.split()],
-                                         capture_output=True, text=True, timeout=20).stdout or "[]")
+                                         capture_output=True, text=True, timeout=60).stdout or "[]")
     except Exception as exc:  # noqa: BLE001
         return [], str(exc)
     out = []
@@ -91,7 +95,7 @@ def running_containers() -> tuple[list[Container], str | None]:
             folder=labels.get("com.docker.compose.project.working_dir"),
             compose_project=labels.get("com.docker.compose.project"),
             started_at=_parse_time(state.get("StartedAt")),
-            restarting=bool(state.get("Restarting")) or int(c.get("RestartCount") or 0) > 0,
+            restarting=bool(state.get("Restarting")) or int(c.get("RestartCount") or 0) >= CRASH_LOOP,
         ))
     return out, None
 

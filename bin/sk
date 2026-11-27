@@ -58,6 +58,8 @@ Commands:
                       Flags: --json (structured), --quiet (only output if drift)
   check containers    Docker containers of projects with no commit in 7 days (dry run)
                       Flags: --stop (stop them; sk maintain does), --days N, --json
+  check servers       Dev servers that are done (folder gone) or idle 24 h (dry run)
+                      Flags: --stop (stop them; sk maintain does), --hours N, --json
   check crash         當機後查原因：讀 JetsamEvent 記憶體報告，找出暴增的行程
                       參數: --file PATH, --json, --limit N
 
@@ -2268,7 +2270,7 @@ cmd_maintain() {
   echo -e "${CYAN}=== Nightly Maintenance — $today ===${NC}\n"
 
   # 1. Deploy check: auto-deploy new skills, clean dangling symlinks
-  echo -e "${CYAN}[1/9] Deploy Check${NC}"
+  echo -e "${CYAN}[1/10] Deploy Check${NC}"
   while IFS= read -r deploy_target; do
     mkdir -p "$deploy_target"
   done < <(deploy_targets)
@@ -2331,7 +2333,7 @@ cmd_maintain() {
   echo ""
 
   # 2. Permissions sync across all projects
-  echo -e "${CYAN}[2/9] Permissions Sync${NC}"
+  echo -e "${CYAN}[2/10] Permissions Sync${NC}"
   if [ -d "$PROJECTS_DIR" ]; then
     local proj_count=0
     for proj_dir in "$PROJECTS_DIR"/*/; do
@@ -2362,7 +2364,7 @@ cmd_maintain() {
   echo ""
 
   # 3. Agent health check
-  echo -e "${CYAN}[3/9] Agent Health${NC}"
+  echo -e "${CYAN}[3/10] Agent Health${NC}"
   local agent_count=0
   agent_count="$(agent_scan_all | wc -l | tr -d ' ')"
   if [ "$agent_count" -gt 0 ]; then
@@ -2379,32 +2381,39 @@ cmd_maintain() {
   echo ""
 
   # 4. Audit report
-  echo -e "${CYAN}[4/9] Audit Report${NC}"
+  echo -e "${CYAN}[4/10] Audit Report${NC}"
   cmd_audit
   echo ""
 
   # 5. Disk capacity — alert via Telegram at WARN/CRIT so it reaches a human
-  echo -e "${CYAN}[5/9] Disk Check${NC}"
+  echo -e "${CYAN}[5/10] Disk Check${NC}"
   cmd_check_disk --notify || true
   echo ""
 
   # 6. Portability guard. Runs nightly so a hardcoded path or a pipefail trap
   #    is caught the day it lands, not on the next machine six months later.
-  echo -e "${CYAN}[6/9] Portability${NC}"
+  echo -e "${CYAN}[6/10] Portability${NC}"
   cmd_check_portability || true
   echo ""
 
   # 7. Idle containers. This is a development machine, not a deployment
   #    machine (owner 2026-11-27): stop the containers of projects with no
   #    commit in 7 days. Before port drift, so drift sees what stays up.
-  echo -e "${CYAN}[7/9] Idle Containers${NC}"
+  echo -e "${CYAN}[7/10] Idle Containers${NC}"
   cmd_check_containers --stop || true
   echo ""
 
-  # 8. Port drift. Catches a listener nobody registered regardless of who
+  # 8. Idle dev servers. Stop a session-started server whose worktree is gone,
+  #    or that ran 24 h with no commit, no changed file and no user connection
+  #    (owner 2026-11-28: 「如果完成或是沒在動就要自動關閉」). launchd services stay.
+  echo -e "${CYAN}[8/10] Idle Servers${NC}"
+  cmd_check_servers --stop || true
+  echo ""
+
+  # 9. Port drift. Catches a listener nobody registered regardless of who
   #    started it — launchd, docker, or a stray `npm run dev`. No hook can do
   #    that, because a hook only sees this agent's own tool calls.
-  echo -e "${CYAN}[8/9] Port Drift${NC}"
+  echo -e "${CYAN}[9/10] Port Drift${NC}"
   cmd_check_ports || true
 
   # Liveness LAST, because it probes the things the steps above may have just
@@ -2412,7 +2421,7 @@ cmd_maintain() {
   # this step the probe rows would go stale and /api/health would keep
   # reporting the last run's green forever.
   echo ""
-  echo -e "${CYAN}[9/9] Liveness${NC}"
+  echo -e "${CYAN}[10/10] Liveness${NC}"
   cmd_check_liveness || true
 }
 
@@ -3869,6 +3878,12 @@ cmd_check_containers() {
   python3 "$REPO_DIR/platform/deployment/idle_containers.py" "$@"
 }
 
+# Idle dev servers: stop the ones that are done or idle. Rule in
+# platform/deployment/idle_servers.py; without --stop it is a dry run.
+cmd_check_servers() {
+  python3 "$REPO_DIR/platform/deployment/idle_servers.py" "$@"
+}
+
 cmd_check_ports() {
   # One implementation, shared with the dashboard 部署 page (/api/ports):
   # platform/deployment/port_registry.py (registry: data/ports.conf). It checks not only "is this port
@@ -4601,6 +4616,7 @@ case "${1:-help}" in
       portability) shift; cmd_check_portability "$@" ;;
       ports)  shift; cmd_check_ports "$@" ;;
       containers) shift; cmd_check_containers "$@" ;;
+      servers) shift; cmd_check_servers "$@" ;;
       crash)  shift; python3 "$REPO_DIR/platform/monitoring/system/jetsam.py" "$@" ;;
       liveness) shift; cmd_check_liveness "$@" ;;
       worktrees) shift; python3 "$REPO_DIR/scripts/check-worktrees.py" "$@" ;;
