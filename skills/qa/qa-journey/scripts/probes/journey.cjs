@@ -42,7 +42,7 @@ async function main(args = process.argv.slice(2)) {
     errors.length = 0;
     try {
       const noInteract = (config.noInteract || []).some((pattern) => new RegExp(pattern).test(new URL(page.url()).pathname));
-      if (noInteract && !step.goto && !step.expect) throw new Error("route is configured as noInteract");
+      if (noInteract && !step.goto && !step.expect && !step.eval) throw new Error("route is configured as noInteract");  // eval reads the page; keep it free of clicks
       if (step.goto) { await page.goto(new URL(step.goto, config.baseUrl + "/").href, { waitUntil: "load", timeout: 60000 }); await page.waitForTimeout(step.wait ?? 2500); }
       else if (step.click) {
         const el = target(page, { ...step, target: step.click });
