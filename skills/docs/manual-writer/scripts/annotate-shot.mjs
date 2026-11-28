@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -93,10 +93,10 @@ export function parseSpec(raw, specPath) {
   } else {
     before.forEach((action, index) => {
       const keys = action && typeof action === 'object' && !Array.isArray(action) ? Object.keys(action) : [];
-      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait'].includes(key));
-      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press 或 wait`); return; }
+      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait', 'hide'].includes(key));
+      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press、wait 或 hide`); return; }
       if (kind === 'fill' && (!nonemptyString(action.fill) || typeof action.value !== 'string')) problems.push(`before[${index}] fill 需要選擇器與 value`);
-      if ((kind === 'click' || kind === 'press') && !nonemptyString(action[kind])) problems.push(`before[${index}].${kind} 必須是字串`);
+      if ((kind === 'click' || kind === 'press' || kind === 'hide') && !nonemptyString(action[kind])) problems.push(`before[${index}].${kind} 必須是字串`);
       if (kind === 'wait' && (!Number.isSafeInteger(action.wait) || action.wait < 0 || action.wait > 15000)) problems.push(`before[${index}].wait 必須是 0 到 15000 的整數（毫秒）`);
     });
   }
@@ -214,6 +214,7 @@ async function capture(spec) {
       if (action.click) await page.locator(action.click).first().click({ timeout: 10000 });
       else if (action.fill) await page.locator(action.fill).first().fill(action.value, { timeout: 10000 });
       else if (action.press) await page.keyboard.press(action.press);
+      else if (action.hide) await page.locator(action.hide).evaluateAll((nodes) => nodes.forEach((node) => { node.style.display = 'none'; }));
       if (action.wait !== undefined) await page.waitForTimeout(action.wait);
       else await page.waitForTimeout(400);
     }
@@ -345,6 +346,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Compare real paths: the skill folder is often a symlink, and Node gives import.meta.url the resolved path.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   await main();
 }

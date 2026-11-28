@@ -55,7 +55,7 @@ Spec file:
   Put no other text in the image. Labels stay in the article text, where an editor can change them.
 - `before` (optional) puts the page in the state that the step shows, when the URL cannot: a list of actions run
   after `waitFor` and before the capture, each one of `{"click": selector}`, `{"fill": selector, "value": text}`,
-  `{"press": key}`, `{"wait": ms}` (0 to 15000; a click waits 400 ms by default). Example: choose a period button
+  `{"press": key}`, `{"wait": ms}`, `{"hide": selector}` (removes an element that only the test account shows, such as a temporary-password banner) (0 to 15000; a click waits 400 ms by default). Example: choose a period button
   that the URL does not keep. (Added 2026-11-29 for ChimesERP: the contract list keeps the period in the page only.)
 - Find controls by role and visible label. When a label changes, the capture fails. This failure tells you that the article text is out of date too.
 - Keep spec files outside the published manual folder. A product image can copy the manual folder, and the spec holds local URLs.
