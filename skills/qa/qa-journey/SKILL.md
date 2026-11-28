@@ -147,7 +147,8 @@ system is the reference. Do these before you report "no bugs".
 
 7. **A flow that crosses roles through approvals: write a scenario script.** API calls in order, one PASS or FAIL
    line per check, and the ticket that covers each known defect. It reruns in seconds after each fix and shows which
-   tickets still fail. Keep the screens covered by the role days and the crawl. (2026-11-28, ChimesERP: procure to
+   tickets still fail. Keep the screens covered by the role days and the crawl. Helpers: `scripts/scenario/scenario.py`
+   (`call`, `check`, `summary`; see its README). (2026-11-28, ChimesERP: procure to
    pay, leave, and the monthly expense report: 18 of 25 checks pass, the 7 failures name 5 open tickets.)
 
 (2026-11-28, ChimesERP: six role days passed; the owner found in one minute that the 費用報支 tab jumped to this
