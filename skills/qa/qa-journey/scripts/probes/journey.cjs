@@ -74,7 +74,19 @@ async function main(args = process.argv.slice(2)) {
           return "dropped";
         }, { selector: step.drop, name: step.file || "receipt.png" });
         await page.waitForTimeout(step.wait ?? 2500);
+      } else if (step.select !== undefined) {
+        // Pick the first option whose text contains the value (options often carry a suffix such as 「· 目前 1 案」).
+        const el = target(page, step);
+        await el.scrollIntoViewIfNeeded({ timeout: 8000 });
+        const labels = await el.locator("option").allInnerTexts();
+        const label = labels.find((text) => text.trim() === String(step.select)) || labels.find((text) => text.includes(String(step.select)));
+        if (!label) throw new Error(`no option contains 「${step.select}」; options: ${labels.slice(0, 8).join(" / ")}`);
+        await el.selectOption({ label }, { timeout: 8000 });
+        note = label.slice(0, 60);
+        await page.waitForTimeout(step.wait ?? 800);
       } else if (step.eval) { note = String(await page.evaluate(step.eval)).slice(0, 200); }
+      else if (!step.task && !step.say) throw new Error(`unknown step: ${JSON.stringify(step).slice(0, 80)}`);
+      else if (!step.task) throw new Error(`step has no action: ${JSON.stringify(step).slice(0, 80)}`);
     } catch (error) { ok = false; note = String(error).split("\n")[0].slice(0, 200); }
     const shot = path.join(outDir, `${journey.id}-${String(index).padStart(2, "0")}.png`);
     await page.screenshot({ path: shot }).catch(() => {});
