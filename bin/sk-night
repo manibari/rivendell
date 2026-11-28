@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# sk night - start an all-night Claude Code session in a project folder.
+#
+# Owner 2026-11-29 (「能不能修復 或是優化」), after the 24 h run of 11-28:
+# at 08:18 the gstack destructive guard asked about `git checkout -- <file>`,
+# and the session waited 14 h 22 min for nobody. The hourly report could not
+# fire during the wait, and no push reached the phone.
+#
+# The launcher sets three things for the session:
+#   GSTACK_SESSION_KIND=unattended  The guard writes a warning instead of an
+#                                   "ask". A "deny" (recursive delete of /,
+#                                   of ~, ...) stays a deny. gstack skills
+#                                   take their recommended option.
+#   caffeinate -i                   No idle sleep while the session runs.
+#                                   A closed lid still sleeps the Mac.
+#   --remote-control <name>         The session shows in the Claude app, so
+#                                   PushNotification reaches the phone and a
+#                                   prompt can be answered there.
+# Use a plain `claude` for daytime work, so that the guard asks again.
+#
+# Usage: sk night [folder] [--dry-run] [-- claude arguments...]
+set -euo pipefail
+
+dir="$PWD"
+dry=false
+extra=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=true ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) shift; extra+=("$@"); break ;;
+    *)
+      if [ "${#extra[@]}" -eq 0 ] && [ -d "$1" ]; then dir="$1"
+      elif [ "${#extra[@]}" -eq 0 ] && [[ "$1" == */* ]]; then
+        echo "sk night: 找不到資料夾 $1" >&2; exit 1
+      else extra+=("$1"); fi ;;
+  esac
+  shift
+done
+
+dir="$(cd "$dir" && pwd)"
+name="$(basename "$dir") 夜班"
+cmd=(caffeinate -i claude --remote-control "$name")
+if [ "${#extra[@]}" -gt 0 ]; then cmd+=("${extra[@]}"); fi
+
+for tool in claude caffeinate; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "sk night: 找不到 ${tool}" >&2; exit 1; }
+done
+
+{
+  echo "sk night：${dir}"
+  echo "  gstack 危險指令檢查：只警告不停下（災難級的照擋）"
+  echo "  睡眠：caffeinate -i，蓋子不要闔上"
+  echo "  Remote Control：Claude app 裡的「${name}」，推播會到手機"
+  if pmset -g batt 2>/dev/null | head -1 | grep -q 'Battery Power'; then
+    echo "  注意：目前用電池，整晚跑請接上電源"
+  fi
+  echo "  白天工作請開一般的 claude"
+} >&2
+
+if $dry; then
+  printf "cd '%s' && GSTACK_SESSION_KIND=unattended" "$dir"
+  for a in "${cmd[@]}"; do
+    case "$a" in *[[:space:]]*) printf " '%s'" "$a" ;; *) printf ' %s' "$a" ;; esac
+  done
+  printf '\n'
+  exit 0
+fi
+
+cd "$dir"
+export GSTACK_SESSION_KIND=unattended
+exec "${cmd[@]}"

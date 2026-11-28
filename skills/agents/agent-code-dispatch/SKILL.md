@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.8.0
+version: 2.9.0
 languages: all
 ---
 
@@ -142,6 +142,9 @@ Run it with `run_in_background`. The question file holds:
   2. The tests that cover them, and the test command.
   3. The guards and the AGENTS.md or CLAUDE.md rules that apply.
   4. Open questions for the user.
+  5. What the run needs from outside the ticket's area: code in other modules that
+     reads or calls what changes, job or scheduler registries, changes of another
+     open ticket, and packages that the repo does not have.
   Mark each item as evidence (a `path:line` or a command output) or as a guess.
 
 Read the notes. Open two or three of the `path:line` references yourself. Ask
@@ -244,11 +247,21 @@ and three port briefs allowed only new files. Four rounds stopped and went out a
 - When the ticket replaces or extends existing pages of one area, let the executor change
   that area's existing files. It lists each existing file it changed, with one line why.
   A table keeps its existing writer module.
+- Put in "Scope" the files of scout item 5. (2026-11-28, ChimesERP: of 91 rounds, 5
+  stopped at the start for a missing input. Three needed a file outside "Scope": a jobs
+  registry, the readers of a changed table in another module, a screen of another area.
+  One needed the fix of another open ticket, and one needed packages. A sixth stop was a
+  real design question, which is a correct stop.)
 
 #### Check the brief before dispatch
 
 - Every path in the brief exists. (2026-10-28, mops_dbs: a brief named a README that
   did not exist.)
+- The worktree holds the changes of each ticket that this one needs. Merge them in first,
+  or wait. (2026-11-28, ChimesERP: ERP-876 needed the ERP-875 fix in `orders.py`.)
+- Each package that the work needs imports in the worktree. The brief does not allow new
+  dependencies, so the executor stops when one is missing. (2026-11-28, ChimesERP:
+  ERP-829 needed parsers for PDF, Word and PowerPoint files, and none was installed.)
 - Read the repo `AGENTS.md`. If it asks for a step that the sandbox cannot do (a tracker
   call, a database port), the brief tells the executor not to do it and says who does it.
   (2026-10-28, ChimesERP: a round stopped on the repo's own tracker step.)
