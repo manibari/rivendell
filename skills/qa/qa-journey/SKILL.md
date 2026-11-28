@@ -145,6 +145,11 @@ system is the reference. Do these before you report "no bugs".
    `expect` on the result page (the new record's name), so a refused save fails the step. (2026-11-28: the sales day
    showed 建立商機 as passed for two runs; the form had refused it because 業態 was empty.)
 
+7. **A flow that crosses roles through approvals: write a scenario script.** API calls in order, one PASS or FAIL
+   line per check, and the ticket that covers each known defect. It reruns in seconds after each fix and shows which
+   tickets still fail. Keep the screens covered by the role days and the crawl. (2026-11-28, ChimesERP: procure to
+   pay, leave, and the monthly expense report: 18 of 25 checks pass, the 7 failures name 5 open tickets.)
+
 (2026-11-28, ChimesERP: six role days passed; the owner found in one minute that the 費用報支 tab jumped to this
 month, the expense report missed ten hr fields, and 1 對 1 went to HR instead of the manager. Steps 1 to 5 then found
 the domestic trips missing from the trip list, three identical request summaries, and nine missing hr functions.)
