@@ -12,7 +12,7 @@ const OUTLINE_PADDING = 4;
 const CLIP_PADDING = 16;
 const SPEC_FIELDS = new Set([
   'url', 'out', 'viewport', 'deviceScaleFactor', 'storageState',
-  'waitFor', 'clip', 'fullPage', 'mask', 'callouts',
+  'waitFor', 'clip', 'fullPage', 'mask', 'callouts', 'before',
 ]);
 
 function playwrightChromium() {
@@ -87,6 +87,19 @@ export function parseSpec(raw, specPath) {
   for (const field of ['waitFor', 'clip']) {
     if (raw[field] !== undefined && !nonemptyString(raw[field])) problems.push(`${field} 必須是選擇器字串`);
   }
+  const before = raw.before === undefined ? [] : raw.before;
+  if (!Array.isArray(before)) {
+    problems.push('before 必須是陣列');
+  } else {
+    before.forEach((action, index) => {
+      const keys = action && typeof action === 'object' && !Array.isArray(action) ? Object.keys(action) : [];
+      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait'].includes(key));
+      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press 或 wait`); return; }
+      if (kind === 'fill' && (!nonemptyString(action.fill) || typeof action.value !== 'string')) problems.push(`before[${index}] fill 需要選擇器與 value`);
+      if ((kind === 'click' || kind === 'press') && !nonemptyString(action[kind])) problems.push(`before[${index}].${kind} 必須是字串`);
+      if (kind === 'wait' && (!Number.isSafeInteger(action.wait) || action.wait < 0 || action.wait > 15000)) problems.push(`before[${index}].wait 必須是 0 到 15000 的整數（毫秒）`);
+    });
+  }
   const fullPage = raw.fullPage === undefined ? false : raw.fullPage;
   if (typeof fullPage !== 'boolean') problems.push('fullPage 必須是布林值');
   if (raw.clip !== undefined && fullPage === true) problems.push('clip 與 fullPage: true 不能同時使用');
@@ -133,6 +146,7 @@ export function parseSpec(raw, specPath) {
     ...(raw.waitFor === undefined ? {} : { waitFor: raw.waitFor }),
     ...(raw.clip === undefined ? {} : { clip: raw.clip }),
     fullPage,
+    ...(Array.isArray(before) && before.length ? { before } : {}),
     mask,
     callouts,
   };
@@ -195,6 +209,14 @@ async function capture(spec) {
       if (error.name !== 'TimeoutError') throw error;
     }
     if (spec.waitFor) await page.locator(spec.waitFor).waitFor({ state: 'visible', timeout: 10000 });
+    // Put the page in the state the step shows (a tab, a chosen period) before the capture.
+    for (const action of spec.before ?? []) {
+      if (action.click) await page.locator(action.click).first().click({ timeout: 10000 });
+      else if (action.fill) await page.locator(action.fill).first().fill(action.value, { timeout: 10000 });
+      else if (action.press) await page.keyboard.press(action.press);
+      if (action.wait !== undefined) await page.waitForTimeout(action.wait);
+      else await page.waitForTimeout(400);
+    }
 
     const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
     const boxes = [];

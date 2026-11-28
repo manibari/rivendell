@@ -53,6 +53,10 @@ Spec file:
 - The script draws a 2 px outline and a round numbered badge in `#D13438` at the top-left of each control.
   Microsoft publishes no rule for highlight color or width (checked 2026-11-20); this is a rivendell choice.
   Put no other text in the image. Labels stay in the article text, where an editor can change them.
+- `before` (optional) puts the page in the state that the step shows, when the URL cannot: a list of actions run
+  after `waitFor` and before the capture, each one of `{"click": selector}`, `{"fill": selector, "value": text}`,
+  `{"press": key}`, `{"wait": ms}` (0 to 15000; a click waits 400 ms by default). Example: choose a period button
+  that the URL does not keep. (Added 2026-11-29 for ChimesERP: the contract list keeps the period in the page only.)
 - Find controls by role and visible label. When a label changes, the capture fails. This failure tells you that the article text is out of date too.
 - Keep spec files outside the published manual folder. A product image can copy the manual folder, and the spec holds local URLs.
 - Keep login state files out of Git. Make sure that `.gitignore` excludes them.
