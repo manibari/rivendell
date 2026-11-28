@@ -67,3 +67,8 @@ When a screen changes, run every spec that captures that screen.
 Then read each step that cites a badge number. A moved control can change the step order.
 
 - A spec with `clip` is captured from the top of the page as a full page, so the clip is right after the page scrolled (fixed 2026-11-29: a clip after a scroll cut the wrong area or failed with `Clipped area outside`).
+- `clipUnion: <px>` crops to all outlined callouts plus that padding (0 to 600), instead of one `clip` element.
+- A callout can take `place: "left"` to put the badge left of the box, centered, when the space above holds a label.
+- When one step points at several fields, give that callout a list: `"selector": ["sel1", "sel2"]`. Each field gets an outline; the badge is drawn once.
+- `before` also takes `{"select": selector, "value": option}` for a native select. (Added 2026-11-29 from the
+  ChimesERP opportunities chapter pass.)

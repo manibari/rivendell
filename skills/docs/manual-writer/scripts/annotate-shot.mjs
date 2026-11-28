@@ -12,7 +12,7 @@ const OUTLINE_PADDING = 4;
 const CLIP_PADDING = 16;
 const SPEC_FIELDS = new Set([
   'url', 'out', 'viewport', 'deviceScaleFactor', 'storageState',
-  'waitFor', 'clip', 'fullPage', 'mask', 'callouts', 'before',
+  'waitFor', 'clip', 'fullPage', 'mask', 'callouts', 'before', 'clipUnion',
 ]);
 
 function playwrightChromium() {
@@ -93,8 +93,9 @@ export function parseSpec(raw, specPath) {
   } else {
     before.forEach((action, index) => {
       const keys = action && typeof action === 'object' && !Array.isArray(action) ? Object.keys(action) : [];
-      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait', 'hide', 'upload', 'check'].includes(key));
-      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press、wait、hide、upload 或 check`); return; }
+      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait', 'hide', 'upload', 'check', 'select'].includes(key));
+      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press、wait、hide、upload、check 或 select`); return; }
+      if (kind === 'select' && (!nonemptyString(action.select) || typeof action.value !== 'string')) problems.push(`before[${index}] select 需要選擇器與 value`);
       if (kind === 'fill' && (!nonemptyString(action.fill) || typeof action.value !== 'string')) problems.push(`before[${index}] fill 需要選擇器與 value`);
       if (kind === 'upload' && (!nonemptyString(action.upload) || !Array.isArray(action.files) || !action.files.length || !action.files.every(nonemptyString))) problems.push(`before[${index}] upload 需要選擇器與 files（檔案路徑陣列）`);
       if ((kind === 'click' || kind === 'press' || kind === 'hide' || kind === 'check') && !nonemptyString(action[kind])) problems.push(`before[${index}].${kind} 必須是字串`);
@@ -104,6 +105,10 @@ export function parseSpec(raw, specPath) {
   const fullPage = raw.fullPage === undefined ? false : raw.fullPage;
   if (typeof fullPage !== 'boolean') problems.push('fullPage 必須是布林值');
   if (raw.clip !== undefined && fullPage === true) problems.push('clip 與 fullPage: true 不能同時使用');
+  if (raw.clipUnion !== undefined) {
+    if (!Number.isSafeInteger(raw.clipUnion) || raw.clipUnion < 0 || raw.clipUnion > 600) problems.push('clipUnion 必須是 0 到 600 的整數（像素）');
+    if (raw.clip !== undefined || fullPage === true) problems.push('clipUnion 不能和 clip 或 fullPage: true 同時使用');
+  }
 
   const mask = raw.mask === undefined ? [] : raw.mask;
   if (!Array.isArray(mask)) {
@@ -124,7 +129,10 @@ export function parseSpec(raw, specPath) {
         return;
       }
       for (const field of Object.keys(callout)) {
-        if (!['n', 'selector'].includes(field)) problems.push(`callouts[${index}] 未知欄位：${field}`);
+        if (!['n', 'selector', 'place'].includes(field)) problems.push(`callouts[${index}] 未知欄位：${field}`);
+      }
+      if (callout.place !== undefined && !['top', 'left'].includes(callout.place)) {
+        problems.push(`callouts[${index}].place 必須是 top 或 left`);
       }
       if (!Number.isSafeInteger(callout.n) || callout.n <= 0) {
         problems.push(`callouts[${index}].n 必須是正整數`);
@@ -133,7 +141,8 @@ export function parseSpec(raw, specPath) {
       } else {
         numbers.add(callout.n);
       }
-      if (!nonemptyString(callout.selector)) problems.push(`callouts[${index}].selector 必須是選擇器字串`);
+      const selectors = Array.isArray(callout.selector) ? callout.selector : [callout.selector];
+      if (!selectors.length || !selectors.every(nonemptyString)) problems.push(`callouts[${index}].selector 必須是選擇器字串或字串陣列`);
     });
   }
 
@@ -146,6 +155,7 @@ export function parseSpec(raw, specPath) {
     ...(raw.storageState === undefined ? {} : { storageState: path.resolve(process.cwd(), raw.storageState) }),
     ...(raw.waitFor === undefined ? {} : { waitFor: raw.waitFor }),
     ...(raw.clip === undefined ? {} : { clip: raw.clip }),
+    ...(raw.clipUnion === undefined ? {} : { clipUnion: raw.clipUnion }),
     fullPage,
     ...(Array.isArray(before) && before.length ? { before } : {}),
     mask,
@@ -169,8 +179,9 @@ export function placeBadges(boxes, bounds, size) {
   if (maxX < bounds.x || maxY < bounds.y) throw new Error('擷取範圍太小，無法放置標號');
   const positions = [];
   for (const box of boxes) {
+    if (positions.some((badge) => badge.n === box.n)) continue;
     const startX = Math.min(maxX, Math.max(bounds.x, box.x - OUTLINE_PADDING - size));
-    const startY = Math.min(maxY, Math.max(bounds.y, box.y - OUTLINE_PADDING - size));
+    const startY = Math.min(maxY, Math.max(bounds.y, box.place === 'left' ? box.y + (box.height - size) / 2 : box.y - OUTLINE_PADDING - size));
     let placed = false;
     const rows = [];
     for (let y = startY; y <= maxY; y += step) rows.push(y);
@@ -217,18 +228,20 @@ async function capture(spec) {
       else if (action.press) await page.keyboard.press(action.press);
       else if (action.upload) await page.locator(action.upload).first().setInputFiles(action.files.map((file) => path.resolve(process.cwd(), file)));
       else if (action.check) await page.locator(action.check).first().check({ timeout: 10000 });
+      else if (action.select) await page.locator(action.select).first().selectOption(action.value, { timeout: 10000 });
       else if (action.hide) await page.locator(action.hide).evaluateAll((nodes) => nodes.forEach((node) => { node.style.display = 'none'; }));
       if (action.wait !== undefined) await page.waitForTimeout(action.wait);
       else await page.waitForTimeout(400);
     }
 
     // A clip uses document coordinates: capture from the top as a full page, and drop the focus ring.
-    await page.evaluate((clipped) => { document.activeElement?.blur?.(); if (clipped) window.scrollTo(0, 0); }, Boolean(spec.clip));
+    await page.evaluate((clipped) => { document.activeElement?.blur?.(); if (clipped) window.scrollTo(0, 0); }, Boolean(spec.clip || spec.clipUnion));
     await page.waitForTimeout(200);
     const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
     const boxes = [];
     const missing = [];
-    for (const callout of spec.callouts) {
+    // One step can outline several fields: a callout selector may be a list; the badge is drawn once.
+    for (const callout of spec.callouts.flatMap((item) => (Array.isArray(item.selector) ? item.selector : [item.selector]).map((selector) => ({ ...item, selector })))) {
       const locator = page.locator(callout.selector);
       const count = await locator.count();
       const visible = [];
@@ -244,7 +257,7 @@ async function capture(spec) {
         missing.push(`標號 ${callout.n}，選擇器 ${JSON.stringify(callout.selector)}：找到 0 個可見元素`);
         continue;
       }
-      boxes.push({ n: callout.n, x: box.x + scroll.x, y: box.y + scroll.y, width: box.width, height: box.height });
+      boxes.push({ n: callout.n, place: callout.place, x: box.x + scroll.x, y: box.y + scroll.y, width: box.width, height: box.height });
     }
     if (missing.length) throw new Error(missing.join('；'));
 
@@ -253,7 +266,12 @@ async function capture(spec) {
       height: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
     }));
     let clip;
-    if (spec.clip) {
+    if (spec.clipUnion && boxes.length) {
+      // Crop to all outlined boxes plus the padding (px) the spec gives.
+      const x1 = Math.min(...boxes.map((b) => b.x)), y1 = Math.min(...boxes.map((b) => b.y));
+      const x2 = Math.max(...boxes.map((b) => b.x + b.width)), y2 = Math.max(...boxes.map((b) => b.y + b.height));
+      clip = clipRect({ x: x1, y: y1, width: x2 - x1, height: y2 - y1 }, Number(spec.clipUnion), pageSize);
+    } else if (spec.clip) {
       const target = page.locator(spec.clip).first();
       const box = await target.boundingBox();
       if (!box) throw new Error(`clip 選擇器找不到可見元素：${spec.clip}`);
