@@ -93,10 +93,11 @@ export function parseSpec(raw, specPath) {
   } else {
     before.forEach((action, index) => {
       const keys = action && typeof action === 'object' && !Array.isArray(action) ? Object.keys(action) : [];
-      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait', 'hide'].includes(key));
-      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press、wait 或 hide`); return; }
+      const kind = keys.find((key) => ['click', 'fill', 'press', 'wait', 'hide', 'upload', 'check'].includes(key));
+      if (!kind) { problems.push(`before[${index}] 需要 click、fill、press、wait、hide、upload 或 check`); return; }
       if (kind === 'fill' && (!nonemptyString(action.fill) || typeof action.value !== 'string')) problems.push(`before[${index}] fill 需要選擇器與 value`);
-      if ((kind === 'click' || kind === 'press' || kind === 'hide') && !nonemptyString(action[kind])) problems.push(`before[${index}].${kind} 必須是字串`);
+      if (kind === 'upload' && (!nonemptyString(action.upload) || !Array.isArray(action.files) || !action.files.length || !action.files.every(nonemptyString))) problems.push(`before[${index}] upload 需要選擇器與 files（檔案路徑陣列）`);
+      if ((kind === 'click' || kind === 'press' || kind === 'hide' || kind === 'check') && !nonemptyString(action[kind])) problems.push(`before[${index}].${kind} 必須是字串`);
       if (kind === 'wait' && (!Number.isSafeInteger(action.wait) || action.wait < 0 || action.wait > 15000)) problems.push(`before[${index}].wait 必須是 0 到 15000 的整數（毫秒）`);
     });
   }
@@ -214,11 +215,16 @@ async function capture(spec) {
       if (action.click) await page.locator(action.click).first().click({ timeout: 10000 });
       else if (action.fill) await page.locator(action.fill).first().fill(action.value, { timeout: 10000 });
       else if (action.press) await page.keyboard.press(action.press);
+      else if (action.upload) await page.locator(action.upload).first().setInputFiles(action.files.map((file) => path.resolve(process.cwd(), file)));
+      else if (action.check) await page.locator(action.check).first().check({ timeout: 10000 });
       else if (action.hide) await page.locator(action.hide).evaluateAll((nodes) => nodes.forEach((node) => { node.style.display = 'none'; }));
       if (action.wait !== undefined) await page.waitForTimeout(action.wait);
       else await page.waitForTimeout(400);
     }
 
+    // A clip uses document coordinates: capture from the top as a full page, and drop the focus ring.
+    await page.evaluate((clipped) => { document.activeElement?.blur?.(); if (clipped) window.scrollTo(0, 0); }, Boolean(spec.clip));
+    await page.waitForTimeout(200);
     const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
     const boxes = [];
     const missing = [];
@@ -290,7 +296,7 @@ async function capture(spec) {
     }, { boxes, badges, color: CALLOUT_COLOR, textColor: BADGE_TEXT_COLOR, size: BADGE_SIZE, outlinePadding: OUTLINE_PADDING });
     try {
       await mkdir(path.dirname(spec.out), { recursive: true });
-      await page.screenshot({ path: spec.out, fullPage: spec.fullPage, ...(clip ? { clip } : {}), mask: spec.mask.map((selector) => page.locator(selector)) });
+      await page.screenshot({ path: spec.out, fullPage: spec.fullPage || Boolean(clip), ...(clip ? { clip } : {}), mask: spec.mask.map((selector) => page.locator(selector)) });
     } finally {
       await page.locator('#manual-writer-annotation-overlay').evaluate((element) => element.remove()).catch(() => {});
     }
