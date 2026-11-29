@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import LIB_DIR  # noqa: F401
 from lib import tokens, tokens_codex, tokens_gemini, tokens_qwen
 from routes.monitoring import usage
+from monitoring.usage import usage_ingest
 
 
 def rollout(model: str, session_id: str) -> str:
@@ -44,7 +45,8 @@ class GeminiSourceTest(unittest.TestCase):
             gateway.write_text(json.dumps({"ts": 1795000000, "model": "gemini-4-argon",
                                            "input_tokens": 20, "output_tokens": 3,
                                            "caller": "token-waste-watch"}) + "\n{broken\n")
-            with patch.object(tokens, "PROJECTS_DIR", projects), \
+            with patch.dict("os.environ", RIVENDELL_USAGE_DB_PATH=str(root / "usage.db")), \
+                    patch.object(tokens, "PROJECTS_DIR", projects), \
                     patch.object(tokens_gemini, "GEMINI_SESSION_DIR", root / ".codex-gemini" / "sessions"), \
                     patch.object(tokens_qwen, "QWEN_SESSION_DIR", root / ".codex-qwen" / "sessions"), \
                     patch.object(tokens_qwen, "_SCRATCH_ROOT", root / "scratch"), \
@@ -57,7 +59,7 @@ class GeminiSourceTest(unittest.TestCase):
                     patch.object(usage, "get_all_time_usage", side_effect=tokens.get_filtered_usage), \
                     patch.object(usage, "get_daily_usage", return_value=[]):
                 tokens._FILTERED_CACHE.clear()
-                tokens._FILE_AGG_CACHE.clear()
+                usage_ingest.ingest_once()
                 result = usage.api_tokens()
             rows = {row["model"]: row for row in result["models"]}
             self.assertEqual((rows["gemini-4-argon"]["source"], rows["gemini-4-argon"]["billing"],

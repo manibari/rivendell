@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter
-from lib.tokens import get_filtered_usage, get_all_time_usage, get_daily_usage
+from lib.tokens import get_filtered_usage, get_all_time_usage, get_daily_usage, read_daily_history
 
 router = APIRouter()
 
@@ -34,6 +34,8 @@ def api_tokens() -> dict[str, Any]:
     """
     f = get_all_time_usage()
     return {
+        "ingest": getattr(f, "ingest", {"state": "catching_up", "files_done": 0,
+                                       "files_total": 0, "last_run_at": None}),
         "total_sessions": f.total_sessions,
         "total_messages": f.total_messages,
         "total_cost_usd": f.total_cost_usd,
@@ -82,12 +84,13 @@ def api_tokens_filtered(
     # range — so a historical date filter still shows data outside the ~30-day
     # JSONL window. (projects/models for pre-JSONL dates stay JSONL-limited; the
     # snapshot table only stores per-day totals, not per-project breakdown.)
-    _daily = [
-        d for d in get_daily_usage(days=None)
-        if (not date_start or d.date >= date_start)
-        and (not date_end or d.date <= date_end)
-    ]
+    _by_date = {d.date: d for d in f.daily}
+    for historic in read_daily_history(date_start, date_end):
+        _by_date.setdefault(historic.date, historic)
+    _daily = [_by_date[day] for day in sorted(_by_date)]
     return {
+        "ingest": getattr(f, "ingest", {"state": "catching_up", "files_done": 0,
+                                       "files_total": 0, "last_run_at": None}),
         "total_sessions": f.total_sessions,
         "total_messages": f.total_messages,
         "total_cost_usd": f.total_cost_usd,

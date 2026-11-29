@@ -45,6 +45,8 @@ def startup() -> None:
     init_db()
     start_account_observer()
     start_quota_refresher()
+    from monitoring.usage.usage_ingest import start_ingest_loop
+    start_ingest_loop()
 
 
 from routes.deployment import (  # noqa: E402, F401
