@@ -11,7 +11,7 @@ description: >
   DO NOT TRIGGER when: one ticket while the owner is present (agent-code-dispatch); the
   morning check of a night that already ran (dev-night-review).
 tags: [workflow, night-shift, unattended]
-version: 1.0.0
+version: 1.0.1
 ---
 
 # dev-night-shift
@@ -41,7 +41,10 @@ the global `~/.claude/CLAUDE.md`, section 夜班.
 Do each check. Report each one that fails before the owner leaves, with the command
 that fixes it.
 
-1. Power: `pmset -g batt` says `AC Power`. On battery this Mac sleeps after 1 minute.
+1. Power: `pmset -g batt` says `AC Power`, and the lid is open. On battery this Mac sleeps
+   after 1 minute, and a closed lid on battery sleeps at once. (2026-11-29 23:29 to 00:31:
+   lid closed on battery, thermal emergency sleeps; nothing ran, and the 00:00 deploy job
+   woke with no network.) A display that turns off is not sleep; work goes on.
 2. Hooks: `sk hooks` reports no drift (the session guard is registered).
 3. Phone: each new session connects to Remote Control by itself. An older session needs
    `/rc` once.

@@ -13,7 +13,7 @@ description: >
   new CI workflow (ci-pipeline); watching a live site by hand after a deploy
   (gstack-canary); the version and changelog gate (spine-versioning).
 tags: [deploy, ci, gate, night-shift]
-version: 1.0.0
+version: 1.0.1
 ---
 
 # dev-deploy-gate
@@ -81,7 +81,8 @@ Tickets ERP-1049 to ERP-1053 (opened 2026-11-30), brief
 
 - ERP-1053 (v0.292.2): the LaunchAgent runs `bash <(git show origin/main:scripts/ops/nightly-launch.sh)`.
   The launcher fetches (two SSH tries, then HTTPS), logs a failure to `nightly-deploy.log`,
-  and notifies. The 2026-11-30 00:00 failure was a short port 22 error.
+  and notifies. Cause of the 2026-11-30 00:00 failure: the Mac was asleep (lid closed on battery,
+  23:29 to 00:31, `pmset -g log`). The job ran in a short dark wake with no network.
 - ERP-1049 (v0.292.1): tests hash passwords at cost 4. Full backend suite: 395 s and 350 s.
 - When ERP-1050 to 1052 merge, add the full-check script, the pass record path, and the
   post-deploy check here.
