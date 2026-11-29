@@ -60,7 +60,9 @@ Owner 2026-11-30: 「調整，能在上面跑就跑，沒辦法就在本機」. 
    that the database is at the release's migration head, so a rollback across a migration
    fails there.)
 7. **Each step of a scheduled job is in the script that logs.** A step in the LaunchAgent
-   command (`git fetch && bash <(...)`) fails with no log line. Retry the network steps.
+   command (`git fetch && bash <(...)`) fails with no log line. The job reads its scripts
+   from `origin/main`, because the working checkout can be old (ChimesERP ERP-1053 round 1
+   failed on that). Retry the network steps, then try a second path (SSH, then HTTPS).
    Write one summary line for each run, also "GitHub did not run the checks", so the
    billing state shows. Keep the plist in the repo with its install command
    (`agent-launchd`).
@@ -75,5 +77,11 @@ back; a failed fetch in the scheduled job writes a log line. Try each case once.
 ## Reference: ChimesERP
 
 Tickets ERP-1049 to ERP-1053 (opened 2026-11-30), brief
-`~/.local/state/chimeserp-qa/1128-main/brief-test-deploy-1130.md`. When they merge, add
-the script paths here (full-check script, pass record path, post-deploy check).
+`~/.local/state/chimeserp-qa/1128-main/brief-test-deploy-1130.md`.
+
+- ERP-1053 (v0.292.2): the LaunchAgent runs `bash <(git show origin/main:scripts/ops/nightly-launch.sh)`.
+  The launcher fetches (two SSH tries, then HTTPS), logs a failure to `nightly-deploy.log`,
+  and notifies. The 2026-11-30 00:00 failure was a short port 22 error.
+- ERP-1049 (v0.292.1): tests hash passwords at cost 4. Full backend suite: 395 s and 350 s.
+- When ERP-1050 to 1052 merge, add the full-check script, the pass record path, and the
+  post-deploy check here.
