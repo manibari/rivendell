@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.11.0
+version: 2.12.0
 languages: all
 ---
 
@@ -260,6 +260,10 @@ and three port briefs allowed only new files. Four rounds stopped and went out a
 
 - Every path in the brief exists. (2026-10-28, mops_dbs: a brief named a README that
   did not exist.)
+- No path in "Scope" is a symlink: run `ls -l` on each one and name only the real file.
+  (2026-11-30, rivendell: a brief listed `apps/dashboard-legacy/lib/tokens_quota.py`, a
+  symlink to `platform/monitoring/usage/token_quota.py`, as a re-export file. Codex wrote a
+  9-line import file into it and replaced the 710-line module.)
 - A gemini ticket is small: at most 5 files in "Scope", each at most 300 lines (global
   CLAUDE.md, 開發分工). Count them from the scout (step 1b). When the work needs more,
   give it to codex. (2026-11-28, ChimesERP: ERP-934 went to gemini and changed 29 files
