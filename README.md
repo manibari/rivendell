@@ -103,7 +103,7 @@ Release changes should update `VERSION` and `CHANGELOG.md` together. Generated
 `reports/*` remain owned by scheduled agents and should not be manually edited
 as release notes.
 
-## Skills Catalog (142 skills)
+## Skills Catalog (146 skills)
 
 > 依角色看（我是誰、事情走到哪一步、該叫誰，每個角色一套 PDCA）→ [docs/skills-by-role.md](docs/skills-by-role.md)。
 
@@ -167,7 +167,11 @@ as release notes.
 | **context-journal** | `/context-journal` + hook | 每回合自動追加工作日誌到磁碟，讓回收 context 無損：紀錄存在 context 之外、compact 後自動注回；兩層門檻提醒 —— 先建議 /compact，更肥則建議產交接單、關掉 session 另開（新 session 自動吃交接單） |
 | **context-recovery** | 自動 + hook | Session 壓縮後自動復原工作上下文，使用 Git 狀態與專案 metadata |
 | **deploy** | 自動 | 推薦部署平台，產生部署配置（Dockerfile、fly.toml、vercel.json）+ CD workflow |
+| **dev-deploy-gate** | 自動 | The gate between a merge and production when nobody watches: checks run on… |
+| **dev-night-review** | 自動 | Morning check of a night shift for one time window: what ran, what waited and… |
+| **dev-night-shift** | 自動 | Entry of the night-shift collection: development that runs all night or for 24… |
 | **dev-process-gate** | 自動 | 開發守門：確保 requirement → flow → wireframe → mockup → dev → QA testing 流程不跳步 |
+| **dev-test-speed** | 自動 | Make a slow test suite fast before you drop tests or add machines: measure… |
 | **env-doctor** | 自動 | 為專案產生 `doctor.sh` 或 `doctor.py`，檢查環境並協助跨機器排錯 |
 | **gdrive-to-skills** | `/gdrive-to-skills` | 讀取 Google Drive 文件，分類並自動建立 knowledge skills |
 | **init-project** | 自動 | 專案缺少 CLAUDE.md / AGENTS.md 時自動初始化，偵測框架自動填入 |
@@ -338,7 +342,7 @@ as release notes.
 | hr | — | 1 | 1 | — |
 | knowledge | 1 | 5 | — | 1 |
 | platform | 1 | 14 | 7 | 5 |
-| dev | 27 | 24 | 10 | 7 |
+| dev | 27 | 25 | 12 | 8 |
 | shared | 1 | 16 | 2 | — |
 
 

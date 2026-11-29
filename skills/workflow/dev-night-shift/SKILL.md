@@ -1,0 +1,75 @@
+---
+name: dev-night-shift
+loop: dev
+pdca: do
+description: >
+  Entry of the night-shift collection: development that runs all night or for 24 h with
+  nobody at the Mac. A checklist for before the owner leaves, the rules while the sessions
+  run, and the morning check, with the skill that owns each part.
+  TRIGGER when: "整晚自動開發", "24 小時自動開發", "夜班", "我要出門，你自動開發",
+  "自動開發合集", or before a dispatch run or a /loop that goes on with nobody at the Mac.
+  DO NOT TRIGGER when: one ticket while the owner is present (agent-code-dispatch); the
+  morning check of a night that already ran (dev-night-review).
+tags: [workflow, night-shift, unattended]
+version: 1.0.0
+---
+
+# dev-night-shift
+
+The collection for unattended development. Each part has one owner skill. This file
+only says which skill to use and when. Owner 2026-11-30: 「近期的自動開發經驗應該可以開一個
+skills 合集？」, then 「先這樣開」.
+
+## Members
+
+| Part | Skill | It owns |
+|---|---|---|
+| Dispatch and review | `agent-code-dispatch` | brief, executor, evidence pass, review items, merge flow |
+| Nobody at the Mac | `session-away-guard` | after 20 min idle a permission ask becomes a warning; worktree cleanup never asks |
+| Long sessions | `context-journal` | work log, handoff note to a new session |
+| Token use | `token-waste-watch` | waste report for a time window |
+| Schedules | `agent-launchd` | LaunchAgents (nightly deploy, hourly reports) |
+| Slow tests | `dev-test-speed` | measure setup against call time, fix setup costs, one full suite at a time |
+| Push and deploy | `dev-deploy-gate` | checks on GitHub or on this Mac, pass record, checks after a deploy, safe rollback |
+| Morning check | `dev-night-review` | what ran, what waited, what broke, what the owner must decide |
+
+The loop rules (`/loop` with nothing to do) and the night rules of the session guard are in
+the global `~/.claude/CLAUDE.md`, section 夜班.
+
+## Before the owner leaves
+
+Do each check. Report each one that fails before the owner leaves, with the command
+that fixes it.
+
+1. Power: `pmset -g batt` says `AC Power`. On battery this Mac sleeps after 1 minute.
+2. Hooks: `sk hooks` reports no drift (the session guard is registered).
+3. Phone: each new session connects to Remote Control by itself. An older session needs
+   `/rc` once.
+4. Quota: Claude (status line) and Codex (dashboard /tokens 帳號與額度) have room for the
+   night. An executor out of quota stops its lane: stop, report, let the owner choose.
+5. Checks: GitHub starts its check jobs, or the local full check of `dev-deploy-gate` runs.
+   (2026-11-05 to 11-30, ChimesERP: GitHub started no job for 25 days, and nobody saw it.)
+6. Deploy access: SSH to the host works from the current IP, and the cloud CLI login is
+   valid. (2026-11-29, ChimesERP: the firewall did not list this Mac's new IP, and the
+   gcloud login had expired. The deploy waited for the owner.)
+7. Queue: each lane has tickets that need no owner answer. Put the tickets that wait for
+   the owner (mockup approval, HR, accounting) in the handoff note, not in a lane.
+
+Completion: seven lines, each `ok` or the failure and its fix.
+
+## While the sessions run
+
+- One main development session owns main: merge, version, push, deploy. Other sessions
+  (bugs, QA) write tickets and send them to it. (2026-11-29, ChimesERP: the bug session
+  sent its hotfix tickets to the main session.)
+- Tickets that share files run one after another (`agent-code-dispatch`, parallel lanes).
+- A question that only the owner can answer: send one PushNotification, put the ticket on
+  hold in the handoff note, and continue with the next ticket.
+- Full suites run one at a time (`dev-test-speed`). A push to main and a deploy need a pass
+  record (`dev-deploy-gate`). Owner 2026-11-29: 「開發到哪裡就部署到哪裡」.
+- Before a session restarts, it writes the handoff note: production commit, main commit,
+  the next tickets, the held tickets, the owner list (`context-journal`).
+
+## In the morning
+
+Run `dev-night-review` for the night window before new work starts.

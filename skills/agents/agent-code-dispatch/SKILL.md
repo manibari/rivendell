@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.10.0
+version: 2.11.0
 languages: all
 ---
 
@@ -42,6 +42,9 @@ changes.
    「開發 ticket 可以同步用 gemini」) and two or more independent tickets are ready,
    give some tickets to gemini and run them at the same time as the default lane.
    One ticket goes to one executor. Name the executor of each ticket in the report.
+   Independent means that the Scope lists share no file. Tickets of one area run one
+   after another. (2026-11-28, ChimesERP: ERP-913, 914 and 916 changed the expense pages
+   at the same time. They conflicted, and 914 took 3 rounds and 3 versions.)
 
 | Executor | How it runs | Account / cost |
 |---|---|---|
@@ -257,6 +260,10 @@ and three port briefs allowed only new files. Four rounds stopped and went out a
 
 - Every path in the brief exists. (2026-10-28, mops_dbs: a brief named a README that
   did not exist.)
+- A gemini ticket is small: at most 5 files in "Scope", each at most 300 lines (global
+  CLAUDE.md, 開發分工). Count them from the scout (step 1b). When the work needs more,
+  give it to codex. (2026-11-28, ChimesERP: ERP-934 went to gemini and changed 29 files
+  and 942 lines with a migration. It deleted 6 assertions, which Claude put back.)
 - The worktree holds the changes of each ticket that this one needs. Merge them in first,
   or wait. (2026-11-28, ChimesERP: ERP-876 needed the ERP-875 fix in `orders.py`.)
 - Each package that the work needs imports in the worktree. The brief does not allow new
@@ -353,7 +360,9 @@ Then look for the possible bugs of step 5a yourself, with the same five kinds.
 #### 5a. Evidence pass (read-only, a second executor)
 
 Before you check the items, let a second executor collect the evidence for them.
-The pass collects facts. It does not approve. Claude approves.
+The pass collects facts. It does not approve. Claude approves. The pass also runs at
+night and in a batch. (2026-11-28 night, ChimesERP: 48 tickets merged with no evidence
+pass. The next day the pass sent all nine tickets of one batch back for another round.)
 
 | The code was written by | The evidence pass |
 |---|---|
@@ -415,6 +424,10 @@ of each item in your report.
    agree with a defect. Fix the code, not the test.
    (2026-10-08: Qwen changed an expected 5M to 4M. The code counted "no model"
    as a model. All tests passed.)
+   A changed money amount (pay, tax, price, an invoice or expense total) also needs the
+   owner's OK of the new value before the merge. Quote it in the review record.
+   (2026-11-28, ChimesERP ERP-928: the brief said "no new money rule", but the tests
+   changed the expected pay of a part month from 1290 to 1333. It merged with no OK.)
 7. Screen (a ticket that changes a screen): screenshots at the target widths next to the reference in the
    brief. Check the user task's steps in order, alignment, spacing, corner radius, hierarchy, and every item of
    "Do not". Show the owner the screenshots with the result.

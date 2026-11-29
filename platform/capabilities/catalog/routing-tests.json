@@ -292,6 +292,38 @@
     {
       "phrase": "user manual",
       "expect": "manual-writer"
+    },
+    {
+      "phrase": "夜班",
+      "expect": "dev-night-shift"
+    },
+    {
+      "phrase": "整晚自動開發",
+      "expect": "dev-night-shift"
+    },
+    {
+      "phrase": "卡在測試",
+      "expect": "dev-test-speed"
+    },
+    {
+      "phrase": "測試很慢",
+      "expect": "dev-test-speed"
+    },
+    {
+      "phrase": "全綠才推",
+      "expect": "dev-deploy-gate"
+    },
+    {
+      "phrase": "部署後檢查",
+      "expect": "dev-deploy-gate"
+    },
+    {
+      "phrase": "昨晚的自動開發有沒有問題",
+      "expect": "dev-night-review"
+    },
+    {
+      "phrase": "昨晚開發報告",
+      "expect": "dev-night-review"
     }
   ]
 }
