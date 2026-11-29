@@ -1,5 +1,6 @@
 """Incremental usage ingestion against isolated JSONL fixtures."""
 from contextlib import closing
+from dataclasses import asdict
 import json
 import os
 import sys
@@ -42,10 +43,24 @@ class IngestTest(unittest.TestCase):
         with closing(connect()) as conn, conn:
             return conn.execute("SELECT record_key, output FROM usage_rows ORDER BY record_key").fetchall()
 
+    def assert_rollups_match(self):
+        for start, end in ((None, None), ("2026-11-10", "2026-11-10"),
+                           ("2026-10-22", "2026-11-20")):
+            tokens._FILTERED_CACHE.clear()
+            actual = asdict(tokens.get_filtered_usage(start, end))
+            expected = asdict(tokens._compute_filtered_usage_rows(start, end))
+            actual.pop("ingest")
+            expected.pop("ingest")
+            for result in (actual, expected):
+                result["models"].sort(key=lambda row: row["model"])
+                result["projects"].sort(key=lambda row: row["project"])
+            self.assertEqual(actual, expected, (start, end))
+
     def test_append_partial_replacement_and_no_change(self):
         self.write(self.claude("r1", 3))
         first_size = self.path.stat().st_size
         self.assertEqual(usage_ingest.ingest_file(self.path, "claude", "project"), first_size)
+        self.assert_rollups_match()
         self.assertEqual(usage_ingest.ingest_file(self.path, "claude", "project"), 0)
         self.assertEqual(usage_ingest.ingest_once([(self.path, "claude", "project")]), 0)
         self.assertEqual(ingest_status()["state"], "ok")
@@ -56,11 +71,14 @@ class IngestTest(unittest.TestCase):
             stream.write(b' 0}}\n')
         # The partial JSON is malformed; it is consumed only once complete.
         self.assertGreater(usage_ingest.ingest_file(self.path, "claude", "project"), 0)
+        self.assert_rollups_match()
         self.write(self.claude("r1", 7))
         usage_ingest.ingest_file(self.path, "claude", "project")
+        self.assert_rollups_match()
         self.assertEqual([(r[0], r[1]) for r in self.values()], [("r1", 7)])
         self.path.write_text(json.dumps(self.claude("r3", 9)) + "\n")
         usage_ingest.ingest_file(self.path, "claude", "project")
+        self.assert_rollups_match()
         self.assertEqual([(r[0], r[1]) for r in self.values()], [("r3", 9)])
 
     def test_unchanged_file_skips_ingest_file(self):
@@ -79,6 +97,7 @@ class IngestTest(unittest.TestCase):
         self.assertEqual(self.path.stat().st_ino, prior.st_ino)
         self.assertEqual(self.path.stat().st_size, original_size)
         self.assertEqual(usage_ingest.ingest_once([(self.path, "claude", "project")]), original_size)
+        self.assert_rollups_match()
         self.assertEqual([(r[0], r[1]) for r in self.values()], [("r1", 8)])
 
     def test_cross_file_first_wins_and_copy(self):
@@ -89,6 +108,7 @@ class IngestTest(unittest.TestCase):
         losing["sessionId"] = "s2"
         copy.write_text(json.dumps(losing) + "\n")
         usage_ingest.ingest_file(copy, "claude", "project")
+        self.assert_rollups_match()
         self.assertEqual([(r[0], r[1]) for r in self.values() if r[0] == "same"], [("same", 3)])
         tokens._FILTERED_CACHE.clear()
         result = tokens.get_filtered_usage("2026-11-10", "2026-11-10")

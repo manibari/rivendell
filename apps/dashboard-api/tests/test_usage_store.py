@@ -1,5 +1,6 @@
 """Indexed usage queries over isolated facts."""
 from contextlib import closing
+from dataclasses import asdict
 import json
 import os
 import sys
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import LIB_DIR  # noqa: F401
 from lib import tokens
 from monitoring.usage import usage_ingest
-from monitoring.usage.usage_store import connect
+from monitoring.usage.usage_store import connect, rebuild_rollups
 
 
 class UsageStoreTest(unittest.TestCase):
@@ -51,6 +52,16 @@ class UsageStoreTest(unittest.TestCase):
                          (gateway, "gateway", "token-waste-watch")]
             usage_ingest.ingest_once(all_paths)
             new = tokens.get_filtered_usage("2026-11-01", "2026-11-20")
+            for start, end in ((None, None), ("2026-11-10", "2026-11-10"),
+                               ("2026-10-22", "2026-11-20")):
+                actual = asdict(tokens._compute_filtered_usage(start, end))
+                expected = asdict(tokens._compute_filtered_usage_rows(start, end))
+                actual.pop("ingest")
+                expected.pop("ingest")
+                for result in (actual, expected):
+                    result["models"].sort(key=lambda row: row["model"])
+                    result["projects"].sort(key=lambda row: row["project"])
+                self.assertEqual(actual, expected)
             self.assertEqual((new.total_sessions, new.total_messages, new.total_tokens),
                              (5, 5, 70))
             self.assertEqual(new.daily[0].sessions, 5)
@@ -91,3 +102,34 @@ class UsageStoreTest(unittest.TestCase):
             self.assertEqual(result.sources["claude"]["sessions"], 1)
             self.assertEqual({m.model: m.input_tokens + m.output_tokens for m in result.models},
                              {"claude-opus-4-6": 5, "claude-sonnet-4-6": 9})
+
+    def test_rebuild_repairs_rollups(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, RIVENDELL_USAGE_DB_PATH=str(Path(tmp) / "usage.db")):
+            with closing(connect()) as conn, conn:
+                conn.execute("INSERT INTO usage_rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             ("claude", "r1", "f", "2026-11-10T01:00:00Z", "2026-11-10",
+                              "s1", "/tmp/project", "fallback", "claude-opus-4-6",
+                              2, 3, 4, 0, 1, 1))
+                conn.execute("DELETE FROM usage_daily")
+                rebuild_rollups(conn)
+            actual = asdict(tokens._compute_filtered_usage(None, None))
+            expected = asdict(tokens._compute_filtered_usage_rows(None, None))
+            actual.pop("ingest")
+            expected.pop("ingest")
+            self.assertEqual(actual, expected)
+
+    def test_connect_upgrades_missing_and_older_rollups(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, RIVENDELL_USAGE_DB_PATH=str(Path(tmp) / "usage.db")):
+            with closing(connect()) as conn, conn:
+                conn.execute("INSERT INTO usage_rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             ("claude", "r1", "f", "2026-11-10T01:00:00Z", "2026-11-10",
+                              "s1", "/tmp/project", "fallback", "claude-opus-4-6",
+                              2, 3, 0, 0, 0, 1))
+                conn.execute("DROP TABLE usage_daily")
+            with closing(connect()) as conn:
+                self.assertEqual(conn.execute("SELECT SUM(input) FROM usage_daily").fetchone()[0], 2)
+                conn.execute("DELETE FROM usage_day_sessions")
+                conn.execute("UPDATE ingest_meta SET value='0' WHERE key='usage_rollup_version'")
+                conn.commit()
+            with closing(connect()) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM usage_day_sessions").fetchone()[0], 1)

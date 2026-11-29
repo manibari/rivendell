@@ -217,8 +217,12 @@ def ingest_file(path: Path, source: str, fallback: str = "",
                             # a request whose key was first seen in another file.
                             marker = (row[0], f"session:{source}:{path}:{row[1]}",
                                       *row[2:9], 0, 0, 0, 0, 0, 0)
-                            conn.execute("INSERT OR REPLACE INTO usage_rows VALUES "
-                                         "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", marker)
+                            conn.execute("""INSERT INTO usage_rows VALUES
+                                (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                ON CONFLICT(record_key) DO UPDATE SET
+                                ts=excluded.ts, day=excluded.day,
+                                session_id=excluded.session_id, cwd=excluded.cwd,
+                                project_dir=excluded.project_dir, model=excluded.model""", marker)
                         continue
                     conn.execute("""INSERT INTO usage_rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         ON CONFLICT(record_key) DO UPDATE SET

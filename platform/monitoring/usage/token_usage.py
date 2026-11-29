@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from monitoring.usage.usage_store import read_connect, db_path, ingest_status
+from monitoring.usage.usage_store import (ROLLUP_VERSION, connect, read_connect,
+                                          db_path, ingest_status)
 
 from lib.tokens_codex import (UNKNOWN_CODEX_MODEL, estimate_codex_cost,  # noqa: F401
                               is_codex_model, iter_codex_sessions, parse_codex_session)
@@ -463,13 +464,30 @@ def get_filtered_usage(date_start: str | None = None,
         cached = _FILTERED_CACHE.get(key)
         if cached and time.monotonic() - cached[0] < _CACHE_TTL:
             return cached[1]
+        if db_path().exists():
+            with closing(read_connect()) as conn:
+                try:
+                    version = conn.execute("SELECT value FROM ingest_meta WHERE key='usage_rollup_version'").fetchone()
+                    tables = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                                          "AND name IN ('usage_daily', 'usage_day_sessions')").fetchone()[0]
+                except sqlite3.OperationalError:
+                    version, tables = None, 0
+            if version is None or version[0] != ROLLUP_VERSION or tables != 2:
+                with closing(connect()):
+                    pass
         result = _compute_filtered_usage(date_start, date_end)
         _FILTERED_CACHE[key] = (time.monotonic(), result)
         return result
 
 
+def _compute_filtered_usage_rows(date_start: str | None = None,
+                                 date_end: str | None = None) -> FilteredUsage:
+    """Reference calculation directly from usage_rows for rollup verification."""
+    return _compute_filtered_usage(date_start, date_end, raw=True)
+
+
 def _compute_filtered_usage(date_start: str | None,
-                            date_end: str | None) -> FilteredUsage:
+                            date_end: str | None, raw: bool = False) -> FilteredUsage:
     if not db_path().exists():
         return FilteredUsage([], [], [], 0, 0, 0.0, 0,
                              {src: {"sessions": 0, "messages": 0, "tokens": 0,
@@ -502,11 +520,13 @@ def _compute_filtered_usage(date_start: str | None,
         slot["cache"] += row["cache_read"] + row["cache_create"]
         slot["cost"] += cost
 
+    facts = "usage_rows" if raw else "usage_daily"
+    sessions = "usage_rows" if raw else "usage_day_sessions"
     try:
         with closing(read_connect()) as conn:
             # Resolve each location once, then let SQLite aggregate each output
             # at its own grain. Session counts stay distinct across models/cwds.
-            locations = conn.execute("SELECT DISTINCT project_dir, cwd, source FROM usage_rows" + where, params).fetchall()
+            locations = conn.execute("SELECT DISTINCT project_dir, cwd, source FROM " + facts + where, params).fetchall()
             names = {}
             for r in locations:
                 source = "gemini" if r["source"] == "gateway" else r["source"]
@@ -518,7 +538,7 @@ def _compute_filtered_usage(date_start: str | None,
                          "PRIMARY KEY(project_dir, cwd, source)) WITHOUT ROWID")
             conn.executemany("INSERT INTO project_names VALUES (?,?,?,?)",
                              ((*key, value) for key, value in names.items()))
-            for r in conn.execute("SELECT day, model, source, " + totals + " FROM usage_rows" + where +
+            for r in conn.execute("SELECT day, model, source, " + totals + " FROM " + facts + where +
                                   " GROUP BY day, model, source", params):
                 for i, value in enumerate((r["input"], r["output"],
                                            r["cache_read"], r["cache_create"])):
@@ -534,29 +554,31 @@ def _compute_filtered_usage(date_start: str | None,
                 src["cache_tokens"] += r["cache_read"] + r["cache_create"]
                 src["cost_usd"] += cost
             for r in conn.execute("SELECT p.name, u.model, " + totals +
-                                  " FROM usage_rows u JOIN project_names p ON "
+                                  " FROM " + facts + " u JOIN project_names p ON "
                                   "p.project_dir=u.project_dir AND p.cwd=u.cwd AND p.source=u.source" +
                                   where.replace("day", "u.day") + " GROUP BY p.name, u.model", params):
                 add(projects[r["name"]], r, _estimate_cost(r["model"], r["input"],
                     r["output"], r["cache_read"], r["cache_create"]))
             # Session markers retain a losing cross-file request's session.
-            session_where = (where + (" AND " if where else " WHERE ") +
-                             "(messages > 0 OR record_key LIKE 'session:%')")
+            session_where = where
+            if raw:
+                session_where += ((" AND " if where else " WHERE ") +
+                                  "(messages > 0 OR record_key LIKE 'session:%')")
             project_session_where = session_where.replace("day", "u.day").replace(
                 "messages", "u.messages").replace("record_key", "u.record_key")
-            for r in conn.execute("SELECT day, COUNT(DISTINCT session_id) AS n FROM usage_rows" +
+            for r in conn.execute("SELECT day, COUNT(DISTINCT session_id) AS n FROM " + sessions +
                                   session_where + " GROUP BY day", params):
                 days[r["day"]]["sessions"] = r["n"]
             for r in conn.execute("SELECT p.name, COUNT(DISTINCT u.session_id) AS n "
-                                  "FROM usage_rows u JOIN project_names p ON "
+                                  "FROM " + sessions + " u JOIN project_names p ON "
                                   "p.project_dir=u.project_dir AND p.cwd=u.cwd AND p.source=u.source" +
                                   project_session_where + " GROUP BY p.name", params):
                 projects[r["name"]]["sessions"] = r["n"]
-            for r in conn.execute("SELECT source, COUNT(DISTINCT session_id) AS n FROM usage_rows" +
+            for r in conn.execute("SELECT source, COUNT(DISTINCT session_id) AS n FROM " + sessions +
                                   session_where + " GROUP BY source", params):
                 source = "gemini" if r["source"] == "gateway" else r["source"]
                 sources[source]["sessions"] += r["n"]
-            total_sessions = conn.execute("SELECT COUNT(DISTINCT session_id) FROM usage_rows" +
+            total_sessions = conn.execute("SELECT COUNT(DISTINCT session_id) FROM " + sessions +
                                           session_where, params).fetchone()[0]
     except sqlite3.OperationalError as exc:
         if "no such table: usage_rows" not in str(exc):
