@@ -103,7 +103,7 @@ Release changes should update `VERSION` and `CHANGELOG.md` together. Generated
 `reports/*` remain owned by scheduled agents and should not be manually edited
 as release notes.
 
-## Skills Catalog (141 skills)
+## Skills Catalog (142 skills)
 
 > 依角色看（我是誰、事情走到哪一步、該叫誰，每個角色一套 PDCA）→ [docs/skills-by-role.md](docs/skills-by-role.md)。
 
@@ -197,6 +197,7 @@ as release notes.
 | **github-repo-audit** | `/github-repo-audit` 或自動 | Audit a GitHub repository for structure quality, documentation coverage |
 | **protect-secrets** | Hook (PreToolUse) | 攔截讀取/修改 .env、private keys、credentials 等敏感檔案 |
 | **say-it-plain** | `/say-it-plain` 或自動 | 把「講不清、抓不到重點、要人一問再問」的中文重寫成人能秒懂的版本——結論先行 |
+| **session-away-guard** | Hook (PreToolUse) | PreToolUse hook (Bash, PowerShell) that runs gstack's destructive-command check… |
 
 ### git/ — Git/GitHub
 
@@ -336,7 +337,7 @@ as release notes.
 | invest | 1 | 1 | — | — |
 | hr | — | 1 | 1 | — |
 | knowledge | 1 | 5 | — | 1 |
-| platform | 1 | 13 | 7 | 5 |
+| platform | 1 | 14 | 7 | 5 |
 | dev | 27 | 24 | 10 | 7 |
 | shared | 1 | 16 | 2 | — |
 

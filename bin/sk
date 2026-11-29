@@ -89,8 +89,6 @@ Deploy & Infrastructure:
   todo [--fix]        One page of what is still outstanding: down services,
                       uncommitted work, ROADMAP backlog. --fix applies the AUTO
                       items, --notify pushes to Telegram when anything is RED.
-  night [dir] [-- args] All-night Claude session: guard warns instead of asking,
-                      no idle sleep, Remote Control on (bin/sk-night). --dry-run
   code exec --executor qwen|codex|gemini -C <dir> --brief-file <f>
                       Run one coding ticket on an executor via codex exec
                       (agent-code-dispatch). Also: code proxy start|stop|status.
@@ -625,19 +623,59 @@ if status_want:
     if not (os.path.isfile(script) and os.access(script, os.X_OK)):
         unreadable.append(status_want["command"])
 
-if action == "install" and (missing or status_installed):
+# "supersedes": a manifest hook replaces another registration. session-away-guard
+# replaces gstack's own destructive-guard entry, because with both registered
+# gstack's "ask" outranks the warning. The gstack switch goes off too, so that
+# gstack setup does not register its hook again. Nothing is removed while the
+# replacing script is not deployed, so the old check stays until the new one runs.
+import subprocess
+gstack_config = os.path.expanduser("~/.claude/skills/gstack/bin/gstack-config")
+stale, switches_on = [], []
+for want in manifest["hooks"]:
+    sup = want.get("supersedes")
+    if not sup or want["command"] in unreadable:
+        continue
+    suffix = sup.get("command_suffix")
+    for event, entries in hooks.items():
+        for e in entries:
+            for h in e.get("hooks", []):
+                if suffix and h.get("command", "").endswith(suffix):
+                    stale.append((event, h["command"]))
+    key = sup.get("gstack_switch_off")
+    if key and os.access(gstack_config, os.X_OK):
+        try:
+            value = subprocess.run([gstack_config, "get", key], capture_output=True,
+                                   text=True, timeout=10).stdout.strip()
+        except Exception:
+            value = ""
+        if value != "off":
+            switches_on.append(key)
+
+if action == "install" and (missing or status_installed or stale):
     for want in missing:
         entry = {"hooks": [{"type": "command", "command": want["command"]}]}
         if want.get("matcher"):
             entry = {"matcher": want["matcher"], **entry}
         hooks.setdefault(want["event"], []).append(entry)
+    stale_cmds = {c for _, c in stale}
+    for event in list(hooks):
+        kept = []
+        for e in hooks[event]:
+            e["hooks"] = [h for h in e.get("hooks", []) if h.get("command") not in stale_cmds]
+            if e["hooks"]:
+                kept.append(e)
+        hooks[event] = kept
     with open(settings_path, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, indent=2)
         f.write("\n")
     if missing:
-        print(f"  installed {len(missing)} hook(s); restart Claude Code to load them")
+        # Checked 2026-11-29 (Claude Code 2.1.332): a running session loads a
+        # changed registration in about a second.
+        print(f"  installed {len(missing)} hook(s); running sessions load them in about a second")
     for w in missing:
         print(f"    + {w['event']} {w.get('matcher') or '-'} -> {w['command']}")
+    for event, c in stale:
+        print(f"    x {event} -> {c} (superseded)")
     if status_installed:
         print(f"  installed statusLine -> {status_want['command']} (shows from the next prompt)")
 elif missing:
@@ -646,6 +684,18 @@ elif missing:
         print(f"    - {w['event']} {w.get('matcher') or '-'} -> {w['command']}")
 else:
     print(f"  all {len(present)} manifest hook(s) registered")
+
+if action == "install":
+    for key in switches_on:
+        subprocess.run([gstack_config, "set", key, "off"], capture_output=True, timeout=10)
+        print(f"  gstack switch {key} -> off (gstack setup does not register its own hook again)")
+else:
+    if stale:
+        print(f"  {len(stale)} superseded hook(s) still registered — run: sk hooks install")
+        for event, c in stale:
+            print(f"    x {event} -> {c}")
+    for key in switches_on:
+        print(f"  gstack switch {key} is on, so gstack setup registers its hook again — run: sk hooks install")
 
 if status_conflict:
     print(f"  statusLine is set to another command; manifest wants {status_want['command']}")
@@ -656,7 +706,8 @@ if unreadable:
     for c in unreadable:
         print(f"    ! {c}")
     sys.exit(1)
-sys.exit(0 if (not missing or action == "install") and not status_conflict else 1)
+drift = bool(stale or switches_on) and action != "install"
+sys.exit(0 if (not missing or action == "install") and not status_conflict and not drift else 1)
 PYHOOK
       ;;
     -h|--help)
@@ -4646,7 +4697,6 @@ case "${1:-help}" in
   update)     cmd_update "${2:-}" ;;
   reboot)     shift; exec "$REPO_DIR/bin/sk-reboot" "$@" ;;
   todo)       shift; exec "$REPO_DIR/bin/sk-todo" "$@" ;;
-  night)      shift; exec "$REPO_DIR/bin/sk-night" "$@" ;;
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
   work-root)  shift; exec python3 "$REPO_DIR/scripts/work_roots.py" "$@" ;;
   deck-index) shift; exec python3 "$REPO_DIR/scripts/deck_index.py" "$@" ;;
