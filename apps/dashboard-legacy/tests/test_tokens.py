@@ -113,7 +113,7 @@ class CodexParserTest(unittest.TestCase):
             {"timestamp": "2026-09-23T06:39:00.000Z", "ordinal": 25, "type": "event_msg",
              "payload": {"type": "token_count", "info": {"total_token_usage": {
                  "input_tokens": 1500, "cached_input_tokens": 1000,
-                 "cache_write_input_tokens": 20, "output_tokens": 80, "total_tokens": 1600}}}},
+                 "cache_write_input_tokens": 20, "output_tokens": 80, "total_tokens": 1580}}}},
         ]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rollout-2026-09-23T14-37-50-sess-1.jsonl"
@@ -124,9 +124,11 @@ class CodexParserTest(unittest.TestCase):
         self.assertEqual(project["sessions"], ["sess-1"])
         self.assertEqual(project["messages"], 2)
         self.assertEqual(project["tool_calls"], 1)
-        # request 1: input 1000-600=400, out 50, cache_read 600, cache_create 0
-        # request 2: input 500-400=100, out 30, cache_read 400, cache_create 20
-        self.assertEqual(project["models"]["gpt-6-sol"], [500, 80, 1000, 20])
+        # Cached and cache-write tokens are parts of input_tokens (OpenAI input_tokens_details);
+        # 476d988 (2026-10-04) nets both out of input. This test kept the older rule until 2026-11-30.
+        # request 1: input 1000-600-0=400, out 50, cache_read 600, cache_create 0
+        # request 2: input 500-400-20=80, out 30, cache_read 400, cache_create 20
+        self.assertEqual(project["models"]["gpt-6-sol"], [480, 80, 1000, 20])
         self.assertTrue(all(r["key"].startswith("codex:sess-1:") for r in project["requests"]))
 
     def test_old_rollout_model_comes_from_provenance(self) -> None:
