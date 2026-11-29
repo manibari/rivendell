@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.9.0
+version: 2.10.0
 languages: all
 ---
 
@@ -462,8 +462,11 @@ for example a registry import. Keep such an import with `# noqa: F401`.
       - Tests: <command> -> <result>
       - Fix rounds: 0
 
-- After the push, remove the ticket's worktree (`git worktree remove`, no `--force`) and delete its branch, local
-  (`git branch -d`) and on the remote if it was pushed. Keep a worktree that a running server uses. (2026-11-23,
+- After the push, remove the ticket's worktree and its local branch with
+  `~/.claude/skills/session-away-guard/scripts/worktree_rm.py --branch <path>` (`sk worktree rm`). It keeps a
+  worktree that a process uses or that has uncommitted tracked changes, and a branch that main does not hold.
+  It does not stop for a confirmation (owner 2026-11-29 「改成不跳確認」); `git worktree remove --force` in a
+  command that reads its path from `$(...)` does. Delete the remote branch if it was pushed. (2026-11-23,
   ChimesERP: 305 worktrees used 91 GB of a disk with 91 GB free; the owner: 「清」.)
 
 ### 7. Report to the user (Traditional Chinese)

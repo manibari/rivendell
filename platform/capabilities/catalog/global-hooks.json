@@ -23,7 +23,7 @@
       "event": "PreToolUse",
       "matcher": "Bash|PowerShell",
       "command": "~/.claude/skills/session-away-guard/scripts/away-guard-hook.sh",
-      "why": "session-away-guard: gstack's destructive-command check, but after 20 min with no keyboard or mouse input an ask becomes a warning (a deny stays a deny). Owner 2026-11-29 「做自動版，門檻 20 分鐘」, after the 11-28 run waited 14 h on an ask.",
+      "why": "session-away-guard: gstack's destructive-command check, but after 20 min with no keyboard or mouse input an ask becomes a warning (a deny stays a deny); a cleanup of git worktrees never asks. Owner 2026-11-29 「做自動版，門檻 20 分鐘」「改成不跳確認」, after the 11-28 run waited 14 h on an ask.",
       "supersedes": {
         "command_suffix": "/gstack/hosts/claude/hooks/destructive-guard-hook",
         "gstack_switch_off": "destructive_guard",

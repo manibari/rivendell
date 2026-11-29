@@ -89,6 +89,9 @@ Deploy & Infrastructure:
   todo [--fix]        One page of what is still outstanding: down services,
                       uncommitted work, ROADMAP backlog. --fix applies the AUTO
                       items, --notify pushes to Telegram when anything is RED.
+  worktree rm [--branch] [--discard] <path>...
+                      Remove worktrees under .worktrees/ or .claude/worktrees/ with no
+                      confirmation; keeps one in use or with tracked changes.
   code exec --executor qwen|codex|gemini -C <dir> --brief-file <f>
                       Run one coding ticket on an executor via codex exec
                       (agent-code-dispatch). Also: code proxy start|stop|status.
@@ -4698,6 +4701,8 @@ case "${1:-help}" in
   reboot)     shift; exec "$REPO_DIR/bin/sk-reboot" "$@" ;;
   todo)       shift; exec "$REPO_DIR/bin/sk-todo" "$@" ;;
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
+  worktree)   shift; [ "${1:-}" = rm ] && shift || { echo "Usage: sk worktree rm [--branch] [--discard] <path>..."; exit 2; }
+              exec python3 "$REPO_DIR/skills/quality/session-away-guard/scripts/worktree_rm.py" "$@" ;;
   work-root)  shift; exec python3 "$REPO_DIR/scripts/work_roots.py" "$@" ;;
   deck-index) shift; exec python3 "$REPO_DIR/scripts/deck_index.py" "$@" ;;
   deck-preflight) shift; exec python3 "$REPO_DIR/scripts/deck_preflight.py" "$@" ;;

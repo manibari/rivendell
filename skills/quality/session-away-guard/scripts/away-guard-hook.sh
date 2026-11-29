@@ -14,6 +14,10 @@
 # (not macOS), the check asks as before. A session that sets
 # GSTACK_SESSION_KIND keeps that kind; this hook does not change it.
 #
+# Someone at the Mac still gets no ask for a cleanup of git worktrees only
+# (owner 2026-11-29 「改成不跳確認」): worktree_cleanup.py decides it, for a
+# folder under .worktrees/ or .claude/worktrees/ that no other process uses.
+#
 # Each command that ran without an ask gets one line in
 # ~/.local/state/sk/away-guard.log, masked and cut to 300 characters.
 #
@@ -25,10 +29,11 @@
 set -u
 
 GUARD="$HOME/.claude/skills/gstack/hosts/claude/hooks/destructive-guard-hook"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG="${SK_AWAY_GUARD_LOG:-$HOME/.local/state/sk/away-guard.log}"
 MINUTES="${SK_AWAY_MINUTES:-20}"
 GSTACK_OFF_NOTE='off: gstack-config set destructive_guard off'
-ASK_NOTE="rivendell session-away-guard: 鍵盤滑鼠 ${MINUTES} 分鐘沒動時只警告不停下"
+ASK_NOTE="rivendell session-away-guard: 鍵盤滑鼠 ${MINUTES} 分鐘沒動、或只清 worktree 時不停下"
 
 [ -x "$GUARD" ] || exit 0
 payload="$(cat)"
@@ -61,7 +66,7 @@ cmd = re.sub(r"[A-Za-z0-9_\-]{32,}", "***", cmd)
 if len(cmd) > 300:
     cmd = cmd[:300] + "..."
 now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-print("\t".join([now, f"away {sys.argv[1]}m", str(d.get("cwd", "")),
+print("\t".join([now, sys.argv[1], str(d.get("cwd", "")),
                  str(d.get("session_id", ""))[:8], cmd]))
 PY
 }
@@ -75,14 +80,24 @@ esac
 idle="$(idle_seconds)"
 # The notes stay unquoted in ${out//pattern/note}: bash 3.2 keeps quotes there
 # literally. They hold no "&", which bash 5.2 replaces with the match.
-if [ -n "${GSTACK_SESSION_KIND:-}" ] || ! [[ "$idle" =~ ^[0-9]+$ ]] || [ "$idle" -lt $((MINUTES * 60)) ]; then
+if [ -n "${GSTACK_SESSION_KIND:-}" ]; then
   printf '%s\n' "${out//"$GSTACK_OFF_NOTE"/$ASK_NOTE}"
   exit 0
 fi
 
-mins=$((idle / 60))
+if [[ "$idle" =~ ^[0-9]+$ ]] && [ "$idle" -ge $((MINUTES * 60)) ]; then
+  mins=$((idle / 60))
+  label="away ${mins}m"
+  note="rivendell session-away-guard: 鍵盤滑鼠 ${mins} 分鐘沒動，沒問就執行，紀錄在 ~/.local/state/sk/away-guard.log"
+elif names="$(AWAY_PAYLOAD="$payload" python3 "$HERE/worktree_cleanup.py" "$GUARD" 2>/dev/null)"; then
+  label="worktree"
+  note="rivendell session-away-guard: 只清 worktree（${names:0:160}），不跳確認，紀錄在 ~/.local/state/sk/away-guard.log"
+else
+  printf '%s\n' "${out//"$GSTACK_OFF_NOTE"/$ASK_NOTE}"
+  exit 0
+fi
+
 out="$(run_check GSTACK_SESSION_KIND=unattended)"
-note="rivendell session-away-guard: 鍵盤滑鼠 ${mins} 分鐘沒動，沒問就執行，紀錄在 ~/.local/state/sk/away-guard.log"
 printf '%s\n' "${out//"$GSTACK_OFF_NOTE"/$note}"
-case "$out" in *'"systemMessage"'*) log_line "$mins" ;; esac
+case "$out" in *'"systemMessage"'*) log_line "$label" ;; esac
 exit 0
