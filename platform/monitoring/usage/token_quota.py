@@ -20,16 +20,20 @@ Quota readings:
 Cost bounds. Codex rollouts are parsed whole once and cached by (mtime, size)
 (~2s for the full history). Claude logs are far larger (GBs a week), so they are
 read only from the start of the earliest still-open window, incrementally, in a
-background thread; a window's result is stored in SQLite so a finished window is
+    child process; a window's result is stored in SQLite so a finished window is
 never recomputed. Requests only read the cache and never parse.
 """
 
 from __future__ import annotations
 
 import bisect
+import fcntl
 import json
+import os
 import sqlite3
 import statistics
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -75,7 +79,6 @@ class _ClaudeTail:
 
 _codex_cache: dict[str, tuple[float, int, list, list]] = {}
 _claude_tails: dict[str, _ClaudeTail] = {}
-_state: dict[str, Any] = {"computed_at": None, "error": None}
 _lock = threading.Lock()
 _started = False
 
@@ -125,7 +128,31 @@ def _connect() -> sqlite3.Connection:
         conn.execute("ALTER TABLE token_quota_window ADD COLUMN step_ratios TEXT NOT NULL DEFAULT '[]'")
     if "model_tokens" not in columns:
         conn.execute("ALTER TABLE token_quota_window ADD COLUMN model_tokens TEXT NOT NULL DEFAULT '{}'")
+    conn.execute("""CREATE TABLE IF NOT EXISTS token_quota_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        computed_at INTEGER,
+        error TEXT
+    )""")
     return conn
+
+
+def _write_meta(computed_at: int | None, error: str | None) -> None:
+    with _connect() as conn:
+        conn.execute("""INSERT INTO token_quota_meta (id, computed_at, error)
+            VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                computed_at = COALESCE(excluded.computed_at, token_quota_meta.computed_at),
+                error = excluded.error""", (computed_at, error))
+
+
+def _read_meta() -> tuple[int | None, str | None]:
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT computed_at, error FROM token_quota_meta WHERE id = 1").fetchone()
+    except sqlite3.Error:
+        return None, None
+    return (row[0], row[1]) if row else (None, None)
 
 
 # ── Codex ───────────────────────────────────────────────────────────────
@@ -605,6 +632,7 @@ def _cycle_estimate(w: dict) -> dict | None:
 def get_quota(now: float | None = None) -> dict[str, Any]:
     """Accounts with their latest quota reading, plus every reset window."""
     now = time.time() if now is None else now
+    computed_at, error = _read_meta()
     windows = _stored_windows()
     names = accounts.labels()
     seen = _sightings()
@@ -681,8 +709,8 @@ def get_quota(now: float | None = None) -> dict[str, Any]:
     advise(shown, now)
     return {
         "generated_at": int(now),
-        "computed_at": _state["computed_at"],
-        "error": _state["error"],
+        "computed_at": computed_at,
+        "error": error,
         "claude_log_present": CLAUDE_QUOTA_LOG.exists(),
         "hidden_idle_accounts": len(acct) - len(shown),
         "accounts": sorted(shown, key=lambda a: -a["last_seen"]),
@@ -690,21 +718,48 @@ def get_quota(now: float | None = None) -> dict[str, Any]:
     }
 
 
+def _run_once() -> None:
+    lock_path = Path(str(_history_db_path()) + ".quota.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        try:
+            refresh()
+            _write_meta(int(time.time()), None)
+        except Exception as exc:
+            _write_meta(None, f"配額更新失敗：{type(exc).__name__}: {exc}")
+
+
+def _run_forever(parent: int) -> None:
+    """Refresh every REFRESH_S in one long-lived child, so the per-file parse cache
+    (_codex_cache, the Claude tails) stays warm. Exit when the API process is gone."""
+    while os.getppid() == parent:
+        _run_once()
+        time.sleep(REFRESH_S)
+
+
+def _loop() -> None:
+    python_path = os.pathsep.join([str(Path(__file__).resolve().parents[2]), *sys.path])
+    code = ("import os; os.nice(10); "
+            "from monitoring.usage.token_quota import _run_forever; "
+            f"_run_forever({os.getpid()})")
+    while True:
+        child = subprocess.Popen([sys.executable, "-c", code],
+                                 env={**os.environ, "PYTHONPATH": python_path},
+                                 start_new_session=True)
+        child.wait()
+        time.sleep(REFRESH_S)
+
+
 def start_refresher() -> None:
-    """Recompute in a daemon thread every REFRESH_S for the life of the API."""
+    """Launch one quota refresh child at a time from a daemon thread."""
     global _started
     with _lock:
         if _started:
             return
         _started = True
 
-    def loop() -> None:
-        while True:
-            try:
-                refresh()
-                _state["computed_at"], _state["error"] = int(time.time()), None
-            except Exception as exc:  # a half-written log must not kill the thread
-                _state["error"] = f"{type(exc).__name__}: {exc}"
-            time.sleep(REFRESH_S)
-
-    threading.Thread(target=loop, name="token-quota-refresher", daemon=True).start()
+    threading.Thread(target=_loop, name="token-quota-launcher", daemon=True).start()

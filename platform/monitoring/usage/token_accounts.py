@@ -16,8 +16,12 @@ a variable that is stored, logged or returned.
 from __future__ import annotations
 
 import base64
+import fcntl
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -153,20 +157,38 @@ def labels() -> dict[tuple[str, str], str]:
     return {(source, account_id): label for source, account_id, label in rows}
 
 
+def _run_once() -> None:
+    lock_path = Path(str(_history_db_path()) + ".accounts.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        try:
+            observe()
+        except Exception:
+            pass  # A locked DB or half-written config must not kill the sampler.
+
+
+def _loop() -> None:
+    python_path = os.pathsep.join([str(Path(__file__).resolve().parents[2]), *sys.path])
+    code = ("import os; os.nice(10); "
+            "from monitoring.usage.token_accounts import _run_once; _run_once()")
+    while True:
+        child = subprocess.Popen([sys.executable, "-c", code],
+                                 env={**os.environ, "PYTHONPATH": python_path},
+                                 start_new_session=True)
+        child.wait()
+        time.sleep(OBSERVE_SEC)
+
+
 def start_observer() -> None:
-    """Sample the current login in a daemon thread for the life of the API."""
+    """Launch one account observation child at a time from a daemon thread."""
     global _started
     with _start_lock:
         if _started:
             return
         _started = True
 
-    def loop() -> None:
-        while True:
-            try:
-                observe()
-            except Exception:
-                pass  # a locked DB or a half-written config must not kill the sampler
-            time.sleep(OBSERVE_SEC)
-
-    threading.Thread(target=loop, name="token-account-observer", daemon=True).start()
+    threading.Thread(target=_loop, name="token-account-launcher", daemon=True).start()
