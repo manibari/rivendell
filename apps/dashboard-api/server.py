@@ -82,8 +82,9 @@ from routes.monitoring.disk import router as disk_router  # noqa: E402
 from routes.monitoring.errors import router as errors_router  # noqa: E402
 from routes.monitoring.git import router as git_router  # noqa: E402
 from routes.monitoring.sensors import router as sensors_router  # noqa: E402
+from routes.monitoring.live import router as live_router  # noqa: E402
 
 for monitoring_router in (health_router, disk_router, errors_router, git_router, usage_router,
                           usage_timeline_router, usage_quota_router, token_watch_router, issues_router,
-                          sensors_router):
+                          sensors_router, live_router):
     app.include_router(monitoring_router)

@@ -48,6 +48,7 @@ import sys
 import time
 import urllib.request
 from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -327,6 +328,11 @@ def cmd_exec(args) -> int:
         with open(events, "w") as out, open(run_dir / "stderr.log", "a") as err:
             proc = subprocess.Popen(cmd + [prompt], env=env, stdin=subprocess.DEVNULL,
                                     stdout=out, stderr=err, start_new_session=True)
+            (run_dir / "run.json").write_text(json.dumps({
+                "pid": proc.pid, "executor": args.executor, "worktree": str(cwd),
+                "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat(),
+                "brief_file": str(Path(args.brief_file).resolve()) if args.brief_file else str(run_dir / "brief.md"),
+            }))
             stopped = watch(proc, events, args.idle_min * 60, args.timeout_min * 60)
         attempt_usage, error = read_events(events)
         add_usage(usage, attempt_usage)

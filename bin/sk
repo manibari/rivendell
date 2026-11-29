@@ -92,6 +92,7 @@ Deploy & Infrastructure:
   worktree rm [--branch] [--discard] <path>...
                       Remove worktrees under .worktrees/ or .claude/worktrees/ with no
                       confirmation; keeps one in use or with tracked changes.
+  live [--json]       顯示即時開發看板；--json 輸出 JSON
   code exec --executor qwen|codex|gemini -C <dir> --brief-file <f>
                       Run one coding ticket on an executor via codex exec
                       (agent-code-dispatch). Also: code proxy start|stop|status.
@@ -4700,6 +4701,8 @@ case "${1:-help}" in
   update)     cmd_update "${2:-}" ;;
   reboot)     shift; exec "$REPO_DIR/bin/sk-reboot" "$@" ;;
   todo)       shift; exec "$REPO_DIR/bin/sk-todo" "$@" ;;
+  live)       shift; [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "--json" ]; } || { echo "用法：sk live [--json]" >&2; exit 2; }
+              PYTHONPATH="$REPO_DIR/platform/monitoring${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import json, sys; from live import build_board, format_board; board = build_board(); print(json.dumps(board, ensure_ascii=False) if "--json" in sys.argv else format_board(board))' "$@" ;;
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
   worktree)   shift; [ "${1:-}" = rm ] && shift || { echo "Usage: sk worktree rm [--branch] [--discard] <path>..."; exit 2; }
               exec python3 "$REPO_DIR/skills/quality/session-away-guard/scripts/worktree_rm.py" "$@" ;;
