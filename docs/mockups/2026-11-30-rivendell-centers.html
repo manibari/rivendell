@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rivendell 管理中心與開發中心（mockup）</title>
+<!-- Mockup for docs/design/2026-11-30-rivendell-centers-sd.md. Sample data only. -->
+<style>
+:root{--bg:#fafafa;--surface:#fff;--surface-2:#f3f4f6;--border:#e5e7eb;--border-strong:#d1d5db;--text:#0a0a0a;--text-muted:#6b7280;--text-subtle:#9ca3af;--accent:#2d4a3e;--accent-soft:#5b7a6a;--accent-bg:#e8efea;--ok:#10b981;--warn:#f59e0b;--err:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 Geist,-apple-system,"PingFang TC",sans-serif}
+.mono{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-feature-settings:'tnum' 1}
+.shell{display:flex;min-height:100vh}
+aside{width:240px;flex:none;background:var(--surface);border-right:1px solid var(--border);padding:16px 12px}
+.logo{font-weight:600;letter-spacing:-.02em;color:var(--accent);font-size:16px;margin:0 8px 16px}
+.switch{display:flex;background:var(--surface-2);border-radius:6px;padding:3px;margin-bottom:16px}
+.switch a{flex:1;text-align:center;padding:6px 0;border-radius:4px;color:var(--text-muted);text-decoration:none;font-weight:500}
+.switch a.on{background:var(--surface);color:var(--accent);border:1px solid var(--border-strong)}
+.group{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-subtle);margin:16px 8px 4px}
+nav a{display:block;padding:6px 8px;border-radius:4px;color:var(--text);text-decoration:none}
+nav a.on{background:var(--accent-bg);color:var(--accent);font-weight:500}
+nav a .n{float:right;font-size:11px;color:var(--text-subtle)}
+main{flex:1;padding:24px 32px;max-width:1280px}
+.crumb{font-size:12px;color:var(--text-muted)}
+h2{font-size:28px;font-weight:600;letter-spacing:-.02em;margin:4px 0 4px}
+.sub{color:var(--text-muted);font-size:12px;margin-bottom:20px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:16px;margin-bottom:16px}
+.card h3{font-size:18px;font-weight:600;margin:0 0 12px;letter-spacing:-.02em;display:flex;gap:12px;align-items:baseline}
+.card h3 small{font-size:12px;color:var(--text-muted);font-weight:400}
+.alert{border-left:3px solid var(--warn)}
+.alert .row{display:flex;gap:12px;padding:6px 0;border-top:1px solid var(--border)}
+.alert .row:first-of-type{border-top:0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle}
+.ok{background:var(--ok)}.warn{background:var(--warn)}.err{background:var(--err)}.idle{background:var(--border-strong)}
+table{width:100%;border-collapse:collapse}
+th{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);text-align:left;font-weight:500;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+td.muted,.muted{color:var(--text-muted)}
+.chip{font-family:"Geist Mono",monospace;font-size:10px;border:1px solid var(--border);border-radius:2px;padding:1px 6px;background:var(--surface)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cut{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more{font-size:12px;color:var(--text-muted);padding-top:8px}
+.counts{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.count{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px 14px;min-width:110px}
+.count b{display:block;font-size:22px;font-weight:600}
+.count.owner{border-color:var(--accent);background:var(--accent-bg)}
+.view{display:none}.view:target{display:block}
+main:not(:has(.view:target)) #live{display:block}
+.nav-dev{display:none}
+body:has(#progress:target) .nav-ops{display:none}
+body:has(#progress:target) .nav-dev{display:block}
+body:has(#progress:target) .switch a.on{background:none;border:0;color:var(--text-muted)}
+body:has(#progress:target) .switch a.dev{background:var(--surface);color:var(--accent);border:1px solid var(--border-strong)}
+.topbar{display:none}
+@media (max-width:767px){
+  aside{display:none}
+  .topbar{display:flex;flex-wrap:wrap;position:sticky;top:0;background:var(--surface);border-bottom:1px solid var(--border);padding:10px 16px;align-items:center;gap:8px 12px;z-index:2}
+  .topbar .logo{flex:1}
+  .topbar .switch{margin:0;order:3;flex-basis:100%}
+  .shell{display:block}
+  main{padding:16px;max-width:100%}
+  .grid{grid-template-columns:1fr}
+  table{table-layout:fixed}
+  td,th{overflow:hidden;text-overflow:ellipsis}
+  .cut{max-width:none;white-space:normal;word-break:break-all}
+  .alert .row{flex-wrap:wrap;gap:2px 8px}
+  .alert .row>span:last-child{flex-basis:100%;font-size:12px}
+  .hide-phone{display:none}
+  h2{font-size:22px}
+}
+</style>
+</head>
+<body>
+<div class="topbar"><span class="logo" style="margin:0">rivendell</span>
+  <div class="switch"><a href="#live" class="on">管理中心</a><a href="#progress" class="dev">開發中心</a></div><span class="muted">選單</span></div>
+<div class="shell">
+<aside>
+  <div class="logo">rivendell</div>
+  <div class="switch"><a href="#live" class="on">管理中心</a><a href="#progress" class="dev">開發中心</a></div>
+  <nav class="nav-dev">
+    <div class="group">開發</div>
+    <a href="#progress" class="on">開發進度 <span class="n">2 等你決定</span></a>
+    <a href="#progress">版本與交付</a>
+    <a href="#progress">開發藍圖</a>
+    <div class="group">技能庫</div>
+    <a href="#progress">Skill 總覽</a><a href="#progress">依角色看</a><a href="#progress">Skill Harvest</a>
+    <div class="group">其他</div>
+    <a href="#progress">工作流程</a><a href="#progress">文件</a>
+  </nav>
+  <nav class="nav-ops">
+    <div class="group">現在</div>
+    <a href="#live">總覽</a>
+    <a href="#live" class="on">即時開發 <span class="n">3 待處理</span></a>
+    <a href="#live">Token 用量</a>
+    <a href="#live">排程</a>
+    <div class="group">系統健康</div>
+    <a href="#live">系統監控</a><a href="#live">磁碟容量</a><a href="#live">排程健康</a><a href="#live">最近錯誤</a><a href="#live">Git 衛生</a><a href="#live">SSOT 漂移</a>
+    <div class="group">資產</div>
+    <a href="#live">部署與 port</a><a href="#live">專案</a>
+  </nav>
+</aside>
+
+<main>
+<!-- View 1: 管理中心 › 即時開發 -->
+<section id="live" class="view">
+  <div class="crumb">管理中心 › 即時開發</div>
+  <h2>即時開發</h2>
+  <div class="sub mono">資料時間 06:42:15 · 每 15 秒更新 · 不叫醒任何 session</div>
+
+  <div class="card alert">
+    <h3>需要你處理 <small>3 項</small></h3>
+    <div class="row"><span><span class="dot warn"></span>Yggdrasil</span><span>等你回覆、工具執行超過 10 分鐘</span><span class="muted mono">session 5bb09aa6 · 18 分鐘</span></div>
+    <div class="row"><span><span class="dot err"></span>ChimesERP</span><span>派工沒有結果：codex-979-knowledge-scopes-screen</span><span class="muted mono">2 小時前</span></div>
+    <div class="row"><span><span class="dot warn"></span>Personal</span><span>工具執行超過 10 分鐘</span><span class="muted mono">session 61afa1be · 12 分鐘</span></div>
+  </div>
+
+  <div class="card">
+    <h3>ChimesERP <small>工作樹 197 · 最近一次排程部署 11-29 00:10（手動部署不在這裡）</small></h3>
+    <div class="grid">
+      <div>
+        <table>
+          <tr><th>工作階段</th><th>狀態</th><th class="hide-phone">上下文</th></tr>
+          <tr><td>主開發 <span class="chip">f2656c17</span><div class="muted cut mono">Bash git status --short · 自 06:38</div></td><td><span class="dot ok"></span>忙碌 4 分鐘</td><td class="mono hide-phone">928k</td></tr>
+          <tr><td>Bug <span class="chip">2d2030e7</span><div class="muted cut">最近：批次 E 的驗收跑完了，結果寫進各票。</div></td><td><span class="dot ok"></span>忙碌 1 分鐘</td><td class="mono hide-phone">771k</td></tr>
+          <tr><td>chimeserp <span class="chip">92e3f090</span></td><td><span class="dot idle"></span>閒置 17 天</td><td class="mono hide-phone">119k</td></tr>
+        </table>
+      </div>
+      <div>
+        <table>
+          <tr><th>派工</th><th>狀態</th><th class="hide-phone">最後事件</th></tr>
+          <tr><td class="mono cut">codex-998-invoice-flow-notices</td><td><span class="dot ok"></span>執行中</td><td class="mono hide-phone">剛剛</td></tr>
+          <tr><td class="mono cut">codex-1057-hr-claims-regroup</td><td><span class="dot ok"></span>執行中</td><td class="mono hide-phone">剛剛</td></tr>
+          <tr><td class="mono cut">gemini-1063-ticket-history</td><td><span class="dot ok"></span>執行中</td><td class="mono hide-phone">1 分鐘前</td></tr>
+          <tr><td class="mono cut">codex-979-knowledge-scopes-screen</td><td><span class="dot err"></span>沒有結果</td><td class="mono hide-phone">2 小時前</td></tr>
+        </table>
+        <div class="more">另有 101 個已完成 · 展開</div>
+      </div>
+    </div>
+    <table style="margin-top:12px">
+      <tr><th>最近合併</th><th class="hide-phone">時間</th></tr>
+      <tr><td class="mono cut">v0.305.12 · ERP-1058 考勤新畫面修正</td><td class="mono hide-phone">05:04</td></tr>
+      <tr><td class="mono cut">v0.305.11 · ERP-1057 報帳分類重整</td><td class="mono hide-phone">05:04</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>PTI-ARES <small>工作樹 16</small></h3>
+    <table>
+      <tr><th>工作階段</th><th>狀態</th><th class="hide-phone">上下文</th></tr>
+      <tr><td>PTI-ARES <span class="chip">25101161</span><div class="muted cut">最近：沒有東西要推了，main 和部署分支都在 1.100.2。</div></td><td><span class="dot idle"></span>閒置 44 分鐘</td><td class="mono hide-phone">178k</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- View 2: 開發中心 › 開發進度 -->
+<section id="progress" class="view">
+  <div class="crumb">開發中心 › 開發進度</div>
+  <h2>開發進度</h2>
+  <div class="sub mono">來源 TODOS.md @ 8e8729d · 版本 0.4.0</div>
+  <div class="counts">
+    <div class="count owner"><b>2</b>等你決定</div>
+    <div class="count"><b>1</b>進行中</div>
+    <div class="count"><b>6</b>待開始</div>
+    <div class="count"><b>2</b>待驗收</div>
+    <div class="count"><b>14</b>已完成</div>
+  </div>
+  <div class="card">
+    <table>
+      <tr><th>票</th><th>標題</th><th>狀態</th><th class="hide-phone">模組</th><th class="hide-phone">版本</th></tr>
+      <tr><td class="mono">RIV-004</td><td>兩個中心的外框、選單切換、舊網址轉址</td><td><span class="dot warn"></span>等你同意 mockup</td><td class="hide-phone"><span class="chip">dashboard.web</span></td><td class="hide-phone muted">—</td></tr>
+      <tr><td class="mono">RIV-009</td><td>Token 每日加總表（全部歷史約 1 秒）</td><td><span class="dot ok"></span>進行中 · codex</td><td class="hide-phone"><span class="chip">monitoring.usage</span></td><td class="hide-phone muted">—</td></tr>
+      <tr><td class="mono">RIV-011</td><td>Token 用量改用資料庫</td><td><span class="dot warn"></span>待驗收</td><td class="hide-phone"><span class="chip">monitoring.usage</span></td><td class="hide-phone mono">0.3.2</td></tr>
+      <tr><td class="mono">RIV-010</td><td>即時看板後端與 sk live</td><td><span class="dot warn"></span>待驗收</td><td class="hide-phone"><span class="chip">monitoring.live</span></td><td class="hide-phone mono">0.3.1</td></tr>
+      <tr><td class="mono">RIV-003</td><td>push 前的版本檢查與交付紀錄</td><td><span class="dot idle"></span>待開始</td><td class="hide-phone"><span class="chip">release</span></td><td class="hide-phone muted">—</td></tr>
+    </table>
+    <div class="more">每頁 15 筆 · 點一張票打開抽屜：內容、歷程、前置票、交付版本、藍圖位置</div>
+  </div>
+</section>
+</main>
+</div>
+</body>
+</html>
