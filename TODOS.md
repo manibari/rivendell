@@ -1,0 +1,49 @@
+# TODOS
+
+Tickets of rivendell, with fixed IDs (`RIV-NNN`). This file is the source of the 開發中心 › 開發進度 page
+(`docs/design/2026-11-30-rivendell-centers-sd.md`). A ticket is created here before code; a merged ticket is
+`review` (待驗收) until the owner accepts it; only the owner closes a ticket (spine-roadmap, spine-dev-center).
+
+Line format: `- [status] **RIV-NNN SLUG: title** — module: <blueprint module>; version: <x.y.z or ->; note`.
+Status: ` ` open, `~` in progress, `r` review (merged, waits for the owner), `x` done (accepted), `-` dropped.
+Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes a view of this file.
+
+## 管理中心 and 開發中心 (owner 2026-11-30: 「可以，開發」)
+
+- [x] **RIV-001 TODOS-FILE: TODOS.md with fixed ticket IDs** — module: dev.tickets; version: -; Claude
+- [ ] **RIV-002 BLUEPRINT-FILE: docs/development/blueprint.json with module IDs** — module: dev.blueprint; version: -; Claude, from docs/architecture/repository-layout.md
+- [ ] **RIV-003 VERSION-GATE: pre-push version gate and deliveries ledger** — module: release; version: -; alias ROADMAP 「rivendell 自身裝 version pre-push gate」; codex
+- [ ] **RIV-012 LOGIN: JWT login, owner account CLI, /api/* guard, /api/ping, login page** — module: dashboard.auth; version: -; codex; owner: 「這邊就用 jwt 登入就好」
+- [ ] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: -; codex; needs RIV-012
+- [ ] **RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page** — module: monitoring.live; version: -; codex; needs RIV-004
+- [ ] **RIV-006 DEV-PROGRESS-PAGE: 開發中心 › 開發進度 page and /api/dev/tickets** — module: dev.tickets; version: -; codex; needs RIV-001, RIV-004
+- [ ] **RIV-007 DEV-VERSIONS-PAGE: 開發中心 › 版本與交付 page and /api/dev/versions** — module: release; version: -; alias ROADMAP 「dashboard footer 顯示 VERSION」; codex; needs RIV-003, RIV-004
+- [ ] **RIV-008 DEV-BLUEPRINT-PAGE: 開發中心 › 開發藍圖 page and /api/dev/blueprint** — module: dev.blueprint; version: -; codex; needs RIV-002, RIV-004
+- [~] **RIV-014 SKILLS-FOLD-IN: write the mechanisms and lessons of this work into skills** — module: skills; version: -; Claude; owner: 「相關打磨與機制也都要併入 skills」
+
+## Dashboard speed and live status (2026-11-30)
+
+- [r] **RIV-010 LIVE-BOARD: live development board builder, GET /api/live, sk live** — module: monitoring.live; version: -; commit 82a8e1a
+- [r] **RIV-011 TOKEN-ROWS: token usage rows in SQLite, incremental ingest** — module: monitoring.usage; version: -; commit 6cd872e
+- [r] **RIV-009 TOKEN-ROLLUP: daily rollup tables for the all-time view** — module: monitoring.usage; version: -; commit 0383735
+- [r] **RIV-013 QUOTA-CHILD: quota refresh and account observer in child processes** — module: monitoring.usage; version: -; commit 82104bf
+- [ ] **RIV-015 QUOTA-FROM-ROWS: quota windows read usage.db instead of rescanning JSONL; slim usage.db (drop the unused covering index, drop jsonl_file_cache)** — module: monitoring.usage; version: -; codex
+- [ ] **RIV-016 SQLITE-CLOSE: close the SQLite connections behind about 1,500 ResourceWarning lines in the API tests** — module: dashboard.api; version: -; codex
+
+## From ROADMAP.md (open items, IDs kept as aliases)
+
+- [ ] **RIV-017 FLOWVIEW-SUSPENSE: FlowView Suspense fix as one byte-exact commit** — module: dashboard.web; version: -; alias R1b
+- [ ] **RIV-018 FAMILY-FISCAL-SECRET: family-fiscal production SECRET_KEY fail-loud and a new key** — module: projects; version: -; alias R3; owner action for the key
+- [ ] **RIV-019 CONTAINERS-REBUILD: rebuild chimesflow-db and spms containers from the ~/code context** — module: deployment; version: -; alias R5
+- [ ] **RIV-020 WSL-OPS: WSL clone, OPS_KEY and HEALTH_KEY env, crontab** — module: deployment; version: -; alias R2a; owner action about 30 min
+- [ ] **RIV-021 AGENT-FAIL-ALERT: launchd agent exit not 0 sends a phone alert** — module: agents; version: -; alias R2b; Telegram is not configured
+- [ ] **RIV-022 DUAL-STATE-ZERO: doctor, harvest, sales-material-health with exit 1 but output** — module: agents; version: -; alias W22-2
+- [ ] **RIV-023 SKELETON-FIRST-PRODUCT: first real product from product-skeleton (ic-yms)** — module: spine; version: -; alias ROADMAP skeleton
+- [ ] **RIV-024 SKELETON-FRONTEND: skeleton frontend half (Next.js and same-origin proxy)** — module: spine; version: -; alias ROADMAP skeleton; waits for a real need
+- [ ] **RIV-025 SPINE-P2: spine-deploy, spine-swagger, spine-settings, spine-api-keys** — module: spine; version: -; alias ROADMAP spine P2
+- [ ] **RIV-026 SCRAPER-SPINE: mops packages become a skill; audit against a second scraper** — module: spine; version: -; alias ROADMAP #16-18
+- [ ] **RIV-027 WORKFLOW-CONTRACT: SKILL.md frontmatter inputs and outputs** — module: skills; version: -; alias W4-1
+- [ ] **RIV-028 WORKFLOW-CARDS: dashboard card wall of workflows** — module: dashboard.web; version: -; alias W4-2; needs RIV-027
+- [ ] **RIV-029 WORKFLOW-RUN: one-click run from a card into the agent log view** — module: dashboard.web; version: -; alias W4-3; needs RIV-012 (a write action needs the login)
+- [ ] **RIV-030 SKILL-RETIRE: retire skills with a delete test** — module: skills; version: -; alias W4-4
+- [ ] **RIV-031 INVOCATION-SPLIT: model-invoked or user-invoked per skill (description load)** — module: skills; version: -; alias W4-5

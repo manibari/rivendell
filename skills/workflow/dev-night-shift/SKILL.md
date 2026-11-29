@@ -11,7 +11,7 @@ description: >
   DO NOT TRIGGER when: one ticket while the owner is present (agent-code-dispatch); the
   morning check of a night that already ran (dev-night-review).
 tags: [workflow, night-shift, unattended]
-version: 1.0.1
+version: 1.1.0
 ---
 
 # dev-night-shift
@@ -32,6 +32,7 @@ skills 合集？」, then 「先這樣開」.
 | Slow tests | `dev-test-speed` | measure setup against call time, fix setup costs, one full suite at a time |
 | Push and deploy | `dev-deploy-gate` | checks on GitHub or on this Mac, pass record, checks after a deploy, safe rollback |
 | Morning check | `dev-night-review` | what ran, what waited, what broke, what the owner must decide |
+| Live status | `sk live`, dashboard 管理中心 › 即時開發 (`GET /api/live`) | sessions, executor runs, merges and the owner's waiting items, built from files with no LLM call |
 
 The loop rules (`/loop` with nothing to do) and the night rules of the session guard are in
 the global `~/.claude/CLAUDE.md`, section 夜班.
@@ -66,6 +67,8 @@ Completion: seven lines, each `ok` or the failure and its fix.
   (bugs, QA) write tickets and send them to it. (2026-11-29, ChimesERP: the bug session
   sent its hotfix tickets to the main session.)
 - Tickets that share files run one after another (`agent-code-dispatch`, parallel lanes).
+- Status questions go to `sk live` or the 即時開發 page, not to a long session: one question to a
+  session with 840k tokens of context re-reads all of it (owner 2026-11-30: 「在不吃長 session 的前提下做即時回報」).
 - A question that only the owner can answer: send one PushNotification, put the ticket on
   hold in the handoff note, and continue with the next ticket.
 - Full suites run one at a time (`dev-test-speed`). A push to main and a deploy need a pass

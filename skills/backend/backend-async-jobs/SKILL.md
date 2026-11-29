@@ -12,11 +12,13 @@ description: >
   TRIGGER when: adding/reviewing a backend endpoint that runs a report, an ML
   train / AutoML search / HPO, an optimizer, a file parse, or any work whose
   worst-case latency could exceed ~1s; deciding sync vs async; "should this be a
-  Celery task / pipeline"; designing a long job's status, progress, or polling.
+  Celery task / pipeline"; designing a long job's status, progress, or polling;
+  a periodic refresher thread inside the API process; a page or report that rescans
+  growing log files on each request.
   SKIP when: fast CRUD or a single cheap predict (sync); a pure frontend concern;
   choosing the broker product (infra, not this design rule).
 tags: [backend, architecture, async, queue, ml, design]
-version: 1.1.0
+version: 1.2.0
 source: manual
 ---
 
@@ -90,6 +92,31 @@ When one user action fans out to many heterogeneous, long, independent jobs, the
 > to a Tier 3 workload (Verdandi-AutoML AutoML). They look similar (both "Celery +
 > status") but differ on cardinality, failure model, progress, SLA, and artifacts.
 > Don't conflate them.
+
+## Background work in the API process, and reads over growing logs
+
+Two traps from the rivendell dashboard (2026-11-30). Owner: 「現在卡超慢」.
+
+- **A refresher thread holds the GIL.** `token_quota.refresh()` ran in an API thread every
+  60 s and took 91 s, so it never rested. `GET /api/agents` took 0.38 s alone and 10 s in the
+  API; the watchdog probes it every 15 s. Low CPU on the API process and slow answers point
+  here: `sample <pid> 8` shows one thread always in `_PyEval` and the others in
+  `lock_PyThread_acquire_lock`. Fix: run the periodic job in a child process at nice 10, keep
+  one child per job with a lock file, store results in SQLite, and let the API only read.
+  A long-lived child keeps its parse cache warm; it exits when the API is no longer its
+  parent (`os.getppid()`). After the fix: `/api/agents` 0.18 s, `/api/live` 60 s to 1 s.
+- **A report rescans the logs.** `/api/tokens` walked 31 GB of JSONL (5,400 files) on each
+  request and parsed each changed file again in full (live sessions change every few
+  seconds); 30 days did not answer in 120 s. Fix: an ingester reads each append-only file
+  from its byte offset, complete lines only, one row per record in SQLite (WAL); read again
+  from 0 when the file is shorter, has another inode, or the same size and a new mtime.
+  Keep derived values (project name, account, cost) out of the row; derive them at query
+  time. Daily rollup tables kept by SQLite triggers answer "all time" (797k rows to 9.8k).
+  Result: 30 days 0.07 s, all time 0.09 s.
+- **Prove the switch.** Compare the new path with the old code on real data for a closed
+  window (tokens, messages, sessions, every model), not with a copy of the old logic inside
+  the new code (a shared parser makes both sides wrong together). Code: rivendell
+  `platform/monitoring/usage/usage_ingest.py`, `usage_store.py`, `token_quota.py`.
 
 ## Tier-picking checklist
 
