@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${SKIP_VERSION_GATE:-}" = "1" ]; then
+  echo "已略過版本檢查 / Version gate skipped" >&2
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    if ! (cd "$repo_root" && python3 scripts/check_version.py --since-tag); then
+      echo '請發布版本 / Release a version: python3 scripts/release.py --ticket RIV-NNN --kind feature|fix --title "..."' >&2
+      echo '緊急略過 / Escape: SKIP_VERSION_GATE=1 git push' >&2
+      exit 1
+    fi
+  fi
+done
