@@ -63,7 +63,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now rivendell-dashboard-api rivendell-dashboard-web
 
 # 5. smoke test
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/ports   # expect 200
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/ping    # expect 200
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/ports        # expect 200
 
 # 6. git-poll auto-deploy

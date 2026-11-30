@@ -8,7 +8,9 @@ import secrets
 import stat
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,7 +29,7 @@ class AuthTest(unittest.TestCase):
         self.old_path = db.DB_PATH
         db.DB_PATH = Path(self.temp.name) / "dashboard.db"
         db.init_db()
-        self.env = patch.dict(os.environ, {"RIVENDELL_JWT_SECRET": "test-only-secret-not-for-production"})
+        self.env = patch.dict(os.environ, {"RIVENDELL_JWT_SECRET": "test-only-secret-not-for-production", "HOME": self.temp.name})
         self.env.start()
         self.client = TestClient(server.app)
         self.password = secrets.token_urlsafe(16)
@@ -101,6 +103,87 @@ class AuthTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) FROM dashboard_users WHERE email = ?", ("new@example.test",)).fetchone()[0], 0)
         finally:
             conn.close()
+
+    def run_script_token(self, *arguments):
+        stdout, stderr = StringIO(), StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            result = auth_cli.main(["script-token", *arguments])
+        return result, stdout.getvalue(), stderr.getvalue()
+
+    def read_script_header(self):
+        path = auth_cli.script_header_path()
+        line = path.read_text().strip()
+        self.assertTrue(line.startswith("Authorization: Bearer "))
+        return path, line.removeprefix("Authorization: Bearer ")
+
+    def test_script_token_creates_viewer_and_read_only_header(self):
+        conn = db.get_conn()
+        try:
+            conn.execute("DELETE FROM dashboard_users")
+            conn.commit()
+        finally:
+            conn.close()
+        result, stdout, stderr = self.run_script_token()
+        self.assertEqual(result, 0)
+        path, token = self.read_script_header()
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        self.assertIn(str(path), stdout)
+        self.assertNotIn(token, stdout + stderr)
+        user = auth.get_user_by_email(auth_cli.SCRIPT_EMAIL)
+        self.assertEqual(user["role"], "viewer")
+        claims = jwt.decode(token, auth.get_secret(), algorithms=[auth.ALGORITHM])
+        self.assertEqual(claims["sub"], str(user["id"]))
+        self.assertEqual(claims["role"], "viewer")
+        self.assertGreater(claims["exp"], (datetime.now(timezone.utc) + timedelta(days=364)).timestamp())
+        headers = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(self.client.get("/api/agents", headers=headers).status_code, 200)
+        self.assertEqual(self.client.post("/api/projects", headers=headers, json={}).status_code, 403)
+        for password in (self.password, secrets.token_urlsafe(32), ""):
+            response = self.client.post("/api/auth/login", json={"email": auth_cli.SCRIPT_EMAIL, "password": password})
+            self.assertEqual(response.status_code, 401)
+
+    def test_script_token_reuses_and_forces_rotation(self):
+        self.assertEqual(self.run_script_token()[0], 0)
+        path, first = self.read_script_header()
+        original = path.read_bytes()
+        result, stdout, stderr = self.run_script_token()
+        self.assertEqual(result, 0)
+        self.assertIn("未變更", stdout)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertNotIn(first, stdout + stderr)
+        result, stdout, stderr = self.run_script_token("--force")
+        self.assertEqual(result, 0)
+        _, second = self.read_script_header()
+        self.assertNotEqual(second, first)
+        self.assertNotIn(second, stdout + stderr)
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            result, stdout, stderr = self.run_script_token()
+        self.assertEqual(result, 0)
+        _, third = self.read_script_header()
+        self.assertNotEqual(third, second)
+        self.assertNotIn(third, stdout + stderr)
+
+    def test_script_token_replaces_wrong_secret_and_near_expiry(self):
+        self.assertEqual(self.run_script_token()[0], 0)
+        path, original = self.read_script_header()
+        user = auth.get_user_by_email(auth_cli.SCRIPT_EMAIL)
+        claims = {"sub": str(user["id"]), "role": "viewer",
+                  "exp": datetime.now(timezone.utc) + timedelta(days=365)}
+        for secret, subject, expiry in (
+            ("another-test-secret", claims["sub"], claims["exp"]),
+            (auth.get_secret(), claims["sub"], datetime.now(timezone.utc) + timedelta(days=10)),
+            (auth.get_secret(), str(self.users["viewer"]["id"]), claims["exp"]),
+        ):
+            stale = jwt.encode({**claims, "sub": subject, "exp": expiry}, secret, algorithm=auth.ALGORITHM)
+            path.write_text(f"Authorization: Bearer {stale}\n")
+            result, stdout, stderr = self.run_script_token()
+            self.assertEqual(result, 0)
+            _, replacement = self.read_script_header()
+            self.assertNotEqual(replacement, stale)
+            self.assertNotIn(replacement, stdout + stderr)
+            self.assertEqual(self.client.get("/api/agents", headers={"Authorization": f"Bearer {replacement}"}).status_code, 200)
+        self.assertNotEqual(original, replacement)
 
 
 if __name__ == "__main__":

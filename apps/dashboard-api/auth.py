@@ -58,10 +58,11 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_token(user: dict) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
+def create_token(user: dict, days: int = SESSION_DAYS) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(days=days)
     return jwt.encode(
-        {"sub": str(user["id"]), "role": user["role"], "exp": expires},
+        {"sub": str(user["id"]), "role": user["role"], "exp": expires,
+         "jti": secrets.token_urlsafe(16)},
         get_secret(),
         algorithm=ALGORITHM,
     )

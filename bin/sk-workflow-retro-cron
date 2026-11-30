@@ -21,6 +21,7 @@ mkdir -p "$REPORT_DIR"
 
 # Source exec lib for _sk_exec_record_run (best effort)
 set +e; source "$REPO_DIR/bin/sk-exec-lib" 2>/dev/null || true; set -e
+source "$REPO_DIR/bin/lib/dashboard-auth.sh"
 
 # --- Network pre-check ---
 if ! curl -so /dev/null --max-time 3 "https://api.anthropic.com" 2>/dev/null; then
@@ -36,10 +37,15 @@ if ! curl -so /dev/null --max-time 3 "https://api.anthropic.com" 2>/dev/null; th
 fi
 
 # --- Build prompt ---
+if ! dashboard_api_header >/dev/null; then
+    echo "[$NOW] API 憑證無法使用；繼續使用檔案資料。"
+fi
 PROMPT="Run the workflow-retro skill at $REPO_DIR/skills/platform/workflow-retro/SKILL.md.
 
 Follow its instructions exactly: pull data from the dashboard API
-(http://localhost:8000/api/skills/usage, /api/agents, /api/tokens), read recent
+(curl -s -H @\$HOME/.config/rivendell/dashboard-api-header http://localhost:8000/api/skills/usage;
+ curl -s -H @\$HOME/.config/rivendell/dashboard-api-header http://localhost:8000/api/agents;
+ curl -s -H @\$HOME/.config/rivendell/dashboard-api-header http://localhost:8000/api/tokens), read recent
 reports under $REPO_DIR/reports/ (skill-audit-*, test-*, harvest-*, watchdog.log),
 read $REPO_DIR/.learnings/LEARNINGS.md, and produce one ISO-week report at
 $REPORT_FILE.
