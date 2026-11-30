@@ -15,6 +15,11 @@ Keep work in progress under `## Unreleased`.
 ## Unreleased
 
 
+
+## 0.4.1 — 排程程式用的唯讀 token — 2026-12-01
+
+- RIV-032 SCRIPT-TOKEN: read-only token for local scripts; sk check and workflow-retro send it as Bearer (519e6a6)
+
 ## 0.4.0 — 管理中心與開發中心的地基：即時看板、token 入庫、登入、版本關卡 — 2026-12-01
 
 - RIV-009 TOKEN-ROLLUP: daily rollup tables for the all-time view (0383735)

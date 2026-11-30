@@ -29,3 +29,31 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-032-1201",
+  "title": "排程程式用的唯讀 token",
+  "version": "0.4.1",
+  "delivered_on": "2026-12-01",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-032"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [
+    {
+      "environment": "local-development",
+      "deployed_on": "2026-12-01",
+      "evidence": "sk check liveness on 2026-12-01: agent_runs_readable ok with the script token; viewer GET 200, POST 403"
+    }
+  ],
+  "release": {
+    "previous_version": "0.4.0",
+    "kind": "patch",
+    "requirement_source": "TODOS.md#RIV-032"
+  }
+}
+```
