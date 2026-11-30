@@ -50,6 +50,14 @@ def init_db() -> None:
             value TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS dashboard_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('owner', 'viewer')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
         -- Liveness probes. Structural checks (symlinks, frontmatter) stayed
         -- green through a month-old build, an unreadable agent_runs table and
         -- a swallowed registry error, because none of them assert that a thing

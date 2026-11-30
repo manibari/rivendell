@@ -6,7 +6,8 @@ import os
 import sys
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 # Add dashboard lib to path
@@ -16,6 +17,7 @@ LIB_DIR = Path(os.environ.get(
 ))
 sys.path.insert(0, str(LIB_DIR))
 
+from auth import FORBIDDEN, UNAUTHENTICATED, get_current_user  # noqa: E402
 from lib.db import init_db  # noqa: E402
 from lib.tokens_accounts import start_observer as start_account_observer  # noqa: E402
 from lib.tokens_quota import start_refresher as start_quota_refresher  # noqa: E402
@@ -40,6 +42,26 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def guard_api(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and path not in ("/api/auth/login", "/api/auth/logout", "/api/ping"):
+        try:
+            user = get_current_user(request)
+        except HTTPException as exc:
+            return JSONResponse({"detail": UNAUTHENTICATED}, status_code=exc.status_code,
+                                headers=exc.headers)
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and not path.startswith("/api/auth/"):
+            if user["role"] != "owner":
+                return JSONResponse({"detail": FORBIDDEN}, status_code=403)
+    return await call_next(request)
+
+
+@app.get("/api/ping")
+def ping() -> dict:
+    return {"ok": True}
+
+
 @app.on_event("startup")
 def startup() -> None:
     init_db()
@@ -55,6 +77,8 @@ from routes.deployment import (  # noqa: E402, F401
     _parse_compose_host_port,
     _listening_tcp_ports,
 )
+from routes.auth import router as auth_router  # noqa: E402
+app.include_router(auth_router)
 app.include_router(deployment_router)
 
 

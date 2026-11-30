@@ -12,16 +12,19 @@ export const currentFile = path.join(e2eRoot, ".tmp", "current.json");
 export const apiPython = process.env.DASHBOARD_API_PYTHON ?? path.join(repoRoot, "apps", "dashboard-api", ".venv", "bin", "python");
 const legacyLib = path.join(repoRoot, "apps", "dashboard-legacy");
 const seedCode = [
-  "import sqlite3, sys",
+  "import os, sqlite3, sys",
   "sys.path.insert(0, sys.argv[1])",
   "from lib.db import init_db",
   "init_db()",
   "with sqlite3.connect(sys.argv[2]) as conn:",
   "    conn.execute('INSERT INTO agent_runs (agent_name, project, started_at, finished_at, exit_code, tokens_used, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?)', ('tester', 'sample', '2026-11-19T09:00:00', '2026-11-19T09:01:00', 0, 42, 0.01))",
+  "    if os.path.exists(sys.argv[3]):",
+  "        with open(sys.argv[3]) as source:",
+  "            conn.execute('INSERT INTO dashboard_users (email, password_hash, role) VALUES (?, ?, ?)', ('owner@fixture.local', source.read(), 'owner'))",
 ].join("\n");
 
 function initializeDatabase(run: RunPaths): void {
-  const args = ["-c", seedCode, legacyLib, run.database];
+  const args = ["-c", seedCode, legacyLib, run.database, path.join(run.root, "auth-hash")];
   try {
     execFileSync(apiPython, args, {
       env: { ...process.env, RIVENDELL_LEGACY_DB_PATH: run.database },
