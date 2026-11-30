@@ -140,7 +140,7 @@ function LifecycleBadge({ lifecycle }: { lifecycle: string }) {
 function SkillLink({ name }: { name: string }) {
   return (
     <Link
-      href={`/skills/${encodeURIComponent(name)}`}
+      href={`/dev/skills/${encodeURIComponent(name)}`}
       className="inline-block font-mono transition-colors"
       style={{
         fontSize: 11,
@@ -531,7 +531,7 @@ export default function SkillsPage() {
               {(grid.cells.get(selectedCell) ?? []).map((s) => (
                 <Link
                   key={s.name}
-                  href={`/skills/${encodeURIComponent(s.name)}`}
+                  href={`/dev/skills/${encodeURIComponent(s.name)}`}
                   className="flex flex-col gap-0.5 p-2"
                   style={{ ...cardStyle, minWidth: 180, maxWidth: 260, flex: "1 1 180px" }}
                 >
@@ -654,7 +654,7 @@ export default function SkillsPage() {
                 return (
                   <Link
                     key={skill.name}
-                    href={`/skills/${encodeURIComponent(skill.name)}`}
+                    href={`/dev/skills/${encodeURIComponent(skill.name)}`}
                     className="transition-shadow"
                     style={{ ...cardStyle, borderLeft: "3px solid var(--accent-soft)", display: "block" }}
                   >

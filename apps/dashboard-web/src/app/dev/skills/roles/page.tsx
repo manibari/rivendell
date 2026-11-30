@@ -44,14 +44,14 @@ function RolesInner() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <Link href="/skills" className="inline-flex items-center gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
+        <Link href="/dev/skills" className="inline-flex items-center gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
           <ChevronLeft size={14} /> Skill 總覽
         </Link>
         <h1 className="tracking-tight" style={{ fontSize: 22, fontWeight: 500, color: "var(--text)", letterSpacing: "-0.02em" }}>
           角色 → 工作 → PDCA
         </h1>
         {raw && (
-          <Link href="/skills/roles" className="text-xs" style={{ color: "var(--accent)" }}>
+          <Link href="/dev/skills/roles" className="text-xs" style={{ color: "var(--accent)" }}>
             結構化視圖 →
           </Link>
         )}

@@ -22,10 +22,10 @@ Self-hosted in `src/fonts/` (Geist Variable + Geist Mono Variable, .woff2), load
 
 ## Workflow page
 
-Lives at `src/app/projects/[name]/workflow/[flow]/page.tsx` (currently only
-`name=rivendell` has a playbook). Old `src/app/workflow/page.tsx` is a
-permanent redirect for legacy bookmarks. Sub-routes per flow:
-`/projects/rivendell/workflow/{ui,backend,slide,maintenance}`.
+Lives at `src/app/dev/workflow/[flow]/page.tsx` (currently only
+`rivendell` has a playbook). Old `src/app/workflow/page.tsx` is a
+redirect for legacy bookmarks. Sub-routes per flow:
+`/dev/workflow/{ui,backend,slide,maintenance}`.
 
 Source of truth is `platform/capabilities/workflows/playbooks/*.json` in the
 repo root. The page loads each playbook through `/api/capabilities/playbooks/{id}`;

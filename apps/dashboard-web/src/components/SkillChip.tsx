@@ -7,7 +7,7 @@ type Variant = "default" | "optional" | "highlighted";
 interface SkillChipProps {
   name: string;
   variant?: Variant;
-  /** When true, render as a Next.js Link to /skills/[name]. Defaults to true. */
+  /** When true, render as a Next.js Link to /dev/skills/[name]. Defaults to true. */
   asLink?: boolean;
   /** Extra click handler (e.g. selecting in cross-reference panel). */
   onClick?: (name: string) => void;
@@ -65,7 +65,7 @@ export default function SkillChip({
   if (asLink && !onClick) {
     return (
       <Link
-        href={`/skills/${encodeURIComponent(name.replace(/^\//, ""))}`}
+        href={`/dev/skills/${encodeURIComponent(name.replace(/^\//, ""))}`}
         style={baseStyle}
       >
         {display}

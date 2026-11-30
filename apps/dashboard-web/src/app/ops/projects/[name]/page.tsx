@@ -38,7 +38,7 @@ function AgentDot({ agent }: { agent: AgentInfo }) {
 function AgentRow({ agent }: { agent: AgentInfo }) {
   return (
     <Link
-      href={`/agents/${encodeURIComponent(agent.label)}`}
+      href={`/ops/agents/${encodeURIComponent(agent.label)}`}
       className="flex items-center gap-4 p-4 transition-colors"
       style={{
         background: "var(--surface)",
@@ -358,7 +358,7 @@ export default function ProjectDetailPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <Link
-        href="/projects"
+        href="/ops/projects"
         className="mb-4 inline-flex items-center gap-1.5 text-sm transition-colors"
         style={{ color: "var(--text-muted)" }}
         onMouseEnter={(e) =>
@@ -410,7 +410,7 @@ export default function ProjectDetailPage() {
           </div>
           {data.name === "rivendell" && (
             <Link
-              href={`/projects/${encodeURIComponent(data.name)}/workflow`}
+              href="/dev/workflow"
               className="shrink-0 inline-flex items-center gap-2 px-3 py-2 text-sm transition-colors"
               style={{
                 background: "var(--surface)",

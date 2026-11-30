@@ -21,7 +21,7 @@ export default function RecentErrorsCard() {
 
   return (
     <Link
-      href="/health/errors"
+      href="/ops/health/errors"
       className="block p-4 transition-colors"
       style={{
         background: "var(--surface)",

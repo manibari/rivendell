@@ -29,7 +29,7 @@ export default function SsotDriftCard() {
 
   return (
     <Link
-      href="/health/ssot"
+      href="/ops/health/ssot"
       className="block p-4 transition-colors"
       style={{
         background: "var(--surface)",

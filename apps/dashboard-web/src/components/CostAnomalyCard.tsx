@@ -46,7 +46,7 @@ export default function CostAnomalyCard() {
 
   return (
     <Link
-      href="/tokens"
+      href="/ops/tokens"
       className="block p-4 transition-colors"
       style={{
         background: "var(--surface)",
