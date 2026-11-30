@@ -78,6 +78,24 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.root / "VERSION").read_text(), "0.4.1\n")
         self.assertEqual(self.git("rev-parse", "v0.4.1^{}"), self.git("rev-parse", "HEAD"))
 
+    def test_hash_from_note_then_subject_not_body(self):
+        todos = self.root / "TODOS.md"
+        todos.write_text(todos.read_text().replace(
+            "version: -; note\n", "version: -; commit abcdef1; note\n", 1))
+        (self.root / "bin").mkdir(exist_ok=True)
+        (self.root / "bin" / "x").write_text("x\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "feat: RIV-002 work")
+        subject_hash = self.git("log", "-1", "--format=%h")
+        (self.root / "bin" / "x").write_text("y\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "chore: other", "-m", "Body mentions RIV-002 and RIV-001.")
+        result = self.release("--ticket", "RIV-001", "--ticket", "RIV-002", "--kind", "feature", "--title", "Hashes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        changelog = (self.root / "CHANGELOG.md").read_text()
+        self.assertIn("- RIV-001 FIRST: First ticket (abcdef1)", changelog)
+        self.assertIn(f"Second ticket, /api/* guard ({subject_hash})", changelog)
+
     def test_two_tickets_one_delivery(self):
         result = self.release("--ticket", "RIV-001", "--ticket", "RIV-002", "--kind", "feature", "--title", "Pair")
         self.assertEqual(result.returncode, 0, result.stderr)

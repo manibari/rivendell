@@ -38,8 +38,17 @@ def ticket_line(text, ticket):
     return line, title
 
 
-def latest_ticket_hash(ticket):
-    return git("log", "-1", "--format=%h", "HEAD", "--grep", ticket, "--fixed-strings")
+def ticket_hash(line, ticket):
+    # The TODOS.md note "commit <hash>" names the ticket's commit. Without it, use
+    # the newest commit whose subject has the ID. A body can mention any ticket.
+    note = re.search(r"; commit ([0-9a-f]{7,40})\b", line)
+    if note:
+        return note.group(1)[:7]
+    for row in git("log", "--format=%h %s", "HEAD").splitlines():
+        short_hash, _, subject = row.partition(" ")
+        if re.search(rf"(?<![\w-]){re.escape(ticket)}(?!\d)", subject):
+            return short_hash
+    return ""
 
 
 def prepare(args):
@@ -66,7 +75,7 @@ def prepare(args):
         if replacement == line:
             raise ValueError(f"Version replacement did not match {ticket}")
         todos = todos.replace(line, replacement, 1)
-        short_hash = latest_ticket_hash(ticket)
+        short_hash = ticket_hash(line, ticket)
         bullets.append(f"- {ticket} {title}" + (f" ({short_hash})" if short_hash else ""))
 
     changelog = old["CHANGELOG.md"]
