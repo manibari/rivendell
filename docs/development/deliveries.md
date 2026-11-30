@@ -57,3 +57,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-033-1201",
+  "title": "登入密碼腳本：說明打字不會顯示，出錯時視窗不關",
+  "version": "0.4.2",
+  "delivered_on": "2026-12-01",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-033"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.4.1",
+    "kind": "patch",
+    "requirement_source": "TODOS.md#RIV-033"
+  }
+}
+```

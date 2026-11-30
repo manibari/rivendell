@@ -16,6 +16,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.4.2 — 登入密碼腳本：說明打字不會顯示，出錯時視窗不關 — 2026-12-01
+
+- RIV-033 PASSWORD-PROMPT-HINT: the password script says that typing shows nothing and keeps its window open after an error (bb42c97)
+
 ## 0.4.1 — 排程程式用的唯讀 token — 2026-12-01
 
 - RIV-032 SCRIPT-TOKEN: read-only token for local scripts; sk check and workflow-retro send it as Bearer (519e6a6)
