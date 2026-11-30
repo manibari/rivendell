@@ -34,7 +34,22 @@ case "$TOOL" in
   *) exit 0 ;;
 esac
 
-ROOT="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$CWD")"
+# Judge the repo the command or file targets, not the session folder (2026-12-01, ChimesERP ERP-903: a session at
+# the repo root read the stale main checkout while alembic ran in a worktree).
+TARGET=""
+if [ -n "${FP:-}" ]; then
+  TARGET="$(dirname "$FP")"
+elif [ -n "${CMD:-}" ]; then
+  for cand in $(printf '%s' "$CMD" | grep -oE '(cd|-C)[[:space:]]+[^[:space:];&|]+' | awk '{print $2}') \
+              $(printf '%s' "$CMD" | grep -oE '/[^[:space:];&|"'"'"']+' ); do
+    cand="${cand/#\~/$HOME}"
+    [ -e "$cand" ] || continue
+    [ -d "$cand" ] || cand="$(dirname "$cand")"
+    TARGET="$cand"; break
+  done
+fi
+case "$TARGET" in /*) ;; ?*) TARGET="$CWD/$TARGET" ;; esac
+ROOT="$(git -C "${TARGET:-$CWD}" rev-parse --show-toplevel 2>/dev/null || git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$CWD")"
 [ -f "$ROOT/.dataflow-gate-off" ] && exit 0
 
 MAX_AGE="${SK_DATAFLOW_MAX_AGE_DAYS:-30}"
