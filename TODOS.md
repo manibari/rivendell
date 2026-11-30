@@ -12,8 +12,8 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 
 - [x] **RIV-001 TODOS-FILE: TODOS.md with fixed ticket IDs** — module: dev.tickets; version: -; Claude
 - [x] **RIV-002 BLUEPRINT-FILE: docs/development/blueprint.json with module IDs** — module: dev.blueprint; version: -; Claude, from docs/architecture/repository-layout.md
-- [r] **RIV-003 VERSION-GATE: pre-push version gate and deliveries ledger** — module: release; version: -; alias ROADMAP 「rivendell 自身裝 version pre-push gate」; codex; commit 0f2a9d9
-- [r] **RIV-012 LOGIN: JWT login, owner account CLI, /api/* guard, /api/ping, login page** — module: dashboard.auth; version: -; codex; commit 9dfe5bb; owner: 「這邊就用 jwt 登入就好」
+- [r] **RIV-003 VERSION-GATE: pre-push version gate and deliveries ledger** — module: release; version: 0.4.0; alias ROADMAP 「rivendell 自身裝 version pre-push gate」; codex; commit 0f2a9d9
+- [r] **RIV-012 LOGIN: JWT login, owner account CLI, /api/* guard, /api/ping, login page** — module: dashboard.auth; version: 0.4.0; codex; commit 9dfe5bb; owner: 「這邊就用 jwt 登入就好」
 - [ ] **RIV-032 SCRIPT-TOKEN: read-only token for local scripts; sk check and workflow-retro send it as Bearer** — module: dashboard.auth; version: -; codex; needs RIV-012 (both scripts get 401 after the login)
 - [ ] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: -; codex; needs RIV-012
 - [ ] **RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page** — module: monitoring.live; version: -; codex; needs RIV-004
@@ -24,10 +24,10 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 
 ## Dashboard speed and live status (2026-11-30)
 
-- [r] **RIV-010 LIVE-BOARD: live development board builder, GET /api/live, sk live** — module: monitoring.live; version: -; commit 82a8e1a
-- [r] **RIV-011 TOKEN-ROWS: token usage rows in SQLite, incremental ingest** — module: monitoring.usage; version: -; commit 6cd872e
-- [r] **RIV-009 TOKEN-ROLLUP: daily rollup tables for the all-time view** — module: monitoring.usage; version: -; commit 0383735
-- [r] **RIV-013 QUOTA-CHILD: quota refresh and account observer in child processes** — module: monitoring.usage; version: -; commit 82104bf
+- [r] **RIV-010 LIVE-BOARD: live development board builder, GET /api/live, sk live** — module: monitoring.live; version: 0.4.0; commit 82a8e1a
+- [r] **RIV-011 TOKEN-ROWS: token usage rows in SQLite, incremental ingest** — module: monitoring.usage; version: 0.4.0; commit 6cd872e
+- [r] **RIV-009 TOKEN-ROLLUP: daily rollup tables for the all-time view** — module: monitoring.usage; version: 0.4.0; commit 0383735
+- [r] **RIV-013 QUOTA-CHILD: quota refresh and account observer in child processes** — module: monitoring.usage; version: 0.4.0; commit 82104bf
 - [ ] **RIV-015 QUOTA-FROM-ROWS: quota windows read usage.db instead of rescanning JSONL; slim usage.db (drop the unused covering index, drop jsonl_file_cache)** — module: monitoring.usage; version: -; codex
 - [ ] **RIV-016 SQLITE-CLOSE: close the SQLite connections behind about 1,500 ResourceWarning lines in the API tests** — module: dashboard.api; version: -; codex
 
