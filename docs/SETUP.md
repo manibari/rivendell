@@ -118,7 +118,7 @@ cd ..
 The `dashboard.api` and `dashboard.web` launchd services should already be running from step 3. Verify:
 
 ```bash
-curl -s -o /dev/null -w "api 8000: %{http_code}\n" http://127.0.0.1:8000/api/skills
+curl -s -o /dev/null -w "api 8000: %{http_code}\n" http://127.0.0.1:8000/api/ping
 curl -s -o /dev/null -w "web 3000: %{http_code}\n" http://127.0.0.1:3000/
 # both should return 200
 ```
@@ -192,7 +192,7 @@ After everything's set up, run:
 ```bash
 ./bin/sk list                                       # should show ~90 skills across 7 categories
 launchctl list | grep com.sk | wc -l                # should be ~15
-curl -s http://127.0.0.1:8000/api/skills | python3 -c \
+curl -s -H @$HOME/.config/rivendell/dashboard-api-header http://127.0.0.1:8000/api/skills | python3 -c \
   'import json,sys; d=json.load(sys.stdin); print(f"{len(d)} skills, {sum(1 for s in d if s[\"category\"]==\"builtin\")} built-in")'
 # should print ~144 skills, 16 built-in
 ```

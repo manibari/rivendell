@@ -25,6 +25,7 @@ source "$(dirname "$0")/sk-exec-lib"
 # Service-manager adapter (launchd on macOS, systemd --user on linux/WSL).
 # Everything below calls svc_* and must not reach for launchctl directly.
 source "$(dirname "$0")/lib/platform.sh"
+source "$(dirname "$0")/lib/dashboard-auth.sh"
 
 usage() {
   cat <<EOF
@@ -4027,20 +4028,29 @@ except Exception:
     # `if !` (not `cmd; rc=$?`) because this script runs under `set -e`: a
     # curl that cannot connect would abort the whole check before the probe
     # could report the very condition it exists to report.
-    local api_out=""
-    if ! api_out="$(curl -s --max-time 6 "http://localhost:8000/api/agents/com.sk.agent.x.${newest_name}/runs?limit=1" 2>/dev/null)"; then
-      api_out=""
-    fi
-    if [ -z "$api_out" ]; then
+    local api_out="" api_status="" header_file=""
+    if ! header_file="$(dashboard_api_header)"; then
+      _probe "agent_runs_readable" 0 "api token unavailable (python -m auth_cli script-token failed)"
+    elif ! api_out="$(curl -s --max-time 6 -H @"$header_file" -w '\n%{http_code}' "http://localhost:8000/api/agents/com.sk.agent.x.${newest_name}/runs?limit=1" 2>/dev/null)"; then
       _probe "agent_runs_readable" 0 "api:8000 unreachable — runs cannot be seen even though the store holds $row_count"
-    elif [ "$api_out" = "[]" ]; then
-      _probe "agent_runs_readable" 0 "READER/WRITER SPLIT: store holds $row_count runs (newest '$newest_name'), api returns [] for it"
-    elif [ "$age_h" -lt 0 ] 2>/dev/null; then
-      _probe "agent_runs_readable" 0 "newest started_at unparseable: '$newest_at'"
-    elif [ "$age_h" -gt 48 ]; then
-      _probe "agent_runs_readable" 0 "newest run is ${age_h}h old (>48h) — agents may have stopped firing"
     else
-      _probe "agent_runs_readable" 1 "$row_count runs, newest '$newest_name' ${age_h}h ago, api agrees"
+      api_status="${api_out##*$'\n'}"
+      api_out="${api_out%$'\n'*}"
+      if [ "$api_status" = "401" ] || [ "$api_status" = "403" ]; then
+        _probe "agent_runs_readable" 0 "api refused the script token (HTTP $api_status)"
+      elif [ "$api_status" != "200" ]; then
+        _probe "agent_runs_readable" 0 "api returned HTTP $api_status"
+      elif [ -z "$api_out" ]; then
+        _probe "agent_runs_readable" 0 "api:8000 unreachable — runs cannot be seen even though the store holds $row_count"
+      elif [ "$api_out" = "[]" ]; then
+        _probe "agent_runs_readable" 0 "READER/WRITER SPLIT: store holds $row_count runs (newest '$newest_name'), api returns [] for it"
+      elif [ "$age_h" -lt 0 ] 2>/dev/null; then
+        _probe "agent_runs_readable" 0 "newest started_at unparseable: '$newest_at'"
+      elif [ "$age_h" -gt 48 ]; then
+        _probe "agent_runs_readable" 0 "newest run is ${age_h}h old (>48h) — agents may have stopped firing"
+      else
+        _probe "agent_runs_readable" 1 "$row_count runs, newest '$newest_name' ${age_h}h ago, api agrees"
+      fi
     fi
   fi
 
