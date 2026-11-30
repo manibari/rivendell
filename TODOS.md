@@ -12,7 +12,7 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 
 - [x] **RIV-001 TODOS-FILE: TODOS.md with fixed ticket IDs** — module: dev.tickets; version: -; Claude
 - [x] **RIV-002 BLUEPRINT-FILE: docs/development/blueprint.json with module IDs** — module: dev.blueprint; version: -; Claude, from docs/architecture/repository-layout.md
-- [ ] **RIV-003 VERSION-GATE: pre-push version gate and deliveries ledger** — module: release; version: -; alias ROADMAP 「rivendell 自身裝 version pre-push gate」; codex
+- [r] **RIV-003 VERSION-GATE: pre-push version gate and deliveries ledger** — module: release; version: -; alias ROADMAP 「rivendell 自身裝 version pre-push gate」; codex; commit 0f2a9d9
 - [r] **RIV-012 LOGIN: JWT login, owner account CLI, /api/* guard, /api/ping, login page** — module: dashboard.auth; version: -; codex; commit 9dfe5bb; owner: 「這邊就用 jwt 登入就好」
 - [ ] **RIV-032 SCRIPT-TOKEN: read-only token for local scripts; sk check and workflow-retro send it as Bearer** — module: dashboard.auth; version: -; codex; needs RIV-012 (both scripts get 401 after the login)
 - [ ] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: -; codex; needs RIV-012

@@ -1,18 +1,16 @@
 # Changelog
 
-Versioning: `MAJOR.MINOR.PATCH`(規則取自 PTI-ARES,fleet 共用慣例)。
+Versioning: `MAJOR.MINOR.PATCH`.
 
-- **PATCH**(第 3 碼)— 每次 push(碰 skills/dashboard/bin;`reports/*` 不算)。
-- **MINOR**(第 2 碼)— 一個過 gate 的 initiative/Wave 項完成
-  (eng-review / QA / office-hours design doc 任一 gate)。
-- **MAJOR**(第 1 碼)— 只在產品負責人(Peter)明示時。
+- **PATCH**: One version for each merged fix or other non-feature ticket.
+- **MINOR**: One version for each merged feature ticket; reset PATCH to zero.
+- **MAJOR**: Only the owner decides.
 
-本檔是 release notes 的 **single source of truth**,與根目錄 `VERSION` 同步。
-cut 一版:bump `VERSION` → 本檔前置一段 → `release: cut X.Y.Z — 主題` commit。
+Run `python3 scripts/release.py --ticket RIV-NNN --kind feature|fix --title "..."` after merging a ticket.
+The command updates `VERSION`, this changelog, the ticket, and the deliveries ledger, then commits and tags the release.
 
-**Granularity rule(承 PTI-ARES 2026-07-01):事無大小都要寫上** —— 每個 shipped
-feature/fix 一條 bullet 帶短 hash;不把多個修正捲成一條模糊敘述。進行中的放
-`## Unreleased`。
+Granularity rule: record every shipped feature or fix as its own bullet with a short commit hash when available.
+Keep work in progress under `## Unreleased`.
 
 ## Unreleased
 
