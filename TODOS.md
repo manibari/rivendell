@@ -15,6 +15,10 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 - [r] **RIV-003 VERSION-GATE: pre-push version gate and deliveries ledger** — module: release; version: 0.4.0; alias ROADMAP 「rivendell 自身裝 version pre-push gate」; codex; commit 0f2a9d9
 - [r] **RIV-012 LOGIN: JWT login, owner account CLI, /api/* guard, /api/ping, login page** — module: dashboard.auth; version: 0.4.0; codex; commit 9dfe5bb; owner: 「這邊就用 jwt 登入就好」
 - [r] **RIV-032 SCRIPT-TOKEN: read-only token for local scripts; sk check and workflow-retro send it as Bearer** — module: dashboard.auth; version: 0.4.1; codex; commit 519e6a6; needs RIV-012 (both scripts get 401 after the login)
+- [r] **RIV-033 PASSWORD-PROMPT-HINT: the password script says that typing shows nothing and keeps its window open after an error** — module: dashboard.auth; version: -; Claude; owner 2026-12-01: 「為什麼還是沒有顯示密碼的部分」
+- [ ] **RIV-034 OAUTH-GOOGLE: sign in with Google; the first sign-in of an allowed email makes its account** — module: dashboard.auth; version: -; codex; needs RIV-012; owner 2026-12-01: 「直接點選 google 帳號登入」「讀完之後自動建立好對應的帳號，以後用那個登入就好」
+- [ ] **RIV-035 OAUTH-META: sign in with Meta (Facebook Login) on the RIV-034 provider frame** — module: dashboard.auth; version: -; codex; needs RIV-034; owner action: a Meta developer app
+- [ ] **RIV-036 OAUTH-APPLE: sign in with Apple on the RIV-034 provider frame** — module: dashboard.auth; version: -; codex; needs RIV-034; owner action: Apple Developer Program membership and an HTTPS address (Apple refuses localhost)
 - [ ] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: -; codex; needs RIV-012
 - [ ] **RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page** — module: monitoring.live; version: -; codex; needs RIV-004
 - [ ] **RIV-006 DEV-PROGRESS-PAGE: 開發中心 › 開發進度 page and /api/dev/tickets** — module: dev.tickets; version: -; codex; needs RIV-001, RIV-004
