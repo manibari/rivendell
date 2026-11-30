@@ -15,7 +15,7 @@ description: >
   with no login (mops-style scraper service); Microsoft / Entra SSO or OAuth-only
   sign-in (spine-sso); a non-FastAPI backend.
 tags: [backend, auth, jwt, fastapi, spine, security, reference]
-version: 1.0.0
+version: 1.1.0
 source: manual
 ---
 
@@ -124,6 +124,38 @@ These genuinely differ across the fleet; pick per product, don't inherit blindly
 5. **Token transport**: Bearer header only, vs + `?token=` query-param fallback
    (family-fiscal added it for authed file downloads). Add the fallback only if you
    have browser file-download links.
+
+## Profile: a local tool with one owner (rivendell dashboard, 2026-11-30)
+
+Use this profile for an internal dashboard on one Mac, sometimes read from outside
+(Tailscale). Owner: 「這邊就用 jwt 登入就好，反正我就本地端」. Reference: rivendell RIV-012
+(`apps/dashboard-api/auth.py`, `routes/auth.py`, `auth_cli.py`, `server.py` guard).
+
+- Decisions: one 30-day token, no tenant, fixed roles `owner` and `viewer`, flat
+  `auth.py`. The browser gets the token in an httpOnly cookie (SameSite=Lax, Secure
+  only on https). Scripts send `Authorization: Bearer`.
+- Secret: an env value, else a file in `~/.config/<tool>/` that the first start
+  creates with mode 600. No default in code.
+- Guard: one middleware on `/api/*` with an allow-list (login, logout, `/api/ping`).
+  Write methods need `owner`. Do not trust the client IP: a Next.js rewrite makes
+  every request local.
+- The owner sets the password in a Terminal window (a `.command` file with
+  `getpass`). The agent never types it. The `!` prefix of Claude Code has no TTY.
+
+Before you turn the guard on, find every caller of the API that is not the browser:
+health probes, `sk check`, cron prompts, skills that tell an agent to `curl` the API.
+Each one gets 401 after the merge.
+
+- A probe that checks "the body is not empty" passes on a 401, because the 401 body
+  is not empty. Check the HTTP status. (rivendell `sk check` `agent_runs_readable`.)
+- A watchdog that follows the assets of the root page passes every time once the root
+  redirects to the login: the redirect has no assets. Probe a page that renders with
+  no session (`/login`), and an API route with no data (`/api/ping`).
+- Scripts get a `viewer` token in a header file (mode 600). They call
+  `curl -H @<file>`. Never put a token on a command line: `ps` shows it. (RIV-032.)
+- An e2e harness that deletes its fixture HOME between tests also deletes the secret
+  file, and the saved login cookie stops working. Give the test server the secret by
+  env.
 
 ## Gotchas — from the audit, each is a real trap
 

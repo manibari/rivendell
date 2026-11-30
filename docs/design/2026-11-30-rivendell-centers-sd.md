@@ -20,7 +20,7 @@ The owner reads both without asking a long Claude session (owner: 「在不吃�
 | D1 | The mode is the route prefix: `/ops/*` for 管理中心, `/dev/*` for 開發中心. Old routes redirect. | spine-dev-center rule 1; old bookmarks keep working. |
 | D2 | A JWT login (spine-auth core: HS256, bcrypt, one access token) with one owner account; fixed roles owner and viewer (spine-rbac simplest tier). Every `/api/*` route needs the token except the login and an unauthenticated `/api/ping` for the watchdog. | Owner: 「直接用我們常用的權限管理系統 + 管理中心 + 開發中心 的模式」, 「這邊就用 jwt 登入就好，反正我就本地端，偶爾連外網看狀況」, 「反正權限不是重點，重點是好讀好看」. |
 | D7 | Readability first: each page goes to the owner as screenshots at 1440 px and 375 px before it merges; DESIGN.md rules apply; one main fact per card, status color only for a real status. | Owner: 「重點是好讀好看」. |
-| D3 | 開發中心 sources are files in Git: `docs/development/blueprint.json`, `TODOS.md`, `VERSION`, `CHANGELOG.md`, `docs/development/deliveries.jsonl`. The API reads them through an allow-list. | spine-dev-center "A new system: the first day"; one writer (git commits). |
+| D3 | 開發中心 sources are files in Git: `docs/development/blueprint.json`, `TODOS.md`, `VERSION`, `CHANGELOG.md`, `docs/development/deliveries.md` (spine-roadmap light-tier format; changed from `.jsonl` on 2026-11-30 so that the fleet has one format). The API reads them through an allow-list. | spine-dev-center "A new system: the first day"; one writer (git commits). |
 | D4 | Tickets get fixed IDs `RIV-NNN`. `ROADMAP.md` becomes a view of the open tickets; its old IDs (`R1b`, `W22-2`) stay as aliases in the ticket text. | spine-roadmap light tier. |
 | D5 | One version for each merged ticket (feature = MINOR, other = PATCH), checked by a pre-push gate. | spine-versioning owner rule 2026-10-31. Today `VERSION` is 0.3.0, there are no tags, and no gate exists. |
 | D6 | 助理 (`/avatar`) stays outside both areas. | It is a tool for the owner, not a status or a development page. |
@@ -37,7 +37,7 @@ The owner reads both without asking a long Claude session (owner: 「在不吃�
 | 管理中心 | 部署與 port | `/ops/ports` | `/api/ports` | `/ports` |
 | 管理中心 | 專案 | `/ops/projects` | `/api/projects*` | `/projects` |
 | 開發中心 | 開發進度 (new) | `/dev/progress` | `/api/dev/tickets` (new, reads `TODOS.md`) | none |
-| 開發中心 | 版本與交付 (new) | `/dev/versions` | `/api/dev/versions` (new, reads `VERSION`, `CHANGELOG.md`, `deliveries.jsonl`) | none |
+| 開發中心 | 版本與交付 (new) | `/dev/versions` | `/api/dev/versions` (new, reads `VERSION`, `CHANGELOG.md`, `deliveries.md`) | none |
 | 開發中心 | 開發藍圖 (new) | `/dev/blueprint` | `/api/dev/blueprint` (new, reads `blueprint.json`) | `docs/architecture/*.html` |
 | 開發中心 | 技能庫 (總覽, 依角色, Harvest) | `/dev/skills*`, `/dev/harvest` | `/api/skills*`, `/api/harvest` | `/skills*`, `/harvest` |
 | 開發中心 | 工作流程 | `/dev/workflow/*` | `/api/capabilities/playbooks/*` | `/projects/rivendell/workflow/*` |

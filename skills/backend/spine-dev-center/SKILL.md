@@ -25,7 +25,7 @@ description: >
   (spine-rbac); planning the ops checklist of a new app (app-ops-baseline);
   drawing one figure (system-design, chart-design).
 tags: [backend, frontend, admin, roadmap, tickets, versions, logs, spine, reference]
-version: 1.3.0
+version: 1.4.0
 source: manual
 ---
 
@@ -130,6 +130,13 @@ Keep these differences; they do not conflict with the standard:
   has no docs bundle (CI checks it). Use this in any product that is installed at
   customers.
 - ChimesERP's logs page inside the area answers 「對比當前的 logs」.
+- rivendell (a local tool for one owner, started 2026-11-30): `/ops/*` 管理中心 and
+  `/dev/*` 開發中心, with a switch at the top of the sidebar. A JWT login with one
+  owner account (spine-auth, "Profile: a local tool with one owner"). Spec and status
+  are both in Git: the status mark in `TODOS.md`, `docs/development/blueprint.json`,
+  `docs/development/deliveries.md`. The API reads them through an allow-list. No DB
+  tracker (spine-roadmap light tier). Ticket IDs `RIV-NNN`. SD:
+  `docs/design/2026-11-30-rivendell-centers-sd.md`.
 
 ### Content to copy from PTI-ARES (the most complete today)
 
