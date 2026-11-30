@@ -25,6 +25,7 @@ import {
   UserRound,
   Menu,
   X,
+  LogOut,
 } from "lucide-react";
 import { apiFetch, type ProjectsData, type AgentsData } from "@/lib/api";
 import Logo from "./Logo";
@@ -479,15 +480,30 @@ function SidebarNav({ onRouteChange }: { onRouteChange: () => void }) {
 }
 
 export default function Sidebar() {
+  const pathname = usePathname();
   const [projects, setProjects] = useState<string[]>([]);
+  const [email, setEmail] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const closeDrawer = useCallback(() => setIsOpen(false), []);
 
   useEffect(() => {
+    if (pathname === "/login") return;
     apiFetch<ProjectsData>("/api/projects")
       .then((d) => setProjects(d.projects.map((p) => p.name)))
       .catch(() => {});
-  }, []);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname === "/login") return;
+    apiFetch<{ email: string }>("/api/auth/me")
+      .then((user) => setEmail(user.email))
+      .catch(() => {});
+  }, [pathname]);
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.assign("/login");
+  }
 
   useEffect(() => {
     if (!isOpen) return;
@@ -509,6 +525,8 @@ export default function Sidebar() {
       desktopQuery.removeEventListener("change", onDesktop);
     };
   }, [isOpen, closeDrawer]);
+
+  if (pathname === "/login") return null;
 
   return (
     <>
@@ -594,6 +612,13 @@ export default function Sidebar() {
 
         <div className="mt-auto">
           <RunningAgentsPanel />
+          <div className="border-t border-border px-4 py-4">
+            <p className="truncate text-xs text-muted" title={email}>{email}</p>
+            <button type="button" onClick={logout}
+              className="mt-2 flex items-center gap-2 text-xs text-muted hover:text-text">
+              <LogOut size={14} aria-hidden="true" />登出
+            </button>
+          </div>
         </div>
       </aside>
     </>

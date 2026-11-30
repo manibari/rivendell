@@ -1,4 +1,5 @@
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
 import { apiPython, createRun, e2eRoot, repoRoot, webRoot } from "./e2e/support/store";
 
@@ -13,7 +14,7 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   globalSetup: "./e2e/global-setup.ts",
-  use: { baseURL: `http://127.0.0.1:${webPort}` },
+  use: { baseURL: `http://127.0.0.1:${webPort}`, storageState: path.join(run.root, "storageState.json") },
   reporter: [
     ["list"],
     ["json", { outputFile: "e2e/.results/report.json" }],
@@ -27,6 +28,9 @@ export default defineConfig({
       timeout: 300_000,
       env: {
         HOME: run.home,
+        // resetStore() deletes HOME, and with it the JWT secret file the API writes
+        // there. An env secret survives the reset, so the login cookie stays valid.
+        RIVENDELL_JWT_SECRET: randomBytes(32).toString("base64url"),
         PATH: `${recorderBin}${path.delimiter}${process.env.PATH ?? ""}`,
         E2E_RECORDER_LOG: run.recorderLog,
         REPORTS_DIR: run.reports,

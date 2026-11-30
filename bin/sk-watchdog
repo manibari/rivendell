@@ -118,8 +118,12 @@ deep_recovery_api() {
 # old names. The document still returns 200 and only its assets fail, so the
 # dashboard renders unstyled and a root-only check sees nothing wrong. Follow
 # through to what the page actually asks for.
+# Probe /login, not the root: since RIV-012 the root redirects a request with
+# no session cookie to /login. The redirect carries no assets, so a root probe
+# would pass every time.
 probe_web() {
-    local url="$1" assets a
+    local url="$1" assets a origin
+    origin=$(printf '%s' "$url" | grep -oE '^https?://[^/]+')
     assets=$(curl -fs --max-time 15 "$url" 2>/dev/null) || return 1
     assets=$(printf '%s' "$assets" \
         | grep -oE '/_next/static/[a-zA-Z0-9/_.-]*\.(js|css)' \
@@ -128,7 +132,7 @@ probe_web() {
     [ -z "$assets" ] && return 0
     while IFS= read -r a; do
         [ -n "$a" ] || continue
-        curl -fs --max-time 15 -o /dev/null "${url%/}$a" 2>/dev/null || return 1
+        curl -fs --max-time 15 -o /dev/null "$origin$a" 2>/dev/null || return 1
     done <<< "$assets"
     return 0
 }
@@ -239,7 +243,7 @@ check_and_restart() {
 
 # Sourcing the script (tests) defines the functions without probing anything.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-    check_and_restart "api" "http://localhost:8000/api/agents" "com.sk.dashboard.api"
-    check_and_restart "web" "http://localhost:3000" "com.sk.dashboard.web"
+    check_and_restart "api" "http://localhost:8000/api/ping" "com.sk.dashboard.api"
+    check_and_restart "web" "http://localhost:3000/login" "com.sk.dashboard.web"
     check_and_restart "gateway" "http://localhost:8003/health" "com.sk.gateway"
 fi
