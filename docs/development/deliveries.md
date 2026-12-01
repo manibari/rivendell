@@ -145,3 +145,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-039-1201",
+  "title": "排程、部署與 port、專案三頁的頁面標題改成和側欄同名",
+  "version": "0.6.1",
+  "delivered_on": "2026-12-01",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-039"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.6.0",
+    "kind": "patch",
+    "requirement_source": "TODOS.md#RIV-039"
+  }
+}
+```

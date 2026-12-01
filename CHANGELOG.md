@@ -20,6 +20,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.6.1 — 排程、部署與 port、專案三頁的頁面標題改成和側欄同名 — 2026-12-01
+
+- RIV-039 PAGE-TITLES-MATCH-NAV: the page headings of 排程, 部署與 port and 專案 say the sidebar label (now Agent 管理, 部署管理, 專案管理) (68405b7)
+
 ## 0.6.0 — 管理中心新增即時開發頁：各專案的 session、派出的 agent 數、執行任務與需要處理的事 — 2026-12-01
 
 - RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page, with executor agents counted per session (5878161)
