@@ -75,12 +75,13 @@ class SkillConfigTest(unittest.TestCase):
 
 
 class ExecutorCommandTest(unittest.TestCase):
-    def run_executor(self, executor, all_skills, run_root, codex_home):
+    def run_executor(self, executor, all_skills, run_root, codex_home, session_id=None):
         args = SimpleNamespace(C=str(run_root), brief="Small task", brief_file=None,
                                executor=executor, model=None, network=False,
                                all_skills=all_skills, idle_min=1, timeout_min=1,
                                retries=0)
         proc = MagicMock(returncode=0)
+        proc.pid = 1
         with (patch.object(code_run, "RUNS", run_root / "runs"),
               patch.object(code_run, "HOME", run_root / ".codex-qwen"),
               patch.object(code_run, "GEMINI_HOME", run_root / ".codex-gemini"),
@@ -92,12 +93,14 @@ class ExecutorCommandTest(unittest.TestCase):
               patch.object(code_run, "skill_config_args",
                            return_value=["-c", 'skills.config=[{path="/sample/SKILL.md",enabled=false}]']) as config,
               patch.object(code_run.subprocess, "Popen", return_value=proc) as popen,
-              patch.dict(os.environ, {"CODEX_HOME": str(codex_home)})):
+              patch.dict(os.environ, {"CODEX_HOME": str(codex_home),
+                                   "CLAUDE_CODE_SESSION_ID": session_id or ""})):
             self.assertEqual(code_run.cmd_exec(args), 0)
             command = popen.call_args.args[0]
             run_dir = next((run_root / "runs").iterdir())
             summary = json.loads((run_dir / "summary.json").read_text())
-        return command, summary, config
+            run = json.loads((run_dir / "run.json").read_text())
+        return command, summary, config, run
 
     def test_each_executor_uses_its_run_home(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -107,7 +110,7 @@ class ExecutorCommandTest(unittest.TestCase):
                 with self.subTest(executor=executor):
                     root = Path(temp) / executor
                     root.mkdir()
-                    command, summary, config = self.run_executor(
+                    command, summary, config, _ = self.run_executor(
                         executor, False, root, root / ".codex-custom")
                     config.assert_called_once_with(root / suffix)
                     self.assertTrue(any(item.startswith("skills.config=[{path=")
@@ -117,11 +120,21 @@ class ExecutorCommandTest(unittest.TestCase):
     def test_all_skills_omits_skill_config(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            command, summary, config = self.run_executor(
+            command, summary, config, _ = self.run_executor(
                 "codex", True, root, root / ".codex-custom")
             config.assert_not_called()
             self.assertFalse(any("skills.config" in item for item in command))
             self.assertEqual(summary["skills_off"], 0)
+
+    def test_run_records_claude_session_id_when_present(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, _, _, run = self.run_executor("codex", True, root, root / ".codex", "12345678-aaaa")
+            self.assertEqual(run["session_id"], "12345678-aaaa")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, _, _, run = self.run_executor("codex", True, root, root / ".codex")
+            self.assertIsNone(run["session_id"])
 
 
 if __name__ == "__main__":

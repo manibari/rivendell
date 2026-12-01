@@ -85,6 +85,7 @@ class LiveBoardTest(unittest.TestCase):
         self.assertIn("token=***", session["running_tool"]["detail"])
         self.assertEqual(session["context_tokens"], 60)
         self.assertEqual(result["needs_owner"][0]["reasons"], ["waiting", "long_tool"])
+        self.assertEqual(result["needs_owner"][0]["since"], session["status_since"])
         self.assertEqual(len(result["needs_owner"]), 1)
 
     def test_run_states_and_source_errors(self) -> None:
@@ -117,6 +118,54 @@ class LiveBoardTest(unittest.TestCase):
         self.sessions.rmdir()
         broken = board.build_board()
         self.assertTrue(any(e["path"] == str(self.sessions) for e in broken["errors"]))
+
+    def test_session_agent_counts_and_owner_times(self) -> None:
+        from datetime import timedelta
+
+        now = datetime.now(timezone.utc)
+        sid = "12345678-aaaa-4bbb-8ccc-123456789abc"
+        other_sid = "87654321-aaaa-4bbb-8ccc-123456789abc"
+        self.write_session(sid, status="waiting", content={"timestamp": (now - timedelta(minutes=11)).isoformat(),
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "one",
+                "name": "Bash", "input": {"command": "pwd"}}]}})
+        row = json.loads((self.sessions / f"{os.getpid()}.json").read_text())
+        row["sessionId"] = other_sid
+        row["status"] = "idle"
+        (self.sessions / "other.json").write_text(json.dumps(row))
+        folder = self.transcripts / str(self.repo).replace("/", "-").replace(".", "-")
+        (folder / f"{other_sid}.jsonl").write_text("")
+        states = [("running", sid, None), ("done", sid, {"exit": 0}),
+                  ("failed", sid, {"exit": 1, "error": "bad"}),
+                  ("old", None, {"exit": 0}), ("no-result", None, None)]
+        for index, (ticket, run_sid, summary) in enumerate(states):
+            run_folder = self.runs / f"{now.strftime('%Y%m%d-%H%M%S')}-codex-{ticket}"
+            run_folder.mkdir()
+            (run_folder / "run.json").write_text(json.dumps({"pid": os.getpid() if ticket == "running" else 0,
+                "executor": "codex", "worktree": str(self.repo), "session_id": run_sid,
+                "started_at": (now - timedelta(minutes=index + 1)).isoformat()}))
+            if summary is not None:
+                (run_folder / "summary.json").write_text(json.dumps(summary))
+            events = run_folder / "events.jsonl"
+            events.write_text('{"type":"task_started"}\n')
+            if ticket == "no-result":
+                old_time = time.time() - 400
+                os.utime(events, (old_time, old_time))
+        result = board.build_board()
+        sessions = {item["session_id"]: item for item in result["projects"][0]["sessions"]}
+        self.assertEqual(sessions["12345678"]["agents"],
+                         {"running": 1, "done": 1, "failed": 1, "no_result": 0, "total": 3})
+        self.assertEqual(sessions["87654321"]["agents"],
+                         {"running": 0, "done": 0, "failed": 0, "no_result": 0, "total": 0})
+        runs = {item["ticket"]: item for item in result["projects"][0]["runs"]}
+        self.assertEqual(runs["running"]["session_id"], "12345678")
+        self.assertIsNone(runs["old"]["session_id"])
+        needs = {item.get("ticket") or item.get("session_id"): item for item in result["needs_owner"]}
+        self.assertEqual(needs["12345678"]["since"], sessions["12345678"]["status_since"])
+        self.assertEqual(needs["failed"]["since"], runs["failed"]["last_event_at"])
+        self.assertEqual(needs["no-result"]["since"], runs["no-result"]["last_event_at"])
+        output = board.format_board(result)
+        self.assertIn("派出 agent：3（執行中 1、完成 1、失敗 1）", output)
+        self.assertEqual(output.count("派出 agent："), 1)
 
     def write_session(self, sid, status="busy", cwd=None, content=None):
         cwd = cwd or self.repo
@@ -160,6 +209,10 @@ class LiveBoardTest(unittest.TestCase):
         self.assertEqual(session["running_tool"]["started_at"], started)
         self.assertEqual(session["context_tokens"], 3)
         self.assertEqual(result["needs_owner"][0]["reasons"], ["waiting", "long_tool"])
+        self.write_session(sid, status="busy", content=content)
+        long_tool = board.build_board()
+        self.assertEqual(long_tool["needs_owner"][0]["reasons"], ["long_tool"])
+        self.assertEqual(long_tool["needs_owner"][0]["since"], started)
         self.write_session(sid, status="idle", content=content)
         idle = board.build_board()
         self.assertIsNone(idle["projects"][0]["sessions"][0]["running_tool"])

@@ -52,6 +52,7 @@ type NavNode =
 
 const OPS_NAV: NavNode[] = [
   { kind: "link", href: "/ops", label: "總覽", icon: LayoutDashboard },
+  { kind: "link", href: "/ops/live", label: "即時開發", icon: Activity },
   { kind: "link", href: "/ops/tokens", label: "Token 用量", icon: Coins },
   { kind: "link", href: "/ops/agents", label: "排程", icon: Bot },
   {
@@ -466,6 +467,7 @@ function SidebarNav({ onRouteChange, area }: { onRouteChange: () => void; area: 
         <div className="flex items-stretch">
           <Link
             href={href}
+            aria-current={active ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md py-2 font-medium flex-1 transition-colors`}
             style={{
               paddingLeft: padLeft,
