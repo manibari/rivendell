@@ -25,6 +25,7 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 - [ ] **RIV-006 DEV-PROGRESS-PAGE: 開發中心 › 開發進度 page and /api/dev/tickets** — module: dev.tickets; version: -; codex; needs RIV-001, RIV-004
 - [ ] **RIV-007 DEV-VERSIONS-PAGE: 開發中心 › 版本與交付 page and /api/dev/versions** — module: release; version: -; alias ROADMAP 「dashboard footer 顯示 VERSION」; codex; needs RIV-003, RIV-004
 - [ ] **RIV-008 DEV-BLUEPRINT-PAGE: 開發中心 › 開發藍圖 page and /api/dev/blueprint** — module: dev.blueprint; version: -; codex; needs RIV-002, RIV-004
+- [ ] **RIV-038 SKILL-TREEMAP-READABLE: 開發中心 › Skill 總覽 資料夾 treemap: an unlabeled black cell, frontend and knowledge labels on top of each other, white labels on light cells (docs, qa)** — module: dashboard.web; version: -; codex; seen with real data at the RIV-004 deploy 2026-12-01
 - [~] **RIV-014 SKILLS-FOLD-IN: write the mechanisms and lessons of this work into skills** — module: skills; version: -; Claude; owner: 「相關打磨與機制也都要併入 skills」
 
 ## Dashboard speed and live status (2026-11-30)
