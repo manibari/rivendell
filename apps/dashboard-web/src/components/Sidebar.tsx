@@ -27,7 +27,7 @@ import {
   X,
   LogOut,
 } from "lucide-react";
-import { apiFetch, type ProjectsData, type AgentsData } from "@/lib/api";
+import { apiFetch, type AgentsData } from "@/lib/api";
 import Logo from "./Logo";
 
 type NavNode =
@@ -522,7 +522,6 @@ function SidebarNav({ onRouteChange, area }: { onRouteChange: () => void; area: 
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const [projects, setProjects] = useState<string[]>([]);
   const [email, setEmail] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const lastArea = useSyncExternalStore(subscribeStoredArea, readStoredArea, defaultArea);
@@ -541,13 +540,6 @@ export default function Sidebar() {
       // Storage may be unavailable in private browsing.
     }
   }, [routeArea]);
-
-  useEffect(() => {
-    if (pathname === "/login") return;
-    apiFetch<ProjectsData>("/api/projects")
-      .then((d) => setProjects(d.projects.map((p) => p.name)))
-      .catch(() => {});
-  }, [pathname]);
 
   useEffect(() => {
     if (pathname === "/login") return;
@@ -647,25 +639,6 @@ export default function Sidebar() {
         <div className="hidden px-3 pb-4 md:block">
           <AreaSwitch area={area} />
         </div>
-
-        {/* Project switcher */}
-        {area === "ops" && <div className="px-3 pb-4">
-          <select
-            className="w-full rounded-md px-2.5 py-1.5 text-xs font-mono"
-            style={{
-              background: "var(--surface)",
-              border: "1px solid var(--border)",
-              color: "var(--text)",
-            }}
-          >
-            <option value="">所有專案</option>
-            {projects.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-        </div>}
 
         <Suspense fallback={null}>
           <SidebarNav onRouteChange={closeDrawer} area={area} />
