@@ -26,6 +26,8 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 - [ ] **RIV-007 DEV-VERSIONS-PAGE: 開發中心 › 版本與交付 page and /api/dev/versions** — module: release; version: -; alias ROADMAP 「dashboard footer 顯示 VERSION」; codex; needs RIV-003, RIV-004
 - [ ] **RIV-008 DEV-BLUEPRINT-PAGE: 開發中心 › 開發藍圖 page and /api/dev/blueprint** — module: dev.blueprint; version: -; codex; needs RIV-002, RIV-004
 - [ ] **RIV-038 SKILL-TREEMAP-READABLE: 開發中心 › Skill 總覽 資料夾 treemap: an unlabeled black cell, frontend and knowledge labels on top of each other, white labels on light cells (docs, qa)** — module: dashboard.web; version: -; codex; seen with real data at the RIV-004 deploy 2026-12-01
+- [ ] **RIV-039 PAGE-TITLES-MATCH-NAV: the page headings of 排程, 部署與 port and 專案 say the sidebar label (now Agent 管理, 部署管理, 專案管理)** — module: dashboard.web; version: -; codex; found in the manual rewrite 2026-12-01; owner 2026-12-01: 「你自動開票自動開發」「我建議是先開小票」
+- [ ] **RIV-040 DEAD-PROJECT-SELECT: remove the 所有專案 select from the 管理中心 sidebar; it has no change handler and does nothing** — module: dashboard.web; version: -; codex; found in the manual rewrite 2026-12-01; a project switcher comes back as its own ticket when the project-based UI is designed
 - [~] **RIV-014 SKILLS-FOLD-IN: write the mechanisms and lessons of this work into skills** — module: skills; version: -; Claude; owner: 「相關打磨與機制也都要併入 skills」
 
 ## Dashboard speed and live status (2026-11-30)
