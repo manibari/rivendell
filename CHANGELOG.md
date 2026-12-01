@@ -21,6 +21,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.6.2 — 管理中心側欄拿掉沒有作用的「所有專案」選單 — 2026-12-01
+
+- RIV-040 DEAD-PROJECT-SELECT: remove the 所有專案 select from the 管理中心 sidebar; it has no change handler and does nothing (76fdc5c)
+
 ## 0.6.1 — 排程、部署與 port、專案三頁的頁面標題改成和側欄同名 — 2026-12-01
 
 - RIV-039 PAGE-TITLES-MATCH-NAV: the page headings of 排程, 部署與 port and 專案 say the sidebar label (now Agent 管理, 部署管理, 專案管理) (68405b7)
