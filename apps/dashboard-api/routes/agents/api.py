@@ -1,6 +1,8 @@
 """Agent lifecycle, schedule, files, and run APIs."""
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +15,26 @@ from lib.projects import load_projects
 from routes.agents.presenter import _agent_to_dict
 
 router = APIRouter()
+_cache: dict[str, Any] = {}
+_lock = threading.Lock()
+
+
+def _clear_agents_cache() -> None:
+    with _lock:
+        _cache.clear()
 
 # ── Agents ────────────────────────────────────────────────────────────
 
 @router.get("/api/agents", tags=["Agents"])
 def api_agents() -> dict[str, Any]:
+    with _lock:
+        if time.monotonic() >= _cache.get("until", 0):
+            _cache["value"] = _build_agents()
+            _cache["until"] = time.monotonic() + 5
+        return _cache["value"]
+
+
+def _build_agents() -> dict[str, Any]:
     agents = list_agents()
     last_success = get_last_success_time()
     today_cost = get_today_agent_cost()
@@ -48,6 +65,7 @@ def api_agent_load(body: AgentAction) -> dict[str, Any]:
     ok = load_agent(body.label)
     if not ok:
         raise HTTPException(400, f"Failed to load {body.label}")
+    _clear_agents_cache()
     return {"ok": True}
 
 
@@ -56,6 +74,7 @@ def api_agent_unload(body: AgentAction) -> dict[str, Any]:
     ok = unload_agent(body.label)
     if not ok:
         raise HTTPException(400, f"Failed to unload {body.label}")
+    _clear_agents_cache()
     return {"ok": True}
 
 
@@ -64,6 +83,7 @@ def api_agent_start(body: AgentAction) -> dict[str, Any]:
     ok = start_agent(body.label)
     if not ok:
         raise HTTPException(400, f"Failed to start {body.label}")
+    _clear_agents_cache()
     return {"ok": True}
 
 
@@ -76,6 +96,7 @@ def api_agent_install(body: InstallAction) -> dict[str, Any]:
     ok, logs = install_agent(Path(body.plist_path))
     if not ok:
         raise HTTPException(400, {"logs": logs})
+    _clear_agents_cache()
     return {"ok": True, "logs": logs}
 
 
@@ -93,6 +114,7 @@ def api_agent_schedule(body: ScheduleUpdate) -> dict[str, Any]:
     ok, msg = update_schedule(agent, body.entries)
     if not ok:
         raise HTTPException(400, msg)
+    _clear_agents_cache()
     return {"ok": True, "message": msg}
 
 
