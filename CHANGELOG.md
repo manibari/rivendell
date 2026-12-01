@@ -17,6 +17,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.5.0 — 管理中心與開發中心兩區外框：側欄切換、新網址、舊網址自動轉址 — 2026-12-01
+
+- RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu (53e0681)
+
 ## 0.4.2 — 登入密碼腳本：說明打字不會顯示，出錯時視窗不關 — 2026-12-01
 
 - RIV-033 PASSWORD-PROMPT-HINT: the password script says that typing shows nothing and keeps its window open after an error (bb42c97)

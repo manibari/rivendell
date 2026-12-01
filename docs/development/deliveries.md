@@ -79,3 +79,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-004-1201",
+  "title": "管理中心與開發中心兩區外框：側欄切換、新網址、舊網址自動轉址",
+  "version": "0.5.0",
+  "delivered_on": "2026-12-01",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-004"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.4.2",
+    "kind": "minor",
+    "requirement_source": "TODOS.md#RIV-004"
+  }
+}
+```

@@ -19,7 +19,7 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 - [ ] **RIV-034 OAUTH-GOOGLE: sign in with Google; the first sign-in of an allowed email makes its account** — module: dashboard.auth; version: -; codex; needs RIV-012; branch codex/riv-034-oauth-google commit 213bdab, accepted by Claude, waits for the prod deploy (owner 2026-12-01: 「Google Cloud Console 先等到我部署到 prod 再處理好了」); owner 2026-12-01: 「直接點選 google 帳號登入」「讀完之後自動建立好對應的帳號，以後用那個登入就好」
 - [ ] **RIV-035 OAUTH-META: sign in with Meta (Facebook Login) on the RIV-034 provider frame** — module: dashboard.auth; version: -; codex; needs RIV-034; owner action: a Meta developer app
 - [ ] **RIV-036 OAUTH-APPLE: sign in with Apple on the RIV-034 provider frame** — module: dashboard.auth; version: -; codex; needs RIV-034; owner action: Apple Developer Program membership and an HTTPS address (Apple refuses localhost)
-- [ ] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: -; codex; needs RIV-012
+- [r] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: 0.5.0; codex; commit 53e0681; needs RIV-012; owner 2026-12-01: 「可以，合併 RIV-004」
 - [ ] **RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page** — module: monitoring.live; version: -; codex; needs RIV-004
 - [ ] **RIV-006 DEV-PROGRESS-PAGE: 開發中心 › 開發進度 page and /api/dev/tickets** — module: dev.tickets; version: -; codex; needs RIV-001, RIV-004
 - [ ] **RIV-007 DEV-VERSIONS-PAGE: 開發中心 › 版本與交付 page and /api/dev/versions** — module: release; version: -; alias ROADMAP 「dashboard footer 顯示 VERSION」; codex; needs RIV-003, RIV-004
