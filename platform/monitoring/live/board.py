@@ -311,14 +311,21 @@ def build_board() -> dict:
         else:
             recent = event_mtime is not None and now - event_mtime < 300
             state = "running" if alive(run.get("pid")) or recent else "no_result"
+        session_id = run.get("session_id") if isinstance(run, dict) else None
         item = {"ticket": match.group(2), "executor": match.group(1), "state": state,
+                "session_id": str(session_id)[:8] if session_id else None,
                 "started_at": run.get("started_at"), "last_event_at": event_at,
                 "last_event_type": event_type, "seconds": summary.get("seconds") if isinstance(summary, dict) else None,
                 "changed_files": len(summary.get("changed") or []) if isinstance(summary, dict) else None,
-                "error": str(summary.get("error"))[:200] if isinstance(summary, dict) and summary.get("error") else None}
+                "error": mask(str(summary.get("error")))[:200] if isinstance(summary, dict) and summary.get("error") else None}
         project(main_repo(str(cwd)) if cwd else "")["runs"].append(item)
 
     for repo, item in list(projects.items()):
+        for session in item["sessions"]:
+            matched = [run for run in item["runs"] if run["session_id"] and run["session_id"] == session["session_id"]]
+            counts = {state: sum(run["state"] == state for run in matched)
+                      for state in ("running", "done", "failed", "no_result")}
+            session["agents"] = {**counts, "total": len(matched)}
         if repo:
             item["merges"], item["worktrees"] = repo_details(repo, now, errors)
         if not (item["sessions"] or item["runs"] or item["merges"]):
@@ -345,10 +352,14 @@ def build_board() -> dict:
                     pass
             if reasons:
                 needs.append({"project": item["name"], "reasons": reasons,
-                              "session_id": session["session_id"]})
+                              "session_id": session["session_id"],
+                              "since": session.get("status_since") if "waiting" in reasons
+                              else tool.get("started_at")})
         for run in item["runs"]:
             if run["state"] in ("failed", "no_result"):
-                needs.append({"project": item["name"], "reason": run["state"], "ticket": run["ticket"]})
+                needs.append({"project": item["name"], "reason": run["state"],
+                              "ticket": run["ticket"],
+                              "since": run.get("last_event_at") or run.get("started_at")})
     return {"generated_at": stamp(now), "projects": sorted(projects.values(), key=lambda x: x["name"]),
             "needs_owner": needs, "errors": errors}
 

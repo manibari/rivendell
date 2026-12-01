@@ -330,6 +330,7 @@ def cmd_exec(args) -> int:
                                     stdout=out, stderr=err, start_new_session=True)
             (run_dir / "run.json").write_text(json.dumps({
                 "pid": proc.pid, "executor": args.executor, "worktree": str(cwd),
+                "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
                 "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat(),
                 "brief_file": str(Path(args.brief_file).resolve()) if args.brief_file else str(run_dir / "brief.md"),
             }))

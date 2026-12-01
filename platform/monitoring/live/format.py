@@ -44,6 +44,9 @@ def format_board(board: dict) -> str:
         lines.extend(["", flat(project["name"]), f"  工作樹：{project['worktrees']['count']}"])
         for session in project["sessions"]:
             lines.append(f"  工作階段：{flat(session['name'])} [{session['session_id']}] {labels.get(session['status'], session['status'])}（自 {when(session['status_since'])}）")
+            agents = session.get("agents") or {}
+            if agents.get("total", 0) > 0:
+                lines.append(f"    派出 agent：{agents['total']}（執行中 {agents.get('running', 0)}、完成 {agents.get('done', 0)}、失敗 {agents.get('failed', 0)}）")
             tool = session.get("running_tool")
             if tool:
                 lines.append(f"    執行工具：{flat(tool['name'])} {flat(tool['detail'])}（自 {when(tool['started_at'])}）")

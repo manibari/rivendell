@@ -28,6 +28,7 @@ export default defineConfig({
       timeout: 300_000,
       env: {
         HOME: run.home,
+        LIVE_HOME: run.home,
         // resetStore() deletes HOME, and with it the JWT secret file the API writes
         // there. An env secret survives the reset, so the login cookie stays valid.
         RIVENDELL_JWT_SECRET: randomBytes(32).toString("base64url"),
