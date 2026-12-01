@@ -21,7 +21,7 @@ Old ROADMAP.md IDs stay as aliases in the note (`alias R1b`). ROADMAP.md becomes
 - [ ] **RIV-035 OAUTH-META: sign in with Meta (Facebook Login) on the RIV-034 provider frame** — module: dashboard.auth; version: -; codex; needs RIV-034; owner action: a Meta developer app
 - [ ] **RIV-036 OAUTH-APPLE: sign in with Apple on the RIV-034 provider frame** — module: dashboard.auth; version: -; codex; needs RIV-034; owner action: Apple Developer Program membership and an HTTPS address (Apple refuses localhost)
 - [r] **RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu** — module: dashboard.web; version: 0.5.0; codex; commit 53e0681; needs RIV-012; owner 2026-12-01: 「可以，合併 RIV-004」
-- [ ] **RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page** — module: monitoring.live; version: -; codex; needs RIV-004
+- [~] **RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page, with executor agents counted per session** — module: monitoring.live; version: -; codex; needs RIV-004; owner 2026-12-01: 「每個 session 開多少 agent」「可以，合併 RIV-004，接著派 RIV-005」
 - [ ] **RIV-006 DEV-PROGRESS-PAGE: 開發中心 › 開發進度 page and /api/dev/tickets** — module: dev.tickets; version: -; codex; needs RIV-001, RIV-004
 - [ ] **RIV-007 DEV-VERSIONS-PAGE: 開發中心 › 版本與交付 page and /api/dev/versions** — module: release; version: -; alias ROADMAP 「dashboard footer 顯示 VERSION」; codex; needs RIV-003, RIV-004
 - [ ] **RIV-008 DEV-BLUEPRINT-PAGE: 開發中心 › 開發藍圖 page and /api/dev/blueprint** — module: dev.blueprint; version: -; codex; needs RIV-002, RIV-004
