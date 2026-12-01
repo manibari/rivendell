@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, type AgentsData } from "@/lib/api";
 import MetricsRow from "@/components/MetricsRow";
 import AgentCard from "@/components/AgentCard";
@@ -8,11 +8,15 @@ import AgentCard from "@/components/AgentCard";
 export default function AgentsPage() {
   const [data, setData] = useState<AgentsData | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const polling = useRef(false);
 
   const load = useCallback(() => {
+    if (document.hidden || polling.current) return;
+    polling.current = true;
     apiFetch<AgentsData>("/api/agents")
       .then(setData)
-      .catch((e) => setErr(e.message));
+      .catch((e) => setErr(e.message))
+      .finally(() => { polling.current = false; });
   }, []);
 
   useEffect(() => {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState, useCallback, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from "react";
 import {
   LayoutDashboard,
   FolderOpen,
@@ -212,8 +212,11 @@ interface RunningAgent {
 
 function RunningAgentsPanel() {
   const [agents, setAgents] = useState<RunningAgent[]>([]);
+  const polling = useRef(false);
 
   const poll = useCallback(() => {
+    if (document.hidden || polling.current) return;
+    polling.current = true;
     apiFetch<AgentsData>("/api/agents")
       .then((data) => {
         const running = data.agents
@@ -227,7 +230,8 @@ function RunningAgentsPanel() {
           }));
         setAgents(running);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { polling.current = false; });
   }, []);
 
   useEffect(() => {
