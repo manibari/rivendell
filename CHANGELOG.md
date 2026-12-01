@@ -19,6 +19,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.6.0 — 管理中心新增即時開發頁：各專案的 session、派出的 agent 數、執行任務與需要處理的事 — 2026-12-01
+
+- RIV-005 OPS-LIVE-PAGE: 管理中心 › 即時開發 page, with executor agents counted per session (5878161)
+
 ## 0.5.1 — 測試用的 build 資料夾過期時，不再擋住正式 build — 2026-12-01
 
 - RIV-037 TSCONFIG-TEST-BUILDS: TypeScript skips the test build folders, so a stale .next-e2e cannot stop the production build (07e5844)
