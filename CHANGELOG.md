@@ -18,6 +18,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.5.1 — 測試用的 build 資料夾過期時，不再擋住正式 build — 2026-12-01
+
+- RIV-037 TSCONFIG-TEST-BUILDS: TypeScript skips the test build folders, so a stale .next-e2e cannot stop the production build (07e5844)
+
 ## 0.5.0 — 管理中心與開發中心兩區外框：側欄切換、新網址、舊網址自動轉址 — 2026-12-01
 
 - RIV-004 CENTERS-SHELL: two areas, /ops and /dev route prefixes, sidebar switch, redirects, account menu (53e0681)
