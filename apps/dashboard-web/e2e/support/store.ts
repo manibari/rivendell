@@ -96,7 +96,7 @@ export function resetStore(): void {
   for (const entry of ["home", "reports", "data", "workflows", "projects", "skills"]) {
     const target = path.join(run.root, entry);
     // The API's Python can write a cache into HOME while it is deleted (ENOTEMPTY).
-    fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    fs.rmSync(target, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
     const source = path.join(seedRoot, entry);
     if (fs.existsSync(source)) fs.cpSync(source, target, { recursive: true });
   }

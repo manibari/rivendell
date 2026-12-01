@@ -467,6 +467,7 @@ function SidebarNav({ onRouteChange, area }: { onRouteChange: () => void; area: 
         <div className="flex items-stretch">
           <Link
             href={href}
+            aria-current={active ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md py-2 font-medium flex-1 transition-colors`}
             style={{
               paddingLeft: padLeft,

@@ -32,6 +32,9 @@ export default defineConfig({
         // resetStore() deletes HOME, and with it the JWT secret file the API writes
         // there. An env secret survives the reset, so the login cookie stays valid.
         RIVENDELL_JWT_SECRET: randomBytes(32).toString("base64url"),
+        // A Python child of the API wrote bytecode into HOME/Library/Caches while resetStore()
+        // deleted HOME, and rmSync failed with ENOTEMPTY. No bytecode, no race.
+        PYTHONDONTWRITEBYTECODE: "1",
         PATH: `${recorderBin}${path.delimiter}${process.env.PATH ?? ""}`,
         E2E_RECORDER_LOG: run.recorderLog,
         REPORTS_DIR: run.reports,
