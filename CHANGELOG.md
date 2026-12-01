@@ -22,6 +22,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.6.3 — API 不再被側欄每 5 秒一次的讀取塞滿，電腦忙的時候畫面也讀得出來 — 2026-12-02
+
+- RIV-041 API-HANG-UNDER-LOAD: the API stops answering, even /api/ping, while the machine is loaded, and the web stays up (09709cd)
+
 ## 0.6.2 — 管理中心側欄拿掉沒有作用的「所有專案」選單 — 2026-12-01
 
 - RIV-040 DEAD-PROJECT-SELECT: remove the 所有專案 select from the 管理中心 sidebar; it has no change handler and does nothing (76fdc5c)

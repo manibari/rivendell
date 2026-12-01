@@ -189,3 +189,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-041-1202",
+  "title": "API 不再被側欄每 5 秒一次的讀取塞滿，電腦忙的時候畫面也讀得出來",
+  "version": "0.6.3",
+  "delivered_on": "2026-12-02",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-041"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.6.2",
+    "kind": "patch",
+    "requirement_source": "TODOS.md#RIV-041"
+  }
+}
+```
