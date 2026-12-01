@@ -64,7 +64,7 @@ export default function AgentsPage() {
           letterSpacing: "-0.02em",
         }}
       >
-        Agent 管理
+        排程
       </h1>
 
       <MetricsRow

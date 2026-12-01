@@ -20,7 +20,7 @@ test("Token 頁面可載入", async ({ page }) => {
 
 test("Agent 頁面顯示種子 agent 且沒有錯誤", async ({ page }) => {
   await page.goto("/ops/agents");
-  await expect(page.getByRole("heading", { name: "Agent 管理", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "排程", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /sample\/tester/ })).toBeVisible();
   await expect(page.getByText(/^(Error|錯誤)[:：]/)).toHaveCount(0);
 });

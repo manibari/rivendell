@@ -265,7 +265,7 @@ export default function PortsPage() {
               letterSpacing: "-0.02em",
             }}
           >
-            部署管理
+            部署與 port
           </h1>
           <p
             className="mt-1 text-sm"

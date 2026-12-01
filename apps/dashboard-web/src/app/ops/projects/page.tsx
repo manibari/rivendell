@@ -626,7 +626,7 @@ export default function ProjectsPage() {
           letterSpacing: "-0.02em",
         }}
       >
-        專案管理
+        專案
       </h1>
 
       <MetricsRow
