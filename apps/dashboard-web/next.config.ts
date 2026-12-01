@@ -15,6 +15,22 @@ const nextConfig: NextConfig = {
   // (doing so 500s every static asset — broke the dashboard 2026-07-05 and
   // 2026-07-13). Unset = normal ".next".
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
+  async redirects() {
+    return [
+      { source: "/", destination: "/ops", permanent: false },
+      { source: "/dev", destination: "/dev/skills", permanent: false },
+      { source: "/tokens", destination: "/ops/tokens", permanent: false },
+      { source: "/agents/:path*", destination: "/ops/agents/:path*", permanent: false },
+      { source: "/health/:path*", destination: "/ops/health/:path*", permanent: false },
+      { source: "/ports", destination: "/ops/ports", permanent: false },
+      { source: "/projects/rivendell/workflow/:path*", destination: "/dev/workflow/:path*", permanent: false },
+      { source: "/projects/:path*", destination: "/ops/projects/:path*", permanent: false },
+      { source: "/skills/:path*", destination: "/dev/skills/:path*", permanent: false },
+      { source: "/harvest", destination: "/dev/harvest", permanent: false },
+      { source: "/docs/:path*", destination: "/dev/docs/:path*", permanent: false },
+      { source: "/workflow", destination: "/dev/workflow", permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       {

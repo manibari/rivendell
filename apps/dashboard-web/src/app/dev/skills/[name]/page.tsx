@@ -122,7 +122,7 @@ export default function SkillDetailPage() {
   return (
     <div className="max-w-3xl">
       <Link
-        href="/skills"
+        href="/dev/skills"
         className="mb-4 inline-flex items-center gap-1 text-sm transition-colors"
         style={{ color: "var(--text-muted)" }}
         onMouseEnter={(e) =>
@@ -196,7 +196,7 @@ export default function SkillDetailPage() {
             {detail.workflows.map((use) => (
               <Link
                 key={use.step_id}
-                href={`/skills/roles?role=${encodeURIComponent(use.role_id)}`}
+                href={`/dev/skills/roles?role=${encodeURIComponent(use.role_id)}`}
                 className="rounded px-2 py-1 text-xs"
                 style={{ border: "1px solid var(--border)", color: "var(--accent)" }}
               >

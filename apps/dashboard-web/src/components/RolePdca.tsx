@@ -22,7 +22,7 @@ function Figure({ src, caption, open = false }: { src: string; caption: string; 
 // 角色 → 工作 → PDCA. Data comes from docs/skills-by-role.md via /api/skills/roles;
 // this component only lays it out: pick a role on the left, each job on the
 // right is one card with four columns (Plan / Do / Check / Act). Skill chips
-// link to /skills/<name>; a ★ row is a step that has no skill yet.
+// link to /dev/skills/<name>; a ★ row is a step that has no skill yet.
 
 const STAGE_LABEL: Record<string, string> = {
   Plan: "想清楚",
@@ -37,7 +37,7 @@ function Chip({ name, external, kind = "core" }: { name: string; external?: bool
   const muted = kind !== "core";
   return (
     <Link
-      href={`/skills/${encodeURIComponent(name)}`}
+      href={`/dev/skills/${encodeURIComponent(name)}`}
       className="inline-block font-mono transition-colors"
       title={`${name}${external ? "（外部 gstack）" : ""}${kind === "conditional" ? " · 視情況" : kind === "automatic" ? " · 自動觸發" : ""}`}
       style={{
@@ -149,7 +149,7 @@ function StageCell({ stage, runs }: { stage: RoleStage; runs?: number }) {
 
 function JobCard({ job, unavailable = false }: { job: RoleJob; unavailable?: boolean }) {
   const deep = job.deep_dive;
-  const deepHref = deep ? `/docs/${deep.href.replace(/\.md$/, "")}` : null;
+  const deepHref = deep ? `/dev/docs/${deep.href.replace(/\.md$/, "")}` : null;
   return (
     <section
       id={`job-${job.id}`}
@@ -231,7 +231,7 @@ export default function RolePdca({ initialRole }: { initialRole?: string }) {
           <span style={{ border: "1px dashed var(--border)", borderRadius: 3, padding: "0 5px" }}>視情況</span>
           <span style={{ background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 99, padding: "0 6px" }}>自動</span>
         </span>
-        <Link href="/skills/roles?raw=1" className="inline-flex items-center gap-1 text-[11px]" style={{ color: "var(--text-subtle)" }}>
+        <Link href="/dev/skills/roles?raw=1" className="inline-flex items-center gap-1 text-[11px]" style={{ color: "var(--text-subtle)" }}>
           <ExternalLink size={11} /> 原文
         </Link>
       </div>

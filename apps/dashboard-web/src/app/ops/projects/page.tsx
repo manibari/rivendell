@@ -396,7 +396,7 @@ function ProjectCard({
     <div className="p-5" style={cardStyle}>
       <div className="flex items-start justify-between gap-3">
         <Link
-          href={`/projects/${encodeURIComponent(project.name)}`}
+          href={`/ops/projects/${encodeURIComponent(project.name)}`}
           className="flex items-center gap-2 transition-colors"
           style={{ color: "var(--text)" }}
           onMouseEnter={(e) =>

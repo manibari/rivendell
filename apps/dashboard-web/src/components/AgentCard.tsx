@@ -222,7 +222,7 @@ export default function AgentCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link
-            href={`/agents/${encodeURIComponent(agent.label)}`}
+            href={`/ops/agents/${encodeURIComponent(agent.label)}`}
             className="text-base inline-flex items-center transition-colors"
             style={{
               color: "var(--text)",

@@ -8,18 +8,18 @@ import { apiPython, currentRun, resetStore } from "./support/store";
 test.beforeAll(() => resetStore());
 
 test("首頁顯示側欄", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/ops");
   await expect(page.getByRole("link", { name: "總覽" })).toBeVisible();
 });
 
 test("Token 頁面可載入", async ({ page }) => {
-  await page.goto("/tokens");
+  await page.goto("/ops/tokens");
   await expect(page.getByRole("heading", { name: "Token 用量" })).toBeVisible();
   await expect(page.getByText(/^錯誤：/)).toHaveCount(0);
 });
 
 test("Agent 頁面顯示種子 agent 且沒有錯誤", async ({ page }) => {
-  await page.goto("/agents");
+  await page.goto("/ops/agents");
   await expect(page.getByRole("heading", { name: "Agent 管理", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /sample\/tester/ })).toBeVisible();
   await expect(page.getByText(/^(Error|錯誤)[:：]/)).toHaveCount(0);
@@ -32,7 +32,7 @@ test("執行資料庫包含 agent_runs 資料表", () => {
 });
 
 test("沒有錯誤資料時顯示空狀態", async ({ page }) => {
-  await page.goto("/health/errors");
+  await page.goto("/ops/health/errors");
   await expect(page.getByText(/近 14 天無 agent 錯誤輸出/)).toBeVisible();
 });
 

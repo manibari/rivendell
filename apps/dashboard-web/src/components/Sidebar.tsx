@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState, useCallback } from "react";
+import { Suspense, useEffect, useMemo, useState, useCallback, useSyncExternalStore } from "react";
 import {
   LayoutDashboard,
   FolderOpen,
@@ -50,57 +50,94 @@ type NavNode =
       children: NavNode[];
     };
 
-const NAV: NavNode[] = [
-  // ── 看狀況 ────────────────────────────────────────────────────────────
-  { kind: "section", label: "看狀況" },
-  { kind: "link", href: "/", label: "總覽", icon: LayoutDashboard },
+const OPS_NAV: NavNode[] = [
+  { kind: "link", href: "/ops", label: "總覽", icon: LayoutDashboard },
+  { kind: "link", href: "/ops/tokens", label: "Token 用量", icon: Coins },
+  { kind: "link", href: "/ops/agents", label: "排程", icon: Bot },
   {
     kind: "header",
     label: "系統健康",
     icon: Activity,
     children: [
       { kind: "section", label: "硬體" },
-      { kind: "link", href: "/health/sensors", label: "系統監控", icon: Thermometer },
-      { kind: "link", href: "/health/disk", label: "磁碟容量", icon: HardDrive },
+      { kind: "link", href: "/ops/health/sensors", label: "系統監控", icon: Thermometer },
+      { kind: "link", href: "/ops/health/disk", label: "磁碟容量", icon: HardDrive },
       { kind: "section", label: "軟體" },
-      { kind: "link", href: "/health/agents", label: "排程健康", icon: CalendarClock },
-      { kind: "link", href: "/health/errors", label: "最近錯誤", icon: FileWarning },
-      { kind: "link", href: "/health/git", label: "Git 衛生", icon: GitBranch },
-      { kind: "link", href: "/health/ssot", label: "SSOT 漂移", icon: GitCompare },
+      { kind: "link", href: "/ops/health/agents", label: "排程健康", icon: CalendarClock },
+      { kind: "link", href: "/ops/health/errors", label: "最近錯誤", icon: FileWarning },
+      { kind: "link", href: "/ops/health/git", label: "Git 衛生", icon: GitBranch },
+      { kind: "link", href: "/ops/health/ssot", label: "SSOT 漂移", icon: GitCompare },
     ],
   },
-  // ── 做事 ──────────────────────────────────────────────────────────────
-  { kind: "section", label: "做事" },
-  { kind: "link", href: "/avatar", label: "助理", icon: UserRound },
-  {
-    kind: "link",
-    href: "/projects/rivendell/workflow",
-    label: "工作流程",
-    icon: Workflow,
-    children: [
-      { kind: "link", href: "/projects/rivendell/workflow/ui", label: "UI Feature" },
-      { kind: "link", href: "/projects/rivendell/workflow/backend", label: "Backend" },
-      { kind: "link", href: "/projects/rivendell/workflow/slide", label: "Slide" },
-      { kind: "link", href: "/projects/rivendell/workflow/maintenance", label: "Maintenance" },
-    ],
-  },
-  // ── 管資產 ────────────────────────────────────────────────────────────
-  { kind: "section", label: "管資產" },
+  { kind: "link", href: "/ops/ports", label: "部署與 port", icon: Network },
+  { kind: "link", href: "/ops/projects", label: "專案", icon: FolderOpen },
+];
+
+const DEV_NAV: NavNode[] = [
   {
     kind: "header",
     label: "技能庫",
     icon: Library,
     children: [
-      { kind: "link", href: "/skills", label: "Skill 總覽", icon: Sparkles },
-      { kind: "link", href: "/skills/roles", label: "依角色看", icon: UserRound },
-      { kind: "link", href: "/harvest", label: "Skill Harvest", icon: Wheat },
+      { kind: "link", href: "/dev/skills", label: "Skill 總覽", icon: Sparkles },
+      { kind: "link", href: "/dev/skills/roles", label: "依角色看", icon: UserRound },
+      { kind: "link", href: "/dev/harvest", label: "Skill Harvest", icon: Wheat },
     ],
   },
-  { kind: "link", href: "/projects", label: "專案", icon: FolderOpen },
-  { kind: "link", href: "/agents", label: "Agent", icon: Bot },
-  { kind: "link", href: "/tokens", label: "Token 用量", icon: Coins },
-  { kind: "link", href: "/ports", label: "部署", icon: Network },
+  {
+    kind: "link",
+    href: "/dev/workflow",
+    label: "工作流程",
+    icon: Workflow,
+    children: [
+      { kind: "link", href: "/dev/workflow/ui", label: "UI Feature" },
+      { kind: "link", href: "/dev/workflow/backend", label: "Backend" },
+      { kind: "link", href: "/dev/workflow/slide", label: "Slide" },
+      { kind: "link", href: "/dev/workflow/maintenance", label: "Maintenance" },
+    ],
+  },
 ];
+
+type Area = "ops" | "dev";
+
+function readStoredArea(): Area {
+  try {
+    const saved = localStorage.getItem("rivendell-area");
+    return saved === "dev" ? "dev" : "ops";
+  } catch {
+    return "ops";
+  }
+}
+
+function subscribeStoredArea(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
+
+function defaultArea(): Area {
+  return "ops";
+}
+
+function AreaSwitch({ area, className = "" }: { area: Area; className?: string }) {
+  return (
+    <div className={`flex min-w-0 rounded-md p-0.5 ${className}`} style={{ background: "var(--surface-2)" }} aria-label="中心切換">
+      {(["ops", "dev"] as const).map((target) => {
+        const active = area === target;
+        return (
+          <Link key={target} href={`/${target}`} aria-current={active ? "page" : undefined}
+            className="min-w-0 flex-1 rounded-md px-1 py-1.5 text-center text-xs font-medium whitespace-nowrap transition-colors"
+            style={{
+              background: active ? "var(--surface)" : "transparent",
+              color: active ? "var(--text)" : "var(--text-muted)",
+              boxShadow: active ? "0 0 0 1px var(--border)" : "none",
+            }}>
+            {target === "ops" ? "管理中心" : "開發中心"}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
 
 function nodeId(node: NavNode): string {
   if (node.kind === "link") return node.href;
@@ -225,7 +262,7 @@ function RunningAgentsPanel() {
         {agents.map((a) => (
           <Link
             key={a.label}
-            href={`/agents/${encodeURIComponent(a.label)}`}
+            href={`/ops/agents/${encodeURIComponent(a.label)}`}
             className="block rounded-md px-2 py-1.5 transition-colors"
             style={{ color: "var(--text)" }}
             onMouseEnter={(e) =>
@@ -272,10 +309,11 @@ function RunningAgentsPanel() {
 
 // useSearchParams forces a CSR bailout, so this part must live inside a
 // <Suspense> boundary. Extracted into its own component for that reason.
-function SidebarNav({ onRouteChange }: { onRouteChange: () => void }) {
+function SidebarNav({ onRouteChange, area }: { onRouteChange: () => void; area: Area }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryString = searchParams.toString();
+  const nav = area === "ops" ? OPS_NAV : DEV_NAV;
   useEffect(() => {
     onRouteChange();
   }, [pathname, queryString, onRouteChange]);
@@ -283,8 +321,8 @@ function SidebarNav({ onRouteChange }: { onRouteChange: () => void }) {
     () => new Set(),
   );
   const routeAncestors = useMemo(
-    () => ancestorsOfPath(NAV, pathname, searchParams),
-    [pathname, searchParams],
+    () => ancestorsOfPath(nav, pathname, searchParams),
+    [nav, pathname, searchParams],
   );
   const expanded = useMemo(
     () => new Set([...manualExpanded, ...routeAncestors]),
@@ -321,7 +359,7 @@ function SidebarNav({ onRouteChange }: { onRouteChange: () => void }) {
             : [];
       for (const c of children) visit(c);
     }
-    for (const n of NAV) visit(n);
+    for (const n of [...nav, { kind: "link", href: "/avatar", label: "助理" } as NavNode]) visit(n);
     return leaf;
   })();
 
@@ -474,7 +512,8 @@ function SidebarNav({ onRouteChange }: { onRouteChange: () => void }) {
 
   return (
     <nav className="flex flex-col gap-0.5 px-2">
-      {NAV.map((n, i) => renderNode(n, 0, `n-${i}`))}
+      {nav.map((n, i) => renderNode(n, 0, `n-${i}`))}
+      {renderNode({ kind: "link", href: "/avatar", label: "助理", icon: UserRound }, 0, "avatar")}
     </nav>
   );
 }
@@ -484,7 +523,22 @@ export default function Sidebar() {
   const [projects, setProjects] = useState<string[]>([]);
   const [email, setEmail] = useState("");
   const [isOpen, setIsOpen] = useState(false);
+  const lastArea = useSyncExternalStore(subscribeStoredArea, readStoredArea, defaultArea);
+  const routeArea: Area | null = pathname === "/ops" || pathname.startsWith("/ops/")
+    ? "ops"
+    : pathname === "/dev" || pathname.startsWith("/dev/")
+      ? "dev"
+      : null;
+  const area = routeArea ?? lastArea;
   const closeDrawer = useCallback(() => setIsOpen(false), []);
+
+  useEffect(() => {
+    try {
+      if (routeArea) localStorage.setItem("rivendell-area", routeArea);
+    } catch {
+      // Storage may be unavailable in private browsing.
+    }
+  }, [routeArea]);
 
   useEffect(() => {
     if (pathname === "/login") return;
@@ -531,17 +585,18 @@ export default function Sidebar() {
   return (
     <>
       <header
-        className="sticky top-0 z-30 flex items-center justify-between border-b px-4 py-3 md:hidden"
+        className="sticky top-0 z-30 flex min-w-0 items-center gap-2 border-b px-4 py-3 md:hidden"
         style={{ background: "var(--surface)", borderColor: "var(--border)" }}
       >
-        <Logo size={28} />
+        <Logo size={24} withWordmark={false} />
+        <AreaSwitch area={area} className="mx-auto w-full max-w-52" />
         <button
           type="button"
           aria-label="開啟選單"
           aria-expanded={isOpen}
           aria-controls="dashboard-sidebar"
           onClick={() => setIsOpen(true)}
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+          className="flex shrink-0 items-center gap-1 rounded-md px-1 py-1.5 text-sm"
           style={{ color: "var(--text)" }}
         >
           <Menu size={18} aria-hidden="true" />
@@ -587,8 +642,12 @@ export default function Sidebar() {
           council of skills · refuge of work
         </p>
 
+        <div className="hidden px-3 pb-4 md:block">
+          <AreaSwitch area={area} />
+        </div>
+
         {/* Project switcher */}
-        <div className="px-3 pb-4">
+        {area === "ops" && <div className="px-3 pb-4">
           <select
             className="w-full rounded-md px-2.5 py-1.5 text-xs font-mono"
             style={{
@@ -597,21 +656,21 @@ export default function Sidebar() {
               color: "var(--text)",
             }}
           >
-            <option value="">all projects</option>
+            <option value="">所有專案</option>
             {projects.map((p) => (
               <option key={p} value={p}>
                 {p}
               </option>
             ))}
           </select>
-        </div>
+        </div>}
 
         <Suspense fallback={null}>
-          <SidebarNav onRouteChange={closeDrawer} />
+          <SidebarNav onRouteChange={closeDrawer} area={area} />
         </Suspense>
 
         <div className="mt-auto">
-          <RunningAgentsPanel />
+          {area === "ops" && <RunningAgentsPanel />}
           <div className="border-t border-border px-4 py-4">
             <p className="truncate text-xs text-muted" title={email}>{email}</p>
             <button type="button" onClick={logout}

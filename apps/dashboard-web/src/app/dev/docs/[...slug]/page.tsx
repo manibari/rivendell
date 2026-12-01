@@ -27,7 +27,7 @@ export default function DocPage() {
   return (
     <div style={{ maxWidth: 1080 }}>
       <div className="mb-3 flex items-center gap-3">
-        <Link href="/skills/roles" className="inline-flex items-center gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
+        <Link href="/dev/skills/roles" className="inline-flex items-center gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
           <ChevronLeft size={14} /> 角色 → 工作 → PDCA
         </Link>
         <span className="font-mono text-[11px]" style={{ color: "var(--text-subtle)" }}>

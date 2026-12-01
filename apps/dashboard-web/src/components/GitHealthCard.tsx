@@ -21,7 +21,7 @@ export default function GitHealthCard() {
 
   return (
     <Link
-      href="/health/git"
+      href="/ops/health/git"
       className="block p-4 transition-colors"
       style={{
         background: "var(--surface)",

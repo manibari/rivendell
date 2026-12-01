@@ -279,7 +279,7 @@ export default function AgentDetailPage() {
     <div className="mx-auto max-w-4xl">
       {/* Back link — go to project page if agent has a project */}
       <Link
-        href={agent.project ? `/projects/${encodeURIComponent(agent.project)}` : "/agents"}
+        href={agent.project ? `/ops/projects/${encodeURIComponent(agent.project)}` : "/ops/agents"}
         className="mb-4 inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
       >
         <ArrowLeft size={16} /> {agent.project ? `返回 ${agent.project}` : "返回 Agent 列表"}

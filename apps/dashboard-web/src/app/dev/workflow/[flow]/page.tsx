@@ -11,14 +11,14 @@ const VALID_FLOWS = new Set<WorkflowId>(["ui", "backend", "slide", "maintenance"
 export default function ProjectWorkflowFlowPage() {
   const params = useParams();
   const router = useRouter();
-  const name = decodeURIComponent(params.name as string);
+  const name = "rivendell";
   const flow = params.flow as string;
 
   if (name !== "rivendell") {
     return (
       <div className="p-10" style={{ maxWidth: 720 }}>
         <Link
-          href={`/projects/${encodeURIComponent(name)}`}
+          href={`/ops/projects/${encodeURIComponent(name)}`}
           className="inline-flex items-center gap-1.5 mb-6"
           style={{ color: "var(--text-muted)", fontSize: 13 }}
         >
@@ -37,7 +37,7 @@ export default function ProjectWorkflowFlowPage() {
     return (
       <div className="p-10" style={{ maxWidth: 720 }}>
         <Link
-          href={`/projects/${encodeURIComponent(name)}/workflow/ui`}
+          href="/dev/workflow/ui"
           className="inline-flex items-center gap-1.5 mb-6"
           style={{ color: "var(--text-muted)", fontSize: 13 }}
         >
@@ -57,7 +57,7 @@ export default function ProjectWorkflowFlowPage() {
       <div className="mx-auto" style={{ maxWidth: 880 }}>
         {/* Breadcrumb back to project */}
         <button
-          onClick={() => router.push(`/projects/${encodeURIComponent(name)}`)}
+          onClick={() => router.push(`/ops/projects/${encodeURIComponent(name)}`)}
           className="inline-flex items-center gap-1.5 mb-6 transition-colors"
           style={{ color: "var(--text-muted)", fontSize: 13 }}
           onMouseEnter={(e) =>

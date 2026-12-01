@@ -1,6 +1,6 @@
 import Sparkline, { type Trend } from "@/components/Sparkline";
 
-// Shared building blocks for the system monitor page (/health/sensors).
+// Shared building blocks for the system monitor page (/ops/health/sensors).
 
 export const card = {
   background: "var(--surface)",

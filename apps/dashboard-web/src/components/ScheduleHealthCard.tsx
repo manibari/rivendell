@@ -29,7 +29,7 @@ export default function ScheduleHealthCard() {
 
   return (
     <Link
-      href="/health/agents"
+      href="/ops/health/agents"
       className="block p-4 transition-colors"
       style={{
         background: "var(--surface)",

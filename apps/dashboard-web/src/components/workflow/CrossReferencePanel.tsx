@@ -159,7 +159,7 @@ export default function CrossReferencePanel({
       )}
 
       <Link
-        href={`/skills/${encodeURIComponent(skillSlug)}`}
+        href={`/dev/skills/${encodeURIComponent(skillSlug)}`}
         className="block mt-6 text-center transition-colors"
         style={{
           padding: "var(--space-2) var(--space-3)",
@@ -180,7 +180,7 @@ export default function CrossReferencePanel({
           e.currentTarget.style.borderColor = "var(--border-strong)";
         }}
       >
-        Open /skills/{display} →
+        Open /dev/skills/{display} →
       </Link>
     </aside>
   );
