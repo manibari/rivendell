@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import signal
 import socket
@@ -89,6 +90,12 @@ A previous attempt at this task stopped because it went still for a while (no ev
 no CPU, no network). Its edits are still in this worktree. First read `git status` and
 `git diff`, keep what is right, then finish the task. Do not redo finished steps.
 """
+# A failed connection is retried once after a wait (2026-12-02: a phone hotspot dropped the network
+# three times in one afternoon; codex ended with "workspace routing discovery failed", gemini with
+# "Connection failed" or a transient "Invalid model name" from the gateway).
+NETWORK_ERROR = re.compile(r"routing discovery failed|Connection failed|error sending request|ENOTFOUND|"
+                           r"Reconnecting|timed out|Invalid model name", re.I)
+NETWORK_WAIT_S = 60
 
 
 def secret(env_name: str, service: str) -> str:
@@ -342,6 +349,13 @@ def cmd_exec(args) -> int:
             print(f"{stopped}; continuing (attempt {attempt + 2})", flush=True)
             attempt += 1
             continue
+        if not stopped and proc.returncode and NETWORK_ERROR.search(error or "") and attempt < args.retries:
+            stalls.append(f"network: {error[:80]}")
+            print(f"network error ({error[:80]}); waiting {NETWORK_WAIT_S} s, then continuing (attempt {attempt + 2})",
+                  flush=True)
+            time.sleep(NETWORK_WAIT_S)
+            attempt += 1
+            continue
         break
     code = proc.returncode
     if stopped:
@@ -382,7 +396,7 @@ def main() -> int:
                     help="stop codex after this many minutes with no event, CPU or network "
                          f"(default {GEMINI_IDLE_LIMIT_MIN} for gemini, {IDLE_LIMIT_MIN} for others)")
     ex.add_argument("--retries", type=int, default=RETRIES,
-                    help="after a stall, continue this many times in the same worktree")
+                    help="after a stall or a network error, continue this many times in the same worktree")
     ex.add_argument("--timeout-min", type=float, default=TOTAL_LIMIT_MIN,
                     help="stop codex after this many minutes in total")
     ex.add_argument("--network", action="store_true",

@@ -137,5 +137,22 @@ class ExecutorCommandTest(unittest.TestCase):
             self.assertIsNone(run["session_id"])
 
 
+
+
+class NetworkRetryTest(unittest.TestCase):
+    def test_network_errors_are_retried_but_other_errors_are_not(self):
+        import importlib.machinery, pathlib
+        path = pathlib.Path(__file__).with_name("code-run")
+        loader = importlib.machinery.SourceFileLoader("code_run_net", str(path))
+        spec = importlib.util.spec_from_loader("code_run_net", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        for message in ("workspace routing discovery failed", "Connection failed: error sending request",
+                        "getaddrinfo ENOTFOUND chatgpt.com",
+                        "/responses: Invalid model name passed in model= gemini-4-argon"):
+            self.assertTrue(module.NETWORK_ERROR.search(message), message)
+        for message in ("You exceeded your current quota", "tests failed", ""):
+            self.assertFalse(module.NETWORK_ERROR.search(message), message)
+
 if __name__ == "__main__":
     unittest.main()
