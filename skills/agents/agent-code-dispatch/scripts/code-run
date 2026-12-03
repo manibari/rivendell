@@ -68,8 +68,11 @@ GEMINI_HOME = Path.home() / ".codex-gemini"
 GATEWAY_KEY_ENV = "CHIMES_GATEWAY_API_KEY"
 GATEWAY_KEYCHAIN_SERVICE = "sk-chimes-gateway-key"
 GATEWAY_URL = os.environ.get("CHIMES_GATEWAY_BASE_URL", "https://gpt-gateway.chimes.ai/v1")
-# The gateway has gemini-4-argon (flagship) and gemini-3.8-flash (fast, cheap).
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-argon")
+# The gateway has gemini-4-neon, gemini-4-argon, gemini-4-hydrogen and gemini-3.8-flash
+# (GET /v1/models, 2026-12-04). Default neon, owner 2026-12-04: 「code-run 的 Gemini 預設改成
+# neon，argon 降為備用」. From 2026-12-02 12:00 to 12-04, neon stalled in 2 of 131 runs and
+# argon in 16 of 96.
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
 SECRET_ENV = ("GMI_API_KEY", GATEWAY_KEY_ENV)
 # Watchdog. A run is stalled when, for IDLE_LIMIT_MIN, codex wrote no event, its
 # process group used almost no CPU, and it received no bytes (code_run_liveness).
@@ -407,7 +410,8 @@ def main() -> int:
     group.add_argument("--brief-file")
     group.add_argument("--brief")
     ex.add_argument("-m", "--model", help=f"qwen default {QWEN_MODEL}; gemini default {GEMINI_MODEL} "
-                                          "(or gemini-3.8-flash); codex default from ~/.codex")
+                                          "(spare gemini-4-argon; also gemini-4-hydrogen, gemini-3.8-flash); "
+                                          "codex default from ~/.codex")
     ex.add_argument("--idle-min", type=float, default=None,
                     help="stop codex after this many minutes with no event, CPU or network "
                          f"(default {GEMINI_IDLE_LIMIT_MIN} for gemini, {IDLE_LIMIT_MIN} for others)")

@@ -50,7 +50,7 @@ changes.
 |---|---|---|
 | `qwen` | `code-run exec --executor qwen` (codex CLI + GMI proxy) | GMI per-token, price not recorded |
 | `codex` | `code-run exec --executor codex` (codex CLI) | ChatGPT account logged in to `~/.codex` when the run starts; weekly quota |
-| `gemini` | `code-run exec --executor gemini` (codex CLI + Chimes GPT Gateway, no proxy) | Company gateway key; default model `gemini-4-argon`, also for small tickets (no `-m`) |
+| `gemini` | `code-run exec --executor gemini` (codex CLI + Chimes GPT Gateway, no proxy) | Company gateway key; default model `gemini-4-neon` (no `-m`); spare `-m gemini-4-argon` |
 | `claude` | Agent tool (a fresh agent, never `fork`), `isolation: "worktree"`, brief as the prompt | Claude session quota |
 
 Do not switch the executor by yourself. Quota used up means the run's own `error` in `summary.json`, not a quota reading. If the executor cannot run (no key,
@@ -84,6 +84,14 @@ Gemini (2026-11-02): only a smoke task so far (fix one function, add one functio
 `gemini-4-argon` finished in 22 s with about 36k tokens. No ticket comparison yet.
 Codex prints `Model metadata for gemini-... not found` as an `error` item at the
 start. It uses fallback metadata; the run continues. The summary `error` stays empty.
+
+Gemini models (2026-12-04): the gateway key has `gemini-4-neon`, `gemini-4-argon`,
+`gemini-4-hydrogen` and `gemini-3.8-flash`. From 2026-12-02 12:00 to 12-04 in ChimesERP,
+neon stalled in 2 of 131 runs and argon in 16 of 96 (other tickets, so not a strict
+comparison). The default is neon, and argon is the spare (owner 2026-12-04). Hydrogen and
+3.8-flash passed one smoke task each (21 s and 36 s); they have no ticket runs.
+Completion is not acceptance: the run files do not show which tickets the review sent
+back, because one worktree takes several tickets.
 
 Do not give any executor these tickets without a design from Claude first:
 schema migrations, auth, permissions, secrets, deploy scripts, design across modules.
