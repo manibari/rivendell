@@ -8,7 +8,8 @@
 knowledge/
 ├── content/
 │   ├── videos/                      # 影片摘要（video-transcript skill 產出）
-│   └── codebases/                   # 讀別人程式碼得到的設計心得（手寫 note.md，2026-11-07 起）
+│   ├── codebases/                   # 讀別人程式碼得到的設計心得（手寫 note.md，2026-11-07 起）
+│   └── books/                       # 讀書筆記與學習系列（INDEX.md 為索引，2026-12-03 起）
 └── entities/
     └── kg.py                        # 實體知識讀寫 API；資料仍在 ~/.claude/knowledge/
 ```
@@ -24,6 +25,8 @@ content/videos/
 ```
 
 **先看 `content/videos/INDEX.md`** 找筆記；它是從各 note.md frontmatter 衍生的視圖，`save_note.sh` 每次寫入自動重生。`knowledge/videos/` 暫時是指向同一目錄的相容連結。
+
+書籍放在 `content/books/<日期>-<系列名>/`，一個系列一個資料夾，`README.md` 是導讀和目錄；新增系列時在 `content/books/INDEX.md` 加一列（手動維護）。
 
 未來可長 `knowledge/content/articles/`、`knowledge/content/papers/` 等同構子目錄。
 
