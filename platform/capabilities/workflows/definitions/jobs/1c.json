@@ -5,7 +5,7 @@
   "deep_dive": null,
   "steps": [
     {
-      "text": "task-brief → gstack-investigate (gstack，bug 才要) → system-design（動到 schema / 跨模組傳遞 / 新增 store 時 HARD GATE；純內部邏輯小改由它自己判 Skip）｜ 視情況：backend-async-jobs（慢工作先決定同步 / job / pipeline）、spine-rbac（權限先選 tier）",
+      "text": "task-brief → gstack-investigate (gstack，bug 才要) → system-design（動到 schema / 跨模組傳遞 / 新增 store 時 HARD GATE；純內部邏輯小改由它自己判 Skip）｜ 視情況：backend-async-jobs（慢工作先決定同步 / job / pipeline）、backend-stability-patterns（外部呼叫的逾時、重試、隔離）、backend-job-coordination（排程拆分、佇列、重跑、鎖）、spine-rbac（權限先選 tier）",
       "gaps": [],
       "stage": "Plan",
       "note": "先找根因再動手；沒畫面也要有 SA/SD —— 它產出的 target 功能關係圖就是事後 qa-dataflow 的對照基準",
@@ -30,6 +30,16 @@
         {
           "source": "rivendell",
           "name": "backend-async-jobs",
+          "mode": "conditional"
+        },
+        {
+          "source": "rivendell",
+          "name": "backend-stability-patterns",
+          "mode": "conditional"
+        },
+        {
+          "source": "rivendell",
+          "name": "backend-job-coordination",
           "mode": "conditional"
         },
         {

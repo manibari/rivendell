@@ -103,7 +103,7 @@ Release changes should update `VERSION` and `CHANGELOG.md` together. Generated
 `reports/*` remain owned by scheduled agents and should not be manually edited
 as release notes.
 
-## Skills Catalog (146 skills)
+## Skills Catalog (148 skills)
 
 > 依角色看（我是誰、事情走到哪一步、該叫誰，每個角色一套 PDCA）→ [docs/skills-by-role.md](docs/skills-by-role.md)。
 
@@ -230,6 +230,8 @@ as release notes.
 | **ai-vision-extract** | 自動 | The pattern for "photo → AI does the OCR/extraction → structured data" |
 | **audio-transcription-flow** | `/audio-transcription-flow` 或自動 | Implement a complete audio upload → speech-to-text → transcript display |
 | **backend-async-jobs** | 自動 | Design decision + pattern for backend work that might be slow: when to keep a |
+| **backend-job-coordination** | 自動 | Rules from Designing Data-Intensive Applications (Kleppmann) for work that runs… |
+| **backend-stability-patterns** | 自動 | Stability antipatterns and patterns from Release It! (Nygard, 2nd ed.), applied… |
 | **cloudflare-tunnel-ops** | `/cloudflare-tunnel-ops` 或自動 | Operate, move, and troubleshoot an EXISTING Cloudflare Tunnel for a dockerized |
 | **cloudflare-tunnel-provision** | `/cloudflare-tunnel-provision` 或自動 | Stand up a brand-new public domain for a self-hosted dockerized app behind a |
 | **db-migration** | 自動 | 偵測 DB stack，設定 migration 工具（Alembic/Prisma/Drizzle），指導安全 schema 變更 |
@@ -342,7 +344,7 @@ as release notes.
 | hr | — | 1 | 1 | — |
 | knowledge | 1 | 5 | — | 1 |
 | platform | 1 | 14 | 7 | 5 |
-| dev | 27 | 25 | 12 | 8 |
+| dev | 29 | 25 | 12 | 8 |
 | shared | 1 | 16 | 2 | — |
 
 

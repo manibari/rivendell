@@ -324,6 +324,22 @@
     {
       "phrase": "昨晚開發報告",
       "expect": "dev-night-review"
+    },
+    {
+      "phrase": "隔離艙",
+      "expect": "backend-stability-patterns"
+    },
+    {
+      "phrase": "斷路器",
+      "expect": "backend-stability-patterns"
+    },
+    {
+      "phrase": "排程拆分",
+      "expect": "backend-job-coordination"
+    },
+    {
+      "phrase": "分散式鎖",
+      "expect": "backend-job-coordination"
     }
   ]
 }
