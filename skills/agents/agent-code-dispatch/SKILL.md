@@ -317,7 +317,10 @@ All three still for the limit is a stall: the watchdog stops codex and every
 command it started, then continues once in the same worktree (`--retries 1`,
 the brief plus a "read git diff first" note). The summary lists `attempts` and
 `stalls`; `error` starts with `stalled:` or `timeout:` (90 min, `--timeout-min`)
-only when the last attempt failed. The owner (2026-10-12): 15 min was too long,
+only when the last attempt failed. A run that exits 0 and was not stopped has an
+empty `error`; a codex error that it recovered from ("Reconnecting... 1/5") goes to
+`warning`. (Before 2026-12-04 it went to `error`, and the live board showed 10
+finished runs as 執行失敗.) The owner (2026-10-12): 15 min was too long,
 time is money. Note: when codex waits on a long command it posts status lines,
 which count as movement; the total limit still applies.
 

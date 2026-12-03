@@ -191,6 +191,19 @@ def read_events(events: Path) -> tuple[dict, str]:
     return usage, error
 
 
+def final_error(code: int | None, stopped: str, error: str) -> tuple[str, str]:
+    """Split the last codex error into the summary `error` and `warning`.
+
+    A run that exits 0 and was not stopped finished its work. An error event that
+    codex recovered from ("Reconnecting... 1/5") is a warning then, not a failure.
+    """
+    if stopped:
+        return stopped + (f"; last codex error: {error}" if error else ""), ""
+    if code == 0:
+        return "", error
+    return error, ""
+
+
 def watch(proc: subprocess.Popen, events: Path, idle_s: float, total_s: float) -> str:
     """Wait for codex. Stop it when still for `idle_s` or past `total_s`; return why."""
     started = time.time()
@@ -290,7 +303,9 @@ def cmd_exec(args) -> int:
     cmd = ["codex", "exec", "-C", str(cwd), "-s", "workspace-write",
            "--json", "-o", str(run_dir / "last.md")]
     env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV}
-    model = args.model
+    # A model name with a space (" gemini-4-neon") reaches the gateway as is and fails
+    # with "Invalid model name" (14 runs, 2026-12-02 to 12-04).
+    model = (args.model or "").strip() or None
     if args.executor == "gemini":
         key = gateway_key()
         if not key:
@@ -360,7 +375,7 @@ def cmd_exec(args) -> int:
     code = proc.returncode
     if stopped:
         stalls.append(stopped)
-        error = stopped + (f"; last codex error: {error}" if error else "")
+    error, warning = final_error(code, stopped, error)
     summary = {
         "exit": code,
         "seconds": round(time.time() - started),
@@ -368,6 +383,7 @@ def cmd_exec(args) -> int:
         "model": model or "(codex default)",
         "usage": usage,
         "error": error,
+        "warning": warning,
         "attempts": attempt + 1,
         "idle_min": args.idle_min,
         "stalls": stalls,
