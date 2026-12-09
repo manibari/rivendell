@@ -30,7 +30,8 @@ Transcript times are UTC. The owner's clock is UTC+8. Write local times in the r
    Completion: each session in the window has a role.
 2. **Stops.** For each Bash call, the time from the call to its result. List each gap over
    10 min with the command and the cause (permission ask, long test, executor wait, sleep of
-   the Mac). Read `~/.local/state/sk/away-guard.log` for the commands that ran without an ask.
+   the Mac). Read `~/.local/state/sk/away-guard.log` for the commands that ran without an ask,
+   and for its `deny` lines: each one is a step that a session left for the owner.
    Completion: each gap over 10 min has a cause.
 3. **Executor runs.** `~/.local/state/sk/code-runs/`: runs in the window, executor, time,
    exit code, stops for quota.

@@ -1,12 +1,16 @@
-"""Is an "ask" command only the cleanup of git worktrees?
+"""Is an "ask" command only the cleanup of git worktrees or of temp outputs?
 
 Owner 2026-11-29 「改成不跳確認」: on the night of 11-28, most of 15 asks came from a
 session that cleaned its own worktrees (`git worktree remove --force`,
 `git checkout -- .` or `git reset --hard` in a merge worktree, `rm -rf` of a lane),
 and each ask waited 20 min to 11 h.
 
+Owner 2026-12-07 「好，照這三點改」: on 12-05 at 10:14 the ChimesERP dispatcher session
+asked about `rm -rf $O` (O=~/.local/state/chimeserp-qa/qa24/scan-2001r2, its own scan
+output) and waited 38.5 h. A delete of temp outputs does not ask either.
+
 Usage: AWAY_PAYLOAD=<hook payload JSON> python3 worktree_cleanup.py <guard hook>
-Exit 0 and print the worktree names when the command is only a cleanup.
+Exit 0 and print the folder names when the command is only a cleanup.
 Exit 1 and print the reason in all other cases, so that the check asks as before.
 
 The answer is yes only when all of these are true:
@@ -15,11 +19,15 @@ The answer is yes only when all of these are true:
     <repo>/.worktrees/<name> or <repo>/.claude/worktrees/<name>. Known forms:
     git worktree remove; git checkout, restore, reset, clean, switch or stash run
     in a worktree; rm of paths in a worktree.
+    Or it is an rm of paths inside a temp-output folder (temp_root): a folder two
+    levels below ~/.local/state (not ~/.local/state/sk, which holds rivendell's logs
+    and run records), a folder in /tmp, or a folder in this session's own
+    /private/tmp/claude-<uid>/<project>/<session>/ folder (the scratchpad).
   - Each path in those segments is known: a literal, a variable set in the command,
     or a `for` loop over literal values. A path that comes from $(...) or `read`
     is unknown, and the check asks. `sk worktree rm` checks such paths when it runs.
   - No other process has its working folder in that worktree (an executor or a
-    dev server that still runs there).
+    dev server that still runs there). Temp-output folders are not checked.
 Backticks, process substitution, eval, sudo, sh -c and a heredoc that goes to an
 interpreter make the whole command unknown.
 """
@@ -37,6 +45,7 @@ UNSAFE = re.compile(r"<\(|>\(|\beval\b|\bsudo\b|\b(?:ba|z)?sh\s+-c\b|\bfind\b[^;
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 INTERPRETERS = {"bash", "sh", "zsh", "python", "python3", "node", "ruby", "perl", "osascript",
                 "psql", "mysql", "sqlite3", "bun", "deno", "php"}
+SHELLS = {"bash", "sh", "zsh"}
 FD_REDIRECT = re.compile(r"\d*>&\d+|&>>?")
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")"}
 LEADING = {"do", "then", "else", "elif", "!", "{", "}", "time", "command", "builtin", "if", "while", "until"}
@@ -52,6 +61,8 @@ ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 MAX_CHECKS = 80
 MAX_BINDINGS = 64
+# ~/.local/state/<name> folders that are not temp outputs: rivendell's logs and run records.
+STATE_KEEP = {"sk"}
 
 
 class Unknown(Exception):
@@ -70,8 +81,32 @@ def worktree_root(path: str) -> str | None:
     return None
 
 
-def strip_heredocs(command: str) -> str:
-    """The command without heredoc bodies. A body that goes to an interpreter is unknown."""
+def temp_root(path: str, session_id: str = "") -> str | None:
+    """The temp-output folder that holds path, or None. See the module docstring."""
+    parts = os.path.normpath(path).split(os.sep)
+    state = os.path.join(os.path.expanduser("~"), ".local", "state").split(os.sep)
+    if parts[: len(state)] == state:
+        rest = parts[len(state):]
+        if len(rest) >= 2 and rest[0] not in STATE_KEEP:
+            return os.sep.join(state + rest[:2])
+        return None
+    for tmp in (["", "private", "tmp"], ["", "tmp"]):
+        if parts[: len(tmp)] != tmp:
+            continue
+        rest = parts[len(tmp):]
+        if not rest or not rest[0]:
+            return None
+        if rest[0].startswith("claude-"):  # claude-<uid>/<project>/<session>/<name>
+            if len(rest) >= 4 and session_id and rest[2] == session_id:
+                return os.sep.join(tmp + rest[:4])
+            return None
+        return os.sep.join(tmp + rest[:1])
+    return None
+
+
+def strip_heredocs(command: str, strict: bool = True) -> str:
+    """The command without heredoc bodies. A body that goes to an interpreter is unknown
+    when strict. When not strict, a body that goes to a shell stays in, as commands."""
     lines, out, i = command.split("\n"), [], 0
     while i < len(lines):
         line = lines[i]
@@ -80,13 +115,16 @@ def strip_heredocs(command: str) -> str:
         i += 1
         for m in marks:
             before = re.split(r"&&|\|\||[;|&(]", line[: m.start()])[-1].split()
-            word = next((w for w in before if not ASSIGN.match(w)), "")
-            if os.path.basename(word) in INTERPRETERS:
+            word = os.path.basename(next((w for w in before if not ASSIGN.match(w)), ""))
+            if strict and word in INTERPRETERS:
                 raise Unknown(f"a heredoc goes to {word}")
+            start = i
             while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != m.group(3):
                 i += 1
             if i >= len(lines):
                 raise Unknown(f"heredoc {m.group(3)} has no end")
+            if word in SHELLS:
+                out.extend(lines[start:i])
             i += 1
     return "\n".join(out)
 
@@ -280,9 +318,10 @@ def harmless(words: list[str]) -> bool:
 
 
 class Analysis:
-    def __init__(self, guard: str, cwd: str, asks) -> None:
-        self.guard, self.cwd, self.asks = guard, cwd, asks
+    def __init__(self, guard: str, cwd: str, asks, session_id: str = "") -> None:
+        self.guard, self.cwd, self.asks, self.session = guard, cwd, asks, session_id
         self.roots: list[str] = []
+        self.temps: list[str] = []
         self.checks = 0
 
     def check(self, words: list[str]) -> bool:
@@ -364,17 +403,31 @@ class Analysis:
                 raise Unknown(f"{words[0]} is not a worktree cleanup")
             for t in targets:
                 root = worktree_root(t)
-                if not root:
-                    raise Unknown(f"{t} is not inside a worktree folder")
-                self.roots.append(root)
+                if root:
+                    self.roots.append(root)
+                    continue
+                temp = temp_root(t, self.session) if words[0] == "rm" else None
+                if not temp:
+                    raise Unknown(f"{t} is not inside a worktree or temp-output folder")
+                self.temps.append(temp)
 
 
-def gstack_asks(guard: str, command: str, cwd: str) -> bool:
+def gstack_reason(guard: str, command: str, cwd: str) -> str:
+    """The reason of gstack's ask for the command, or "" when it does not ask."""
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
     env = {k: v for k, v in os.environ.items() if k != "GSTACK_SESSION_KIND"}
     env.update(GSTACK_DESTRUCTIVE_GUARD="on", CLAUDE_CODE_ENTRYPOINT="cli")
     out = subprocess.run([guard], input=payload, capture_output=True, text=True, env=env, timeout=10).stdout
-    return '"permissionDecision":"ask"' in out
+    if '"permissionDecision":"ask"' not in out:
+        return ""
+    try:
+        return str(json.loads(out)["hookSpecificOutput"].get("permissionDecisionReason") or "ask")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "ask"
+
+
+def gstack_asks(guard: str, command: str, cwd: str) -> bool:
+    return bool(gstack_reason(guard, command, cwd))
 
 
 def busy_folders() -> list[str]:
@@ -408,7 +461,7 @@ def in_use(roots: list[str], folders: list[str]) -> str | None:
 
 
 def cleanup_roots(payload: dict, guard: str, asks=gstack_asks, busy=busy_folders) -> list[str]:
-    """The worktree folders that the command cleans. Unknown when it does more than that."""
+    """The worktree and temp-output folders that the command cleans. Unknown when it does more."""
     if payload.get("tool_name") not in ("Bash", "PowerShell"):
         raise Unknown("not a shell command")
     command = str((payload.get("tool_input") or {}).get("command", ""))
@@ -418,15 +471,16 @@ def cleanup_roots(payload: dict, guard: str, asks=gstack_asks, busy=busy_folders
     text = strip_heredocs(command)
     if UNSAFE.search(text) or backtick_outside_single_quotes(text):
         raise Unknown("backticks, process substitution, eval, sudo, sh -c or find -exec")
-    analysis = Analysis(guard, cwd, asks)
+    analysis = Analysis(guard, cwd, asks, str(payload.get("session_id") or ""))
     analysis.run(text, Reader(os.path.normpath(cwd)))
-    if not analysis.roots:
+    if not analysis.roots and not analysis.temps:
         raise Unknown("the check asks about the whole command, not about one part")
     roots = sorted(set(analysis.roots))
-    busy_root = in_use(roots, busy())
-    if busy_root:
-        raise Unknown(f"another process works in {busy_root}")
-    return roots
+    if roots:
+        busy_root = in_use(roots, busy())
+        if busy_root:
+            raise Unknown(f"another process works in {busy_root}")
+    return roots + sorted(set(analysis.temps) - set(roots))
 
 
 def main(argv: list[str]) -> int:
@@ -439,7 +493,14 @@ def main(argv: list[str]) -> int:
     except Exception as exc:  # noqa: BLE001 - any failure means "ask as before"
         print(f"no: {type(exc).__name__}: {exc}")
         return 1
-    print(" ".join(re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(r)) for r in roots))
+    home, session = os.path.expanduser("~"), str(payload.get("session_id") or "")
+    names = []
+    for r in roots:
+        if not temp_root(r, session):
+            names.append(os.path.basename(r))
+        else:
+            names.append("~" + r[len(home):] if r.startswith(home + os.sep) else r)
+    print(" ".join(re.sub(r"[^A-Za-z0-9._/~-]", "_", n) for n in names))
     return 0
 
 

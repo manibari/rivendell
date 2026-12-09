@@ -25,7 +25,7 @@ skills 合集？」, then 「先這樣開」.
 | Part | Skill | It owns |
 |---|---|---|
 | Dispatch and review | `agent-code-dispatch` | brief, executor, evidence pass, review items, merge flow |
-| Nobody at the Mac | `session-away-guard` | after 20 min idle a permission ask becomes a warning; worktree cleanup never asks |
+| Nobody at the Mac | `session-away-guard` | after 20 min with no owner message in the session, or no Mac input, an ask becomes a warning, and the dangerous kinds get a deny; worktree and temp-output cleanup never asks |
 | Long sessions | `context-journal` | work log, handoff note to a new session |
 | Token use | `token-waste-watch` | waste report for a time window |
 | Schedules | `agent-launchd` | LaunchAgents (nightly deploy, hourly reports) |

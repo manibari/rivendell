@@ -91,6 +91,45 @@ class CleanupRootsTest(unittest.TestCase):
         self.assertIn("whole command", self.unknown("echo done"))
 
 
+class TempRootTest(unittest.TestCase):
+    """Owner 2026-12-07: a delete of temp outputs does not ask (12-05: a scan folder waited 38.5 h)."""
+    HOME = os.path.expanduser("~")
+    SESSION = "39b64e51-f016-4a32-a679-8d24ed05eecd"
+    SCRATCH = f"/private/tmp/claude-501/-Users-x-Code-repo/{SESSION}"
+
+    def roots(self, command: str) -> list[str]:
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/private/tmp",
+                   "session_id": self.SESSION}
+        return wc.cleanup_roots(payload, "guard", asks=fake_asks, busy=lambda: [])
+
+    def test_folders_that_count(self) -> None:
+        state = os.path.join(self.HOME, ".local/state")
+        self.assertEqual(wc.temp_root(f"{state}/chimeserp-qa/qa24/scan-2001r2"), f"{state}/chimeserp-qa/qa24")
+        self.assertEqual(wc.temp_root(f"{self.SCRATCH}/scratchpad/shots", self.SESSION), f"{self.SCRATCH}/scratchpad")
+        self.assertEqual(wc.temp_root("/private/tmp/build-123/out"), "/private/tmp/build-123")
+        self.assertEqual(wc.temp_root("/tmp/build-123"), "/tmp/build-123")
+
+    def test_folders_that_do_not_count(self) -> None:
+        state = os.path.join(self.HOME, ".local/state")
+        for path in (state, f"{state}/chimeserp-qa", f"{state}/sk/code-runs/x", "/private/tmp", "/tmp",
+                     "/private/tmp/claude-501", f"{self.SCRATCH}/scratchpad", f"{self.HOME}/Code/repo/out"):
+            self.assertIsNone(wc.temp_root(path, ""), path)
+        other = "/private/tmp/claude-501/-Users-x-Code-repo/another-session/scratchpad/x"
+        self.assertIsNone(wc.temp_root(other, self.SESSION))
+
+    def test_command_with_variables_and_a_glob(self) -> None:
+        self.assertEqual(self.roots("Q=~/.local/state/app/qa24; rm -rf $Q/scan-* $Q/walk-1205"),
+                         [os.path.join(self.HOME, ".local/state/app/qa24")])
+        with self.assertRaises(wc.Unknown):
+            self.roots("rm -rf ~/.local/state/app/*")
+        with self.assertRaises(wc.Unknown):
+            self.roots("rm -rf ~/.local/state/app/qa24/../../sk")
+
+    def test_git_in_a_temp_folder_still_asks(self) -> None:
+        with self.assertRaises(wc.Unknown):
+            self.roots(f"cd {self.SCRATCH}/scratchpad/clone && git reset --hard")
+
+
 class HookTest(unittest.TestCase):
     """The hook with gstack's real check: someone at the Mac, a worktree cleanup."""
 
@@ -112,7 +151,7 @@ class HookTest(unittest.TestCase):
                 self.assertEqual(decision, "ask" if asks else "", out)
             lines = Path(log).read_text().splitlines()
             self.assertEqual(len(lines), 1)
-            self.assertIn("\tworktree\t", lines[0])
+            self.assertIn("\tcleanup\t", lines[0])
 
 
 class WorktreeRmTest(unittest.TestCase):
