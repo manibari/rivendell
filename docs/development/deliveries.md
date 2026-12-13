@@ -211,3 +211,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-043-1214",
+  "title": "Token 用量頁的 Gemini 照公司 gateway 價目估花費，不再是 $0",
+  "version": "0.6.4",
+  "delivered_on": "2026-12-14",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-043"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.6.3",
+    "kind": "patch",
+    "requirement_source": "TODOS.md#RIV-043"
+  }
+}
+```

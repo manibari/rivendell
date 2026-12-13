@@ -23,6 +23,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.6.4 — Token 用量頁的 Gemini 照公司 gateway 價目估花費，不再是 $0 — 2026-12-14
+
+- RIV-043 GEMINI-GATEWAY-PRICE: the Token 用量 page gives Gemini a cost from the company gateway's price list, not $0 (a12037f)
+
 ## 0.6.3 — API 不再被側欄每 5 秒一次的讀取塞滿，電腦忙的時候畫面也讀得出來 — 2026-12-02
 
 - RIV-041 API-HANG-UNDER-LOAD: the API stops answering, even /api/ping, while the machine is loaded, and the web stays up (09709cd)
