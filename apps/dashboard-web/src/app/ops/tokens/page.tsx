@@ -203,8 +203,7 @@ export default function TokensPage() {
           )}
           {data.sources.gemini && (
             <>
-              ；Gemini {data.sources.gemini.sessions} sessions · {data.sources.gemini.tokens.toLocaleString()} tokens
-              （公司 gateway，不計費用）
+              ；Gemini {data.sources.gemini.sessions} sessions · {data.sources.gemini.tokens.toLocaleString()} tokens · gateway 價目等值 ${data.sources.gemini.cost_usd.toFixed(2)}（依公司 gateway 公布的單價換算）
             </>
           )}
           。
@@ -344,7 +343,7 @@ export default function TokensPage() {
                       <span style={{ color: TEXT_SUBTLE, fontSize: 10, marginLeft: 4 }}>未定價</span>
                     )}
                     {m.billing === "gateway" && (
-                      <span style={{ color: TEXT_SUBTLE, fontSize: 10, marginLeft: 4 }}>公司 gateway，不計費用</span>
+                      <span style={{ color: TEXT_SUBTLE, fontSize: 10, marginLeft: 4 }}>gateway 價目等值</span>
                     )}
                   </td>
                 </tr>

@@ -24,8 +24,8 @@ from monitoring.usage.usage_store import (ROLLUP_VERSION, connect, read_connect,
 from lib.tokens_codex import (UNKNOWN_CODEX_MODEL, estimate_codex_cost,  # noqa: F401
                               is_codex_model, iter_codex_sessions, parse_codex_session)
 from lib.tokens_qwen import is_qwen_model, iter_qwen_sessions
-from lib.tokens_gemini import (gateway_log_path, is_gemini_model, iter_gemini_sessions,
-                               parse_gateway_calls)
+from lib.tokens_gemini import (estimate_gemini_cost, gateway_log_path, is_gemini_model,
+                               iter_gemini_sessions, parse_gateway_calls)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 _CACHE_TTL = 60.0  # seconds; refresh merged usage after one minute
@@ -80,7 +80,7 @@ class ModelSummary:
     cost_usd: float
     source: str = "claude"      # "claude" | "codex" | "qwen" | "gemini"
     billing: str = "api"        # "api" (priced) | "subscription" (cost = API equivalent, not billed)
-                                # | "unpriced" (no price recorded, cost 0) | "gateway" (cost unknown)
+                                # | "unpriced" (no price recorded, cost 0) | "gateway" (company gateway list-price equivalent)
 
 
 def model_source(model: str) -> str:
@@ -96,9 +96,10 @@ _BILLING = {"claude": "api", "codex": "subscription", "qwen": "unpriced", "gemin
 
 def _estimate_cost(model: str, input_t: int, output_t: int,
                    cache_read: int, cache_create: int) -> float:
-    if is_qwen_model(model) or is_gemini_model(model):
-        # Neither provider price is recorded; 0, never the Claude default below.
+    if is_qwen_model(model):
         return 0.0
+    if is_gemini_model(model):
+        return estimate_gemini_cost(model, input_t, output_t, cache_read, cache_create)
     if is_codex_model(model):
         # ChatGPT subscription: this is the OpenAI API list-price equivalent,
         # not an actual bill (2026-09-26, Peter asked for the conversion).
@@ -589,12 +590,14 @@ def _compute_filtered_usage(date_start: str | None,
         _BILLING[model_source(model)]) for model, numbers in models.items()]
     model_results.sort(key=lambda m: m.input_tokens + m.output_tokens, reverse=True)
     project_results = [ProjectUsage(name, value["sessions"], value["messages"],
-        value["tool_calls"], value["tokens"], value["cost"], value["cache"])
+        value["tool_calls"], value["tokens"], round(value["cost"], 12), value["cache"])
         for name, value in projects.items()]
     project_results.sort(key=lambda p: p.cost_usd, reverse=True)
     daily_results = [DailyUsage(day, value["sessions"], value["messages"],
-        value["tool_calls"], value["tokens"], value["cost"], value["cache"],
+        value["tool_calls"], value["tokens"], round(value["cost"], 12), value["cache"],
         dict(value["models"])) for day, value in sorted(days.items())]
+    for source in sources.values():
+        source["cost_usd"] = round(source["cost_usd"], 12)
     return FilteredUsage(model_results, project_results, daily_results,
         total_sessions, sum(v["messages"] for v in days.values()),
         sum(m.cost_usd for m in model_results),

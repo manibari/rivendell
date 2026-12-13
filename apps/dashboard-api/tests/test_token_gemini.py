@@ -60,10 +60,20 @@ class GeminiSourceTest(unittest.TestCase):
                     patch.object(usage, "get_daily_usage", return_value=[]):
                 tokens._FILTERED_CACHE.clear()
                 usage_ingest.ingest_once()
+                gemini_usage = next(m for m in tokens.get_filtered_usage().models
+                                    if m.model == "gemini-4-argon")
                 result = usage.api_tokens()
             rows = {row["model"]: row for row in result["models"]}
-            self.assertEqual((rows["gemini-4-argon"]["source"], rows["gemini-4-argon"]["billing"],
-                              rows["gemini-4-argon"]["cost_usd"]), ("gemini", "gateway", 0))
+            gemini_row = rows["gemini-4-argon"]
+            expected_cost = (
+                gemini_usage.input_tokens * 2.0
+                + gemini_usage.output_tokens * 10.0
+                + gemini_usage.cache_read_tokens * 0.10
+                + gemini_usage.cache_create_tokens * 2.0
+            ) / 1_000_000
+            self.assertEqual((gemini_row["source"], gemini_row["billing"]), ("gemini", "gateway"))
+            self.assertAlmostEqual(gemini_row["cost_usd"], expected_cost)
+            self.assertGreater(result["sources"]["gemini"]["cost_usd"], 0)
             self.assertEqual((rows["Qwen/Qwen3.8-27B"]["source"], rows["gpt-6-sol"]["source"]),
                              ("qwen", "codex"))
             self.assertEqual(result["sources"]["gemini"]["tokens"], 90)
@@ -72,6 +82,16 @@ class GeminiSourceTest(unittest.TestCase):
             self.assertEqual(result["sources"]["qwen"]["tokens"], 67)
             self.assertEqual(result["sources"]["codex"]["tokens"], 67)
             self.assertEqual(next(p for p in result["projects"] if p["project"] == "token-waste-watch")["tokens_total"], 23)
+
+    def test_estimate_gemini_cost_uses_gateway_prices(self):
+        self.assertAlmostEqual(tokens_gemini.estimate_gemini_cost(
+            "gemini-4-neon", 1_000_000, 1_000_000, 1_000_000, 0), 18.15)
+        self.assertEqual(tokens_gemini.estimate_gemini_cost(
+            " gemini-4-argon", 1_000_000, 0, 0, 0), 2.0)
+        self.assertEqual(tokens_gemini.estimate_gemini_cost(
+            "gemini-9-unknown", 1_000_000, 1_000_000, 0, 0), 0.0)
+        self.assertEqual(tokens_gemini.estimate_gemini_cost(
+            "gemini-4-hydrogen", 0, 0, 0, 1_000_000), 1.5)
 
 
 if __name__ == "__main__":
