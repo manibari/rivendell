@@ -61,6 +61,7 @@ Commands:
                       Flags: --stop (stop them; sk maintain does), --days N, --json
   check servers       Dev servers that are done (folder gone) or idle 24 h (dry run)
                       Flags: --stop (stop them; sk maintain does), --hours N, --json
+  check memory-index  Claude MEMORY.md files near the load limit (--fix shortens them)
   check crash         當機後查原因：讀 JetsamEvent 記憶體報告，找出暴增的行程
                       參數: --file PATH, --json, --limit N
 
@@ -2328,7 +2329,7 @@ cmd_maintain() {
   echo -e "${CYAN}=== Nightly Maintenance — $today ===${NC}\n"
 
   # 1. Deploy check: auto-deploy new skills, clean dangling symlinks
-  echo -e "${CYAN}[1/10] Deploy Check${NC}"
+  echo -e "${CYAN}[1/11] Deploy Check${NC}"
   while IFS= read -r deploy_target; do
     mkdir -p "$deploy_target"
   done < <(deploy_targets)
@@ -2391,7 +2392,7 @@ cmd_maintain() {
   echo ""
 
   # 2. Permissions sync across all projects
-  echo -e "${CYAN}[2/10] Permissions Sync${NC}"
+  echo -e "${CYAN}[2/11] Permissions Sync${NC}"
   if [ -d "$PROJECTS_DIR" ]; then
     local proj_count=0
     for proj_dir in "$PROJECTS_DIR"/*/; do
@@ -2422,7 +2423,7 @@ cmd_maintain() {
   echo ""
 
   # 3. Agent health check
-  echo -e "${CYAN}[3/10] Agent Health${NC}"
+  echo -e "${CYAN}[3/11] Agent Health${NC}"
   local agent_count=0
   agent_count="$(agent_scan_all | wc -l | tr -d ' ')"
   if [ "$agent_count" -gt 0 ]; then
@@ -2439,47 +2440,54 @@ cmd_maintain() {
   echo ""
 
   # 4. Audit report
-  echo -e "${CYAN}[4/10] Audit Report${NC}"
+  echo -e "${CYAN}[4/11] Audit Report${NC}"
   cmd_audit
   echo ""
 
   # 5. Disk capacity — alert via Telegram at WARN/CRIT so it reaches a human
-  echo -e "${CYAN}[5/10] Disk Check${NC}"
+  echo -e "${CYAN}[5/11] Disk Check${NC}"
   cmd_check_disk --notify || true
   echo ""
 
   # 6. Portability guard. Runs nightly so a hardcoded path or a pipefail trap
   #    is caught the day it lands, not on the next machine six months later.
-  echo -e "${CYAN}[6/10] Portability${NC}"
+  echo -e "${CYAN}[6/11] Portability${NC}"
   cmd_check_portability || true
   echo ""
 
   # 7. Idle containers. This is a development machine, not a deployment
   #    machine (owner 2026-11-27): stop the containers of projects with no
   #    commit in 7 days. Before port drift, so drift sees what stays up.
-  echo -e "${CYAN}[7/10] Idle Containers${NC}"
+  echo -e "${CYAN}[7/11] Idle Containers${NC}"
   cmd_check_containers --stop || true
   echo ""
 
   # 8. Idle dev servers. Stop a session-started server whose worktree is gone,
   #    or that ran 24 h with no commit, no changed file and no user connection
   #    (owner 2026-11-28: 「如果完成或是沒在動就要自動關閉」). launchd services stay.
-  echo -e "${CYAN}[8/10] Idle Servers${NC}"
+  echo -e "${CYAN}[8/11] Idle Servers${NC}"
   cmd_check_servers --stop || true
   echo ""
 
   # 9. Port drift. Catches a listener nobody registered regardless of who
   #    started it — launchd, docker, or a stray `npm run dev`. No hook can do
   #    that, because a hook only sees this agent's own tool calls.
-  echo -e "${CYAN}[9/10] Port Drift${NC}"
+  echo -e "${CYAN}[9/11] Port Drift${NC}"
   cmd_check_ports || true
+
+  # 10. Claude memory indexes. Claude Code loads only the first 24.4 KB of a
+  #     MEMORY.md; shorten an index before it passes that (owner 2026-12-17:
+  #     「記憶索引要定期清吧」). The full text moves to the memory file.
+  echo ""
+  echo -e "${CYAN}[10/11] Memory Index${NC}"
+  cmd_check_memory_index --fix || true
 
   # Liveness LAST, because it probes the things the steps above may have just
   # changed. Nothing else in the fleet runs `sk check liveness`, so without
   # this step the probe rows would go stale and /api/health would keep
   # reporting the last run's green forever.
   echo ""
-  echo -e "${CYAN}[10/10] Liveness${NC}"
+  echo -e "${CYAN}[11/11] Liveness${NC}"
   cmd_check_liveness || true
 }
 
@@ -3942,6 +3950,12 @@ cmd_check_servers() {
   python3 "$REPO_DIR/platform/deployment/idle_servers.py" "$@"
 }
 
+# Claude memory indexes near the load limit. Rule in
+# platform/monitoring/system/memory_index.py; without --fix it only reports.
+cmd_check_memory_index() {
+  python3 "$REPO_DIR/platform/monitoring/system/memory_index.py" "$@"
+}
+
 cmd_check_ports() {
   # One implementation, shared with the dashboard 部署 page (/api/ports):
   # platform/deployment/port_registry.py (registry: data/ports.conf). It checks not only "is this port
@@ -4684,6 +4698,7 @@ case "${1:-help}" in
       ports)  shift; cmd_check_ports "$@" ;;
       containers) shift; cmd_check_containers "$@" ;;
       servers) shift; cmd_check_servers "$@" ;;
+      memory-index) shift; cmd_check_memory_index "$@" ;;
       crash)  shift; python3 "$REPO_DIR/platform/monitoring/system/jetsam.py" "$@" ;;
       liveness) shift; cmd_check_liveness "$@" ;;
       worktrees) shift; python3 "$REPO_DIR/scripts/check-worktrees.py" "$@" ;;
