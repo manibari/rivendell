@@ -233,3 +233,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-044-1217",
+  "title": "專案用量照 repo 分，不再把 ChimesERP 和 PTI-ARES 併成 Chimes",
+  "version": "0.6.5",
+  "delivered_on": "2026-12-17",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-044"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.6.4",
+    "kind": "patch",
+    "requirement_source": "TODOS.md#RIV-044"
+  }
+}
+```

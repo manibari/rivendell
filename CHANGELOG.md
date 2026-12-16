@@ -24,6 +24,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.6.5 — 專案用量照 repo 分，不再把 ChimesERP 和 PTI-ARES 併成 Chimes — 2026-12-17
+
+- RIV-044 PROJECT-NAME-BY-REPO: the 專案用量 table has one row for each repo, not for each group folder or scratchpad (ec638a6)
+
 ## 0.6.4 — Token 用量頁的 Gemini 照公司 gateway 價目估花費，不再是 $0 — 2026-12-14
 
 - RIV-043 GEMINI-GATEWAY-PRICE: the Token 用量 page gives Gemini a cost from the company gateway's price list, not $0 (a12037f)
