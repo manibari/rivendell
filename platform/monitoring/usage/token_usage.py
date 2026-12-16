@@ -6,12 +6,10 @@ from contextlib import closing
 
 import json
 import os
-import re
 import sqlite3
 import threading
 import time
 from collections import defaultdict
-from functools import lru_cache
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +18,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from monitoring.usage.usage_store import (ROLLUP_VERSION, connect, read_connect,
                                           db_path, ingest_status)
+from monitoring.usage.project_name import cwd_name, project_dir_name
 
 from lib.tokens_codex import (UNKNOWN_CODEX_MODEL, estimate_codex_cost,  # noqa: F401
                               is_codex_model, iter_codex_sessions, parse_codex_session)
@@ -345,99 +344,14 @@ def read_daily_history(start_date: str | None = None,
         conn.close()
 
 
-# Keep in sync with SKIP_PARENT_DIRS in bin/sk (cmd_audit's token block) —
-# the dashboard and the CLI audit must name projects identically.
-# Compared lowercased: macOS paths are case-insensitive, and a machine with
-# ~/Code (not ~/code) otherwise rolls every repo up into one 'Code' project.
-_SKIP_PARENT_DIRS = {"documents", "projects", "desktop", "repos", "src", "code", "dev",
-                     "company", "engineering"}
-
-
-@lru_cache(maxsize=1)
-def _known_repos() -> tuple[str, ...]:
-    """Actual top-level repo dir names under ~/code, longest-encoded-first.
-
-    Used to resolve the dash-encoded project dir names unambiguously:
-    '-...-code-mops-dbs-apps-analytics' can't be split on dashes alone
-    (both '/' and '_' encode to '-'), but prefix-matching against the real
-    repo names ('mops_dbs') recovers the right top-level project.
-    """
-    code = Path.home() / "code"
-    try:
-        names = [d.name for d in code.iterdir() if d.is_dir()]
-    except OSError:
-        return ()
-    return tuple(sorted(names, key=lambda n: len(re.sub(r"[/_]", "-", n)), reverse=True))
-
-
 def _dir_to_project_name(dir_name: str) -> str:
-    """Convert project dir name to the TOP-LEVEL project name.
-
-    e.g. '-Users-manibari-code-tukey-or-apps-web' → 'tukey-or'
-         '-Users-manibari-code-mops-dbs-apps-analytics' → 'mops_dbs'
-
-    Attribution is deliberately rolled up to the top-level repo (2026-07-05,
-    Peter): subfolder sessions (apps/web, apps/api, backend, …) fragmented the
-    per-project view and made 'where does my money go' unanswerable. The dir
-    name encodes the absolute path with '-' replacing both '/' AND '_', so we
-    prefix-match against the real dir names under ~/code (longest first)
-    instead of splitting on dashes.
-
-    Used as a FALLBACK only — per-line cwd is preferred (_cwd_to_project_name).
-    """
-    home = str(Path.home())  # e.g. /Users/manibari
-    home_prefix = home.replace("/", "-")  # → -Users-manibari
-    name = dir_name
-    if name.startswith(home_prefix):
-        name = name[len(home_prefix):]
-        name = name.lstrip("-")
-        parts = name.split("-")
-        # Drop generic parent dirs (code, Documents, …) before matching
-        idx = 0
-        while idx < len(parts) and parts[idx].lower() in _SKIP_PARENT_DIRS:
-            idx += 1
-        remainder = "-".join(parts[idx:])
-        if not remainder:
-            return name if name else dir_name
-        # Resolve against real ~/code repo names (handles '-' vs '_' ambiguity)
-        for repo in _known_repos():
-            enc = re.sub(r"[/_]", "-", repo)
-            if remainder == enc or remainder.startswith(enc + "-"):
-                return repo
-        # Unknown root (Vault/…, deleted repo): first segment only — no subfolders
-        name = parts[idx]
-    return name if name else dir_name
+    """Name a Claude project directory from its encoded path."""
+    return project_dir_name(dir_name)
 
 
-def _cwd_to_project_name(cwd: str) -> str:
-    """Convert a real cwd path to the TOP-LEVEL project name.
-
-    e.g. '/Users/manibari/code/tukey-or/apps/web' → 'tukey-or'
-         '/Users/manibari/code/IC-YMS/backend'   → 'IC-YMS'
-         '/Users/manibari/Vault/Peter/Family'    → 'Vault'
-
-    Rolled up to the first segment after the generic parent dirs (2026-07-05,
-    Peter): sub-folder sessions (apps/web, backend, …) must attribute to the
-    enclosing repo, never appear as their own 'project'. The earlier design
-    kept the full sub-path on purpose (finer attribution); that fragmented the
-    per-project cost view, so the roll-up now wins.
-    """
-    if not cwd:
-        return ""
-    home = str(Path.home())
-    if cwd.startswith(home):
-        rel = cwd[len(home):].lstrip("/")
-        if not rel:
-            return Path(cwd).name or ""
-        parts = rel.split("/")
-        idx = 0
-        while idx < len(parts) and parts[idx].lower() in _SKIP_PARENT_DIRS:
-            idx += 1
-        if idx < len(parts):
-            return parts[idx]
-        return parts[-1] if parts else ""
-    # Path outside home — use last segment
-    return Path(cwd).name or cwd
+def _cwd_to_project_name(cwd: str, project_dir: str = "", source: str = "") -> str:
+    """Name a usage location with its Claude project fallback."""
+    return cwd_name(cwd, project_dir, source)
 
 
 @dataclass
@@ -532,7 +446,7 @@ def _compute_filtered_usage(date_start: str | None,
             for r in locations:
                 source = "gemini" if r["source"] == "gateway" else r["source"]
                 names[(r["project_dir"], r["cwd"], r["source"])] = (
-                    _cwd_to_project_name(r["cwd"]) or
+                    _cwd_to_project_name(r["cwd"], r["project_dir"], source) or
                     (_dir_to_project_name(r["project_dir"])
                      if source == "claude" else r["project_dir"]))
             conn.execute("CREATE TEMP TABLE project_names (project_dir TEXT, cwd TEXT, source TEXT, name TEXT, "
