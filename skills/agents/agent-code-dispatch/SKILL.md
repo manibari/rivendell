@@ -121,6 +121,13 @@ Port 8004 belongs to the GMI proxy (`data/ports.conf`).
 
 ## Procedure
 
+### 0. Small task: no dispatch
+
+A change of one file and fewer than 30 lines does not get its own run. Make it during the review
+gate of the same module, or add it to the next brief of that module. A run costs a median of 4.4M to
+5.7M tokens (ChimesERP ERP-3317, weeks of 2026-12-03 and 12-10), mostly to read the module again.
+(Owner 2026-12-17, ERP-3318.)
+
 ### 1. Make a worktree
 
 ```bash
@@ -307,8 +314,17 @@ rate-limit facts of subtitle-file. Only the review found them, and Claude put th
 qwen, codex, or gemini:
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/code-run" exec --executor <qwen|codex|gemini> -C <worktree> --brief-file <brief> [--network]
+python3 "${CLAUDE_SKILL_DIR}/scripts/code-run" exec --executor <qwen|codex|gemini> -C <worktree> --brief-file <brief> [--size S|M|L] [--network]
 ```
+
+Cost record (ERP-3318, 2026-12-17). `--size` sets the recorded token budget: S 3M, M 6M (default),
+L 12M; `--budget-tokens N` overrides it. The budget never stops a run. code-run appends a short
+"Cost rules" block to the prompt (read a file once, no repeated tests, no sleep loops). `summary.json`
+gets `size`, `budget_tokens`, `used_tokens`, `over_budget`, `over_reason` and `waste`
+(`repeat_reads`, `repeat_tests`, `polls`, `reads_before_first_edit`, top paths and commands; no
+command output). The scan is in `scripts/code_run_waste.py`. A brief of a module that had runs before
+can start with a shared module context block (ChimesERP: `scripts/module_context.py <dirs>`), so the
+executor does not explore the module again.
 
 Run it with `run_in_background`. Do not poll. The command prints the run
 directory first and a JSON summary last (exit, seconds, usage, error, changed

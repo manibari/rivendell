@@ -79,7 +79,7 @@ languages: all
 bash ~/.claude/skills/context-journal/scripts/session-handoff.sh seed
 ```
 
-**Step 2 — 填語意部分。** 骨架裡有五個 `TODO(claude):` 區塊，逐一改寫 —— 這部分只有
+**Step 2 — 填語意部分。** 骨架裡有六個 `TODO(claude):` 區塊，逐一改寫 —— 這部分只有
 當前 session 知道，腳本抓不到：
 
 - **在做什麼** — 一兩句話講目標與動機
@@ -88,7 +88,18 @@ bash ~/.claude/skills/context-journal/scripts/session-handoff.sh seed
 - **雷區** — 試過但行不通的做法；沒有就寫「無」
 - **關鍵檔案** — `path:line` 形式，只列真的要再打開的
 
+- **In progress** — 進行中的工作，每項寫出檔案路徑、branch 或 task ID
+
 寫的時候假設讀者是**完全沒有前文的自己**。所有 `TODO(claude):` 都必須被取代掉。
+
+**Step 2b — 檢查。** `seed` 會在 stderr 列出還沒填的地方。填完後再跑一次，直到印出 `handoff ok`：
+
+```bash
+python3 ~/.claude/skills/context-journal/scripts/handoff_check.py "$(bash ~/.claude/skills/context-journal/scripts/session-handoff.sh path)"
+```
+
+它檢查：目標有寫、下一步至少一項、進行中的項目有路徑／branch／task ID、手寫部分不超過 120 行、
+沒有像金鑰的字串。只提醒，不擋換手。（ERP-3318，2026-12-17）
 
 **Step 3 — 告訴使用者可以關了。** 說明新 session 開起來會自動吃到交接單（4 小時內有效），
 不必手動貼。

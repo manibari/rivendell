@@ -55,6 +55,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import code_run_liveness as liveness  # noqa: E402
+import code_run_waste as waste  # noqa: E402
+
+BUDGETS = {"S": 3_000_000, "M": 6_000_000, "L": 12_000_000}
+COST_RULES = """
+
+# Cost rules (recorded by code-run)
+- Token budget for this run: {budget_tokens}. Do not stop because of it.
+- Find lines with rg -n, then read only that range. Read a file once unless you changed it.
+- Run the test command once after your edits and once after each fix. Do not run the same tests twice with no edit between.
+- Do not wait with sleep loops."""
+
 PROXY = HERE / "qwen_codex_proxy.py"
 SKILLS_KEEP = HERE / "executor-skills-keep.txt"
 HOME = Path.home() / ".codex-qwen"
@@ -176,21 +187,14 @@ def read_events(events: Path) -> tuple[dict, str]:
     """Token usage of the last completed turn, and the last error message."""
     usage: dict = {}
     error = ""
-    try:
-        for line in events.open():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            kind = event.get("type")
-            if kind == "turn.completed":
-                usage = event.get("usage") or usage
-            elif kind == "turn.failed":
-                error = (event.get("error") or {}).get("message") or error
-            elif kind == "error":
-                error = event.get("message") or error
-    except OSError:
-        pass
+    for event in waste.iter_events([events]):
+        kind = event.get("type")
+        if kind == "turn.completed" and isinstance(event.get("usage"), dict):
+            usage = event["usage"] or usage
+        elif kind == "turn.failed" and isinstance(event.get("error"), dict):
+            error = event["error"].get("message") or error
+        elif kind == "error":
+            error = event.get("message") or error
     return usage, error
 
 
@@ -346,10 +350,16 @@ def cmd_exec(args) -> int:
     started = time.time()
     usage: dict = {}
     stalls: list[str] = []
+    size = getattr(args, "size", "M")
+    override = getattr(args, "budget_tokens", None)
+    budget = BUDGETS[size] if override is None else override
+    rules = COST_RULES.format(budget_tokens=budget)
+    event_paths = []
     attempt = 0
     while True:
         events = run_dir / ("events.jsonl" if attempt == 0 else f"events.retry{attempt}.jsonl")
-        prompt = brief if attempt == 0 else brief + CONTINUE_NOTE
+        event_paths.append(events)
+        prompt = brief + (CONTINUE_NOTE if attempt else "") + rules
         with open(events, "w") as out, open(run_dir / "stderr.log", "a") as err:
             proc = subprocess.Popen(cmd + [prompt], env=env, stdin=subprocess.DEVNULL,
                                     stdout=out, stderr=err, start_new_session=True)
@@ -394,6 +404,11 @@ def cmd_exec(args) -> int:
         "changed": [c for c in git_changes(cwd) if c not in before],
         "run_dir": str(run_dir),
     }
+    used = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+    counts = waste.scan(event_paths)
+    summary.update(size=size, budget_tokens=budget, used_tokens=used,
+                   over_budget=used > budget, over_reason=waste.reason(counts) if used > budget else "",
+                   waste=counts)
     (run_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
     print(json.dumps(summary, ensure_ascii=False), flush=True)
     return code
@@ -412,6 +427,8 @@ def main() -> int:
     ex.add_argument("-m", "--model", help=f"qwen default {QWEN_MODEL}; gemini default {GEMINI_MODEL} "
                                           "(spare gemini-4-argon; also gemini-4-hydrogen, gemini-3.8-flash); "
                                           "codex default from ~/.codex")
+    ex.add_argument("--size", choices=BUDGETS, default="M")
+    ex.add_argument("--budget-tokens", type=int, help="override the recorded budget for this size")
     ex.add_argument("--idle-min", type=float, default=None,
                     help="stop codex after this many minutes with no event, CPU or network "
                          f"(default {GEMINI_IDLE_LIMIT_MIN} for gemini, {IDLE_LIMIT_MIN} for others)")

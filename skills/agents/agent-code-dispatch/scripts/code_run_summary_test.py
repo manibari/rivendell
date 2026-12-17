@@ -34,5 +34,65 @@ class FinalErrorTest(unittest.TestCase):
                          ("timeout: run passed 90 min", ""))
 
 
+class BudgetTest(unittest.TestCase):
+    def dispatch(self, *options, retry=False):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+
+        prompts = []
+
+        def launch(cmd, stdout, **kwargs):
+            prompts.append(cmd[-1])
+            usage = {"input_tokens": 10, "cached_input_tokens": 8, "output_tokens": 2}
+            print(json.dumps({"type": "turn.completed", "usage": usage}), file=stdout)
+            print(json.dumps({"type": "item.completed", "item": {
+                "type": "command_execution", "command": "pytest"}}), file=stdout)
+            return mock.Mock(pid=123, returncode=0)
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            root = Path(directory)
+            argv = ["code-run", "exec", "--executor", "codex", "-C", directory,
+                    "--brief", "original", "--all-skills", "--retries", "1", *options]
+            stack.enter_context(mock.patch.object(code_run.sys, "argv", argv))
+            stack.enter_context(mock.patch.object(code_run, "RUNS", root))
+            stack.enter_context(mock.patch.object(code_run, "git_changes", return_value=[]))
+            stack.enter_context(mock.patch.object(code_run.subprocess, "Popen", side_effect=launch))
+            stops = ["stalled", ""] if retry else [""]
+            stack.enter_context(mock.patch.object(code_run, "watch", side_effect=stops))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(code_run.main(), 0)
+            lines = output.getvalue().splitlines()
+            summary = json.loads(lines[-1])
+            run = Path(summary["run_dir"])
+            self.assertEqual(lines[0], f"run dir: {run}")
+            self.assertEqual(json.loads((run / "summary.json").read_text()), summary)
+            self.assertEqual((run / "brief.md").read_text(), "original")
+            for prompt in prompts:
+                self.assertIn(f"Token budget for this run: {summary['budget_tokens']}.", prompt)
+                self.assertTrue(prompt.endswith("- Do not wait with sleep loops."))
+            return summary
+
+    def test_budgets(self):
+        for size, limit in (("S", 3000000), ("M", 6000000), ("L", 12000000)):
+            summary = self.dispatch() if size == "M" else self.dispatch("--size", size)
+            self.assertEqual(summary["size"], size)
+            self.assertEqual(summary["budget_tokens"], limit)
+            self.assertFalse(summary["over_budget"])
+            self.assertEqual(summary["over_reason"], "")
+
+    def test_override_and_retries(self):
+        summary = self.dispatch("--size", "S", "--budget-tokens", "13", retry=True)
+        self.assertEqual(summary["used_tokens"], 24)
+        self.assertTrue(summary["over_budget"])
+        self.assertEqual(summary["over_reason"], "repeated tests")
+        self.assertEqual(summary["waste"]["repeat_tests"], 1)
+        self.assertEqual(self.dispatch("--budget-tokens", "11")["over_reason"],
+                         "no waste found: scope or rounds")
+        self.assertFalse(self.dispatch("--budget-tokens", "12")["over_budget"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,9 @@ NEWEST=$(ls -t "$DIR"/*.md 2>/dev/null | grep -v '/HANDOFF\.md$' | head -1 || tr
   echo "## 已經決定 / 已完成"
   echo "TODO(claude): 條列。把已經拍板的決定寫進來，新 session 才不會重問。"
   echo
+  echo "## In progress"
+  echo "- TODO(claude): Name a file path, branch or task ID for active work."
+  echo
   echo "## 下一步"
   echo "TODO(claude): 條列，具體到新 session 可以直接動手。"
   echo
@@ -94,4 +97,5 @@ NEWEST=$(ls -t "$DIR"/*.md 2>/dev/null | grep -v '/HANDOFF\.md$' | head -1 || tr
   fi
 } > "$HANDOFF"
 
+python3 "$(dirname "$0")/handoff_check.py" "$HANDOFF" >&2 || true
 echo "$HANDOFF"
