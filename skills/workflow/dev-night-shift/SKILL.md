@@ -11,7 +11,7 @@ description: >
   DO NOT TRIGGER when: one ticket while the owner is present (agent-code-dispatch); the
   morning check of a night that already ran (dev-night-review).
 tags: [workflow, night-shift, unattended]
-version: 1.1.0
+version: 1.2.0
 ---
 
 # dev-night-shift
@@ -58,8 +58,16 @@ that fixes it.
    gcloud login had expired. The deploy waited for the owner.)
 7. Queue: each lane has tickets that need no owner answer. Put the tickets that wait for
    the owner (mockup approval, HR, accounting) in the handoff note, not in a lane.
+8. Context: each session that runs all night compacts below about 400k tokens. Nobody reads
+   the `context-journal` reminder at night, so only the built-in auto-compact acts. Its point
+   depends on the model: a 1M-context model (Opus 5.5 here) waits until about 967k while the
+   session works; Fable 5.2 compacts at about 367k. If the point is too high, the owner types
+   `/autocompact 200k` in that session. A session cannot type it for itself, and a changed
+   `autoCompactWindow` setting does not reach a session that runs. Details in `context-journal`.
+   (2026-12-18 and 12-19, ChimesERP: the two night sessions grew to 964k-967k on Opus before
+   they compacted. On 2026-12-21 at 23:28 they used up the weekly Fable quota.)
 
-Completion: seven lines, each `ok` or the failure and its fix.
+Completion: eight lines, each `ok` or the failure and its fix.
 
 ## While the sessions run
 

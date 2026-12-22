@@ -4,7 +4,7 @@ loop: platform
 pdca: do
 description: Auto-append a per-turn work-log to disk so context can be recycled without losing the thread — /compact (and built-in auto-compact) become lossless, and past a heavier threshold the session can be CLOSED and continued in a fresh one via a handoff note that the next session picks up automatically. A two-tier reminder nudges you to /compact first, then to hand off and restart. Installs three Claude Code hooks (Stop + SessionStart + UserPromptSubmit). TRIGGER when user says /context-journal, "自動記錄工作日誌", "減少前文/token 浪費", "compact 前留紀錄", "自動提醒 compact", "提醒我關閉 session", "換手接續", "交接單", "另開 session 繼續", "安裝 session log hook". DO NOT TRIGGER for one-shot "save my work" snapshots (use gstack-context-save), post-compaction git-based recovery (use context-recovery), or end-of-day cleanup with commits and progress.md (use session-wrap).
 when_to_use: when the user wants token savings from recycling context — set up or manage the auto-appended work-log, tune the compact/restart thresholds, or write the handoff note before closing a session and continuing in a new one.
-version: 1.1.0
+version: 1.2.0
 tags: [workflow, session-management, context, hooks, tokens, handoff]
 languages: all
 ---
@@ -37,6 +37,37 @@ languages: all
 - 換手提醒出現 27 次，實際換手 2 次 —— 機制有效的前提是提醒後真的換手。
 - 模擬（上限值，未計新 session 重讀檔案的成本）：門檻 600k 省 19–34%、450k 省 39–46%、300k 省 55–61%。
 - 省的主要是用量額度：快取讀取單價低，且為訂閱制。
+
+## 內建自動壓縮在哪裡觸發（夜班看這裡）
+
+上面兩層門檻只是**提醒**，要有人看到才有用。沒人在的夜班，真正會發生的只有 Claude Code
+內建的自動壓縮。它的觸發點由模型和設定決定：
+
+| 狀況 | 觀察到的壓縮點 |
+| --- | --- |
+| 1M context 的模型（本機 Opus 5.5），session 一直在工作 | 約 96.7 萬 |
+| Fable 5.2 | 約 36.7 萬 |
+| session 閒下來（內建閒置壓縮，門檻 `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`，預設 200000） | 閒下來就壓縮，大小不定 |
+
+調低觸發點：
+
+- **已經在跑的 session：** 只能由人在該 session 打 `/autocompact 200k`（只套用到這個 session），
+  或用 `/model` 換模型。文件裡沒有讓 session 自己、排程或 hook 觸發壓縮的方法（2026-12-17 查）。
+- **之後新開的 session：** 設定 `autoCompactWindow`（token 數，最小 100000），寫在專案的
+  `.claude/settings.local.json` 或全域 `~/.claude/settings.json`。只在 session 啟動時讀。
+
+實測（ChimesERP 派工與 BUG 兩個夜班 session）：
+
+- 2026-12-17 先在 ChimesERP 的 `.claude/settings.local.json`、再在全域設定寫
+  `autoCompactWindow: 200000`，各等 20 分鐘和 10 分鐘，兩個 session 都沒有壓縮。
+  全域那行已拿掉；ChimesERP 那份留給新 session 用（還沒在新 session 驗證過）。
+- 2026-12-18 到 12-19 用 Opus 5.5 時，兩個 session 有 3 次漲到 96.4–96.7 萬才壓縮。
+- 2026-12-20 01:26 業主用 `/model` 換成 Fable 5.2。之後 15 次壓縮裡，13 次落在 36.6–36.9 萬，
+  另外 2 次是換模型當下和閒置時。
+  ChimesERP 的 20 萬設定對這兩個 session 始終沒有作用。
+- 2026-12-21 23:28 兩個 session 用完 Fable 週額度。
+
+出門前的檢查是 `dev-night-shift` 第 8 項。
 
 ## 運作機制（三個 hook，零手動）
 

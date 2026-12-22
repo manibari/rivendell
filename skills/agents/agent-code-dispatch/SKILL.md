@@ -50,8 +50,16 @@ changes.
 |---|---|---|
 | `qwen` | `code-run exec --executor qwen` (codex CLI + GMI proxy) | GMI per-token, price not recorded |
 | `codex` | `code-run exec --executor codex` (codex CLI) | ChatGPT account logged in to `~/.codex` when the run starts; weekly quota |
-| `gemini` | `code-run exec --executor gemini` (codex CLI + Chimes GPT Gateway, no proxy) | Company gateway key; default model `gemini-4-neon` (no `-m`); spare `-m gemini-4-argon` |
+| `gemini` | `code-run exec --executor gemini` (codex CLI + Chimes GPT Gateway, no proxy) | Company gateway key; no quota, but the company pays per token (see below); default model `gemini-4-neon` (no `-m`); spare `-m gemini-4-argon` |
 | `claude` | Agent tool (a fresh agent, never `fork`), `isolation: "worktree"`, brief as the prompt | Claude session quota |
+
+Gemini cost (RIV-043, owner 2026-12-14: 「由於沒上限，我發現我一直都沒有預估到這一塊」). The gateway
+has no quota, so no limit shows the cost. The dashboard 管理中心 › Token 用量 shows it as
+「gateway 價目等值」, from the price list in `platform/monitoring/usage/token_usage_gemini.py`.
+From 2026-12-16 to 12-22, a neon run cost a median of $3.96 (210 runs, mean $5.42). A Codex run
+cost a median of $0.58 at the gpt-6-sol API list price (259 runs, mean $1.03), but Codex uses
+the ChatGPT subscription quota. Neon has a higher price per token and reads less from the cache.
+The executor rule in the global CLAUDE.md stays as it is until the owner changes it.
 
 Do not switch the executor by yourself. Quota used up means the run's own `error` in `summary.json`, not a quota reading. If the executor cannot run (no key,
 proxy down, quota used up), stop and tell the user the error and the
