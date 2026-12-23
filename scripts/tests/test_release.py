@@ -12,8 +12,11 @@ import unittest
 
 
 SOURCE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(SOURCE / "scripts"))
+from tickets_test import install_fake, issue
+
 RELEASE_FILES = ("VERSION", "CHANGELOG.md", "TODOS.md", "docs/development/deliveries.md")
-SCRIPTS = ("scripts/release.py", "scripts/check_version.py", "scripts/hooks/pre-push", "scripts/install-hooks.sh")
+SCRIPTS = ("scripts/tickets.py", "scripts/release.py", "scripts/check_version.py", "scripts/hooks/pre-push", "scripts/install-hooks.sh")
 
 
 class ReleaseTests(unittest.TestCase):
@@ -33,6 +36,10 @@ class ReleaseTests(unittest.TestCase):
             "- [r] **RIV-002 SECOND: Second ticket, /api/* guard** — module: two; version: -; note\n"
         )
         (self.root / "docs/development/deliveries.md").write_text("# Deliveries\n")
+        self.binary, self.db = install_fake(self.root, [
+            issue(11, "RIV-001 FIRST: First ticket", "one"),
+            issue(12, "RIV-002 SECOND: Second ticket, /api/* guard", "two"),
+        ])
         self.git("init", "-q")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
@@ -40,7 +47,7 @@ class ReleaseTests(unittest.TestCase):
         self.git("commit", "-qm", "RIV-001 initial")
 
     def run_cmd(self, *args, input=None):
-        return subprocess.run(args, cwd=self.root, text=True, input=input, capture_output=True)
+        return subprocess.run(args, cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, input=input, capture_output=True)
 
     def git(self, *args):
         result = self.run_cmd("git", *args)
@@ -59,8 +66,14 @@ class ReleaseTests(unittest.TestCase):
         result = self.release("--ticket", "RIV-001", "--kind", "feature", "--title", "First release")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "VERSION").read_text(), "0.4.0\n")
-        self.assertEqual(set(self.git("show", "--pretty=format:", "--name-only", "HEAD").splitlines()), set(RELEASE_FILES))
-        self.assertEqual(self.git("rev-parse", "v0.4.0^{}"), self.git("rev-parse", "HEAD"))
+        self.assertEqual(set(self.git("show", "--pretty=format:", "--name-only", "HEAD^").splitlines()), set(RELEASE_FILES) - {"TODOS.md"})
+        self.assertEqual(self.git("show", "--pretty=format:", "--name-only", "HEAD"), "TODOS.md")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "docs: ticket snapshot after 0.4.0")
+        data = json.loads(self.db.read_text())
+        self.assertIn("version: 0.4.0", data["issues"][0]["body"])
+        self.assertEqual(data["issues"][0]["labels"], [{"name": "status:review"}])
+        self.assertEqual(data["comments"], ["released in 0.4.0 (" + self.git("rev-parse", "--short", "HEAD^") + ")"])
+        self.assertEqual(self.git("rev-parse", "v0.4.0^{}"), self.git("rev-parse", "HEAD^"))
         self.assertIn("other.txt", self.git("diff", "--cached", "--name-only"))
         self.assertIn("- RIV-001 FIRST: First ticket", (self.root / "CHANGELOG.md").read_text())
         self.assertIn("- Pending work", (self.root / "CHANGELOG.md").read_text().split("## 0.4.0", 1)[1])
@@ -71,17 +84,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(delivery["work_ids"], ["RIV-001"])
         self.assertEqual(delivery["release"]["previous_version"], "0.3.0")
         self.assertEqual(delivery["release"]["kind"], "minor")
-        self.assertEqual(delivery["release"]["requirement_source"], "TODOS.md#RIV-001")
+        self.assertEqual(delivery["release"]["requirement_source"], "https://example.invalid/issues/11")
+        self.assertEqual(delivery["sources"], ["https://example.invalid/issues/11"])
         self.assertIsNone(delivery["verified_on"])
         result = self.release("--ticket", "RIV-002", "--kind", "fix", "--title", "Second release")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "VERSION").read_text(), "0.4.1\n")
-        self.assertEqual(self.git("rev-parse", "v0.4.1^{}"), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.git("rev-parse", "v0.4.1^{}"), self.git("rev-parse", "HEAD^"))
 
     def test_hash_from_note_then_subject_not_body(self):
-        todos = self.root / "TODOS.md"
-        todos.write_text(todos.read_text().replace(
-            "version: -; note\n", "version: -; commit abcdef1; note\n", 1))
+        data = json.loads(self.db.read_text())
+        data["issues"][0]["body"] = data["issues"][0]["body"].replace("note", "commit abcdef1; note")
+        self.db.write_text(json.dumps(data))
         (self.root / "bin").mkdir(exist_ok=True)
         (self.root / "bin" / "x").write_text("x\n")
         self.git("add", ".")
@@ -128,8 +142,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(before, {name: (self.root / name).read_bytes() for name in RELEASE_FILES})
         self.git("reset", "-q", "--", "VERSION")
         self.git("tag", "-d", "v0.4.0")
-        todos = self.root / "TODOS.md"
-        todos.write_text(todos.read_text().replace("version: -", "version: 0.3.1", 1))
+        data = json.loads(self.db.read_text())
+        self.assertEqual(data["writes"], [])
+        data["issues"][0].update(state="CLOSED", stateReason="COMPLETED")
+        self.db.write_text(json.dumps(data))
+        self.assertEqual(self.release("--ticket", "RIV-001", "--kind", "feature", "--title", "Closed").returncode, 1)
+        self.assertEqual(before, {name: (self.root / name).read_bytes() for name in RELEASE_FILES})
+        data["issues"][0].update(state="OPEN", stateReason=None)
+        data["issues"][0]["body"] = data["issues"][0]["body"].replace("version: -", "version: 0.3.1")
+        self.db.write_text(json.dumps(data))
         before = {name: (self.root / name).read_bytes() for name in RELEASE_FILES}
         self.assertNotEqual(self.release("--ticket", "RIV-001", "--kind", "feature", "--title", "Already").returncode, 0)
         self.assertEqual(before, {name: (self.root / name).read_bytes() for name in RELEASE_FILES})

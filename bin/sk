@@ -95,6 +95,7 @@ Deploy & Infrastructure:
   worktree rm [--branch] [--discard] <path>...
                       Remove worktrees under .worktrees/ or .claude/worktrees/ with no
                       confirmation; keeps one in use or with tracked changes.
+  tickets <command>   管理 GitHub 票 / Manage GitHub tickets
   live [--json]       顯示即時開發看板；--json 輸出 JSON
   code exec --executor qwen|codex|gemini -C <dir> --brief-file <f>
                       Run one coding ticket on an executor via codex exec
@@ -2496,6 +2497,24 @@ cmd_maintain() {
     echo ""
   fi
 
+  echo -e "${CYAN}[Tickets]${NC}"
+  python3 "$REPO_DIR/scripts/tickets.py" sync-accepted || true
+  python3 "$REPO_DIR/scripts/tickets.py" list --status review --json | python3 -c '
+import json, sys
+data = sys.stdin.read()
+if data:
+    rows = json.loads(data)
+    ages = [row["age_days"] for row in rows]
+    missing = ages.count(None)
+    oldest = max((age for age in ages if age is not None), default="?" if rows else 0)
+    if missing:
+        print(f"待驗收 {len(rows)} 張，已知最久 {oldest} 天，{missing} 張缺日期 / "
+              f"In review: {len(rows)}, oldest known: {oldest} days, undated: {missing}")
+    else:
+        print(f"待驗收 {len(rows)} 張，最久 {oldest} 天 / In review: {len(rows)}, oldest: {oldest} days")
+' || true
+  echo ""
+
   # 6. Portability guard. Runs nightly so a hardcoded path or a pipefail trap
   #    is caught the day it lands, not on the next machine six months later.
   echo -e "${CYAN}[6/11] Portability${NC}"
@@ -4776,6 +4795,7 @@ case "${1:-help}" in
   live)       shift; [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "--json" ]; } || { echo "用法：sk live [--json]" >&2; exit 2; }
               PYTHONPATH="$REPO_DIR/platform/monitoring${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import json, sys; from live import build_board, format_board; board = build_board(); print(json.dumps(board, ensure_ascii=False) if "--json" in sys.argv else format_board(board))' "$@" ;;
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
+  tickets) shift; exec python3 "$REPO_DIR/scripts/tickets.py" "$@" ;;
   worktree)   shift; [ "${1:-}" = rm ] && shift || { echo "Usage: sk worktree rm [--branch] [--discard] <path>..."; exit 2; }
               exec python3 "$REPO_DIR/skills/quality/session-away-guard/scripts/worktree_rm.py" "$@" ;;
   work-root)  shift; exec python3 "$REPO_DIR/scripts/work_roots.py" "$@" ;;
