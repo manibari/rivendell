@@ -62,7 +62,9 @@ class HookTests(unittest.TestCase):
             'eval "git push origin main"', "echo main | xargs git push origin",
             "xargs git push origin main", "B=main; git push origin $B", "git push origin HEAD:$B",
             "caffeinate -i git push origin main",
-            "timeout 30 git push origin main", "nohup git push origin main", "time git push origin main",
+            "timeout 30 git push origin main", "timeout -s TERM 30 git push origin main",
+            "timeout -k 5 30 git push origin main", "caffeinate -t 60 git push origin main",
+            "cat <<'END DOC'\ntext\nEND DOC\ngit push origin main", "nohup git push origin main", "time git push origin main",
             "git push origin `echo main`", "cat <<'END-DOC'\ntext\nEND-DOC\ngit push origin main",
         ):
             with self.subTest(command=command):
@@ -77,7 +79,9 @@ class HookTests(unittest.TestCase):
             "git push origin refs/tags/main", "git push origin --delete main",
             "git push origin :main", "git push --dry-run origin main", "git push -n origin main",
             'echo "git push origin main"',
-            "cat <<'END-DOC'\ngit push origin main\nEND-DOC", "time echo git push origin main",
+            "cat <<'END-DOC'\ngit push origin main\nEND-DOC", "cat <<'END DOC'\ngit push origin main\nEND DOC",
+            'cat <<"END DOC"\ngit push origin main\nEND DOC', 'git push origin "$SHA:refs/heads/main-fix"',
+            "timeout -s TERM 30 echo git push origin main", "time echo git push origin main",
             "timeout 5 echo git push origin main", "nohup echo git push origin main",
             "caffeinate -i echo git push origin main", 'git push origin "$SHA:refs/heads/topic"',
             "cat > note.md <<'EOF'\nrun this later:\ngit push origin main\nEOF",

@@ -26,7 +26,8 @@ def mask(command):
     return re.sub(r"(?i)(?:ghp_|sk-|bearer\s+)[^\s'\";&|]+", "***", command)
 
 
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([^\s'\"<>|;&()]+)\1[^\n]*\n.*?^\t*\2[ \t]*$", re.S | re.M)
+HEREDOC = re.compile(r"<<-?[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|([^\s'\"<>|;&()]+))[^\n]*\n.*?^\t*(?:\1|\2|\3)[ \t]*$",
+                     re.S | re.M)
 
 
 def segments(command):
@@ -83,8 +84,11 @@ def pushes(command, cwd):
                 while rest and Path(rest[0]).name != "git":
                     rest.pop(0)
             else:
+                valued = {"timeout": ("-s", "--signal", "-k", "--kill-after"),
+                          "caffeinate": ("-t", "-w"), "time": ("-o", "-f")}.get(program, ())
                 while rest and (rest[0].startswith("-") or re.fullmatch(r"\d+(\.\d+)?[smhd]?", rest[0])):
-                    rest.pop(0)
+                    if rest.pop(0) in valued and rest:
+                        rest.pop(0)
             if rest and Path(rest[0]).name == "git":
                 yield from pushes(shlex.join(rest), directory)
         if program != "git":
@@ -140,6 +144,8 @@ def target(args, default, branch):
             next(specs, None)
             continue
         spec = spec.lstrip("+")
+        # A colon inside ${...} does not divide the source from the destination.
+        spec = re.sub(r"\$\{[^}]*\}", "$X", spec)
         if re.search(r"[$`]", spec.split(":")[-1]):
             # The destination is not readable here. Deny when there are commits to send.
             # A refspec built with a command substitution that has spaces is cut into
@@ -152,8 +158,8 @@ def target(args, default, branch):
             return "HEAD"
         if spec in (":", "refs/heads/*:refs/heads/*", "*:*"):
             return "refs/heads/" + default
-        if not dest.startswith("refs/tags/") and re.search(r"[\s$'\"{}]", spec):
-            if any(re.search(rf"\b{re.escape(name)}\b", spec) for name in names):
+        if not dest.startswith("refs/tags/") and re.search(r"[\s$'\"{}]", dest):
+            if any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", dest) for name in names):
                 return "HEAD"
     return None
 
