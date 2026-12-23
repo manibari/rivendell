@@ -217,6 +217,28 @@ ticket SoT.
 
 Owner decision (2026-10-15): the tracker stays the SoT. The other channels feed it or read from it; they do not hold status.
 
+Exception, the GitHub tier (owner 2026-12-23, rivendell only: 「GitHub issue 當唯一來源」).
+The tracker is the repo's GitHub issues, so rule 3 still holds: one writable place.
+
+- One issue for each ticket. The title starts with the fixed ID (`RIV-049 SLUG: title`).
+  Commits and deliveries cite the ID, not the issue number.
+- Status: an open issue is open; the labels `status:in-progress` and `status:review`;
+  closed as completed is done; closed as not planned is dropped.
+- The owner accepts a ticket by closing its issue. No tool and no agent closes an issue
+  as completed. A pull request refers to the issue (`refs #57`) and never closes it.
+- `TODOS.md` is a snapshot that only the export writes. When GitHub cannot be read, the
+  tools stop; they do not use the snapshot as the source.
+- The deliveries ledger stays in Git. A nightly step copies the close date to `verified_on`.
+- The repo is public: no customer name, key or customer amount in a ticket.
+- Each ticket merges through one pull request with a cross review (`agent-code-dispatch`,
+  steps 5c and 6).
+- Why: 19 of 47 tickets waited for acceptance, and nothing showed the queue (rule 7).
+  GitHub shows it, sends a notice, and the owner can accept on the phone.
+- Reference: rivendell `scripts/tickets.py`, `scripts/release.py`,
+  `docs/design/2026-12-23-tickets-on-github-sd.md` (RIV-049, RIV-050).
+- Choose this tier for a repo that has no admin portal and whose owner accepts on GitHub.
+  A product with a platform-admin surface keeps the full tier.
+
 | Channel | Answers | Do not use it for |
 |---|---|---|
 | GitHub issue | "Someone outside reported this. Do we do it?" | Roadmap items, status, acceptance |

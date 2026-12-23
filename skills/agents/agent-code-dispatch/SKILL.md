@@ -67,6 +67,9 @@ alternatives. The user picks.
 
 Claude writes code directly, without a brief, only for: a small fix found in
 the review gate, and rivendell configuration and operations. State it in the report.
+Code that Claude writes directly gets a cross review too (step 5c); it is not exempt.
+(2026-12-23, rivendell RIV-046: Claude wrote a worktree cleanup rule and ran it with no
+second reader. It removed two shared environment worktrees of ChimesERP.)
 
 ## Executor notes
 
@@ -484,9 +487,62 @@ imports. `ruff --fix` removes an import that a module keeps only for its side ef
 for example a registry import. Keep such an import with `# noqa: F401`.
 (2026-10-28, ChimesERP: `ruff --fix` removed the import that registered an approval flow.)
 
+#### 5c. Cross review: the writer never reviews its own code, and each one says who it is
+
+Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，並說明自己是誰(模型版本)」
+「審查結果以留言貼在 issue 上」「未來如果別人寫的時候，也要確認對方是誰」.
+
+- The reviewer is a different executor from the writer. When two wrote parts of one
+  change (an executor wrote it, Claude changed it in the review), each part gets a
+  reviewer that did not write it.
+
+  | Written by | Reviewed by (default) |
+  |---|---|
+  | codex | claude |
+  | claude | codex |
+  | gemini | codex |
+  | qwen | codex |
+
+  Another pairing is correct when the reviewer is not the writer. The evidence pass of
+  step 5a by a second `codex exec` collects facts; it is not the cross review of code
+  that codex wrote.
+- The writer is named with its model: in the commit message (`Written by: codex
+  (gpt-6.3-astra, reasoning medium)`) and in the pull request ("Who wrote it"). Take the
+  model from the run record (`summary.json`, `~/.codex/config.toml`, the `-m` option),
+  not from memory and not from a rule file. For codex, the run log prints `model:` and
+  `reasoning effort:`. For claude, it is the model of the session (for example
+  `claude-fable-5-2`). (2026-12-23, rivendell RIV-049: Claude wrote "codex (gpt-6-sol)" in
+  a commit, a pull request and three reports, from the rule in the global CLAUDE.md. The
+  run log and `~/.codex/config.toml` said `gpt-6.3-astra`.)
+- The reviewer starts its review with one line: `Reviewer: <executor> (<model>,
+  <reasoning level if it has one>)`. It states the model it runs on. If it cannot tell,
+  it writes `model unknown`; it does not copy a name from this table.
+- Before the review, the reviewer confirms who wrote the code: it reads the commit
+  message and the run record and repeats the writer and the model. When a person or an
+  agent outside these four wrote the code, the reviewer names the git author and the
+  GitHub login, and says that it could not confirm a model. An author that nobody can
+  name stops the review: ask the owner.
+- The review ends with `Verdict: pass` or `Verdict: changes needed` and the list of
+  required changes. Claude confirms or rejects each one, as in step 5a.
+- Post the review, with the reviewer line and the verdict, as a comment on the pull
+  request and as a comment on the ticket's issue. The owner reads it when the owner
+  closes the issue.
+
 ### 6. Decide
 
 - All items pass: tell the user the result. Commit only if the user asks.
+- In a repo whose tickets are GitHub issues (rivendell since 2026-12-23), each ticket
+  merges through one pull request. Nobody pushes a ticket's commits to main. Owner:
+  「每張票走一個 PR，連到它的 issue，不再直接推 main」.
+  1. Push the ticket branch and open the pull request. The body has: the ticket ID and
+     `refs #<issue>`; what changes; who wrote it, with the model; the review; the tests.
+     Do not write `closes`, `fixes` or `resolves` before the issue number: GitHub would
+     close the issue at the merge, and only the owner closes an issue.
+  2. Do the review gate and the cross review. Post the results (step 5c).
+  3. Merge the pull request on GitHub (`gh pr merge --merge`) after `Verdict: pass` and
+     the owner's OK for the merge.
+  4. Then do the release on main. The release commit, its tag and the ticket snapshot
+     commit are the only commits that go to main with no pull request.
 - A small defect: fix it yourself and say what you fixed.
 - A larger defect: give the same executor one fix round with a new brief that
   lists the findings. If the second round fails too, stop and ask the user
