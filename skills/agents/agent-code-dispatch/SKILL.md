@@ -538,9 +538,14 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
 ### 6. Decide
 
 - All items pass: tell the user the result. Commit only if the user asks.
-- In a repo whose tickets are GitHub issues (rivendell since 2026-12-23), each ticket
-  merges through one pull request. Nobody pushes to main: not a ticket's commits, not a
-  release commit, not a snapshot. Owner: 「每張票走一個 PR，連到它的 issue，不再直接推 main」.
+- In every repo, each ticket merges through one pull request. Nobody pushes to main: not
+  a ticket's commits, not a release commit, not a snapshot. Owner 2026-12-23: 「每張票走
+  一個 PR，連到它的 issue，不再直接推 main」, then 「這太重要了，請務必讓所有目前在開發中的
+  流程都要加入」. The rule is also in the global CLAUDE.md. A ticket that is not merged yet
+  follows it from now; a merged ticket is not done again. Where the tickets are not GitHub
+  issues (a tracker in the product), the pull request names the ticket ID, and the review
+  goes to the pull request and to the ticket's record in that tracker. Where the repo has
+  its own release command, use it in place of `scripts/release.py` in step 6.
   The main session (Claude) does each step, in this order:
   1. Do the review gate of step 5b on the worktree (scope, guards, language, tests).
   2. Commit on the ticket branch, with the `Written by:` line. Push the branch.
@@ -574,7 +579,8 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   about other tickets does not count. (2026-10-26, ChimesERP: a background lane pushed
   to main, restarted the dev site, and recorded its own approval with a quote from the
   day before.)
-- After the user approves the merge, do the merge flow of `spine-versioning` ("The
+- (Before 2026-12-23 the merge was local and went to main by a push. The flow above
+  replaces the push; the versioning rules below stay.) After the user approves the merge, do the merge flow of `spine-versioning` ("The
   merge flow for one ticket"): ticket to `review`, one new version, the release record,
   the blueprint, generated data, then push. (2026-10-28 to 11-01: ChimesERP and TWstock
   merged tickets with no new version, and the developer pages disagreed.)
