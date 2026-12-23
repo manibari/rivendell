@@ -9,7 +9,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "管理中心與開發中心的地基：即時看板、token 入庫、登入、版本關卡",
   "version": "0.4.0",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-009",
     "RIV-010",
@@ -36,7 +36,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "排程程式用的唯讀 token",
   "version": "0.4.1",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-032"
   ],
@@ -64,7 +64,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "登入密碼腳本：說明打字不會顯示，出錯時視窗不關",
   "version": "0.4.2",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-033"
   ],
@@ -86,7 +86,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "管理中心與開發中心兩區外框：側欄切換、新網址、舊網址自動轉址",
   "version": "0.5.0",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-004"
   ],
@@ -108,7 +108,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "測試用的 build 資料夾過期時，不再擋住正式 build",
   "version": "0.5.1",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-037"
   ],
@@ -130,7 +130,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "管理中心新增即時開發頁：各專案的 session、派出的 agent 數、執行任務與需要處理的事",
   "version": "0.6.0",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-005"
   ],
@@ -152,7 +152,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "排程、部署與 port、專案三頁的頁面標題改成和側欄同名",
   "version": "0.6.1",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-039"
   ],
@@ -174,7 +174,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "管理中心側欄拿掉沒有作用的「所有專案」選單",
   "version": "0.6.2",
   "delivered_on": "2026-12-01",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-040"
   ],
@@ -196,7 +196,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "API 不再被側欄每 5 秒一次的讀取塞滿，電腦忙的時候畫面也讀得出來",
   "version": "0.6.3",
   "delivered_on": "2026-12-02",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-041"
   ],
@@ -218,7 +218,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "Token 用量頁的 Gemini 照公司 gateway 價目估花費，不再是 $0",
   "version": "0.6.4",
   "delivered_on": "2026-12-14",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-043"
   ],
@@ -262,7 +262,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "系統監控頁顯示磁碟可用空間和使用率",
   "version": "0.7.0",
   "delivered_on": "2026-12-23",
-  "verified_on": null,
+  "verified_on": "2026-12-23",
   "work_ids": [
     "RIV-047"
   ],
