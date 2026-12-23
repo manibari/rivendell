@@ -71,7 +71,7 @@ class CheckTests(unittest.TestCase):
 
     def check(self, data, *args, code=0, profile=BOTH):
         (self.root / "issues.json").write_text(json.dumps(data))
-        extra = {}
+        extra = {"SK_ISSUE_PROFILES": ""}  # not the value of the caller's shell
         if profile:
             real = json.loads((Path(tickets.__file__).parents[1] / "data/issue-check.json").read_text())
             (self.root / "profiles.json").write_text(json.dumps({**real, ERP: profile}))

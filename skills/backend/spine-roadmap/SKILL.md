@@ -243,8 +243,13 @@ ticket and closed. The differences from the rules:
 - Each ticket merges through one pull request with a cross review; nobody pushes to main
   (`agent-code-dispatch`, steps 5c and 6).
 - One metadata set for each issue, complete and in agreement (owner 2026-12-23, on
-  ChimesERP: 「issue 的寫法沒有統一」「這個沒做好我沒辦法管理」「這還不夠 critical 嗎」). The
-  owner filters and sorts by these values; an issue with a gap is out of sight.
+  ChimesERP: 「issue 的寫法沒有統一」「這個沒做好我沒辦法管理」「這還不夠 critical 嗎」). Claude's
+  reading of why: a list is filtered and sorted by these values, so an issue with a gap
+  drops out of the view. The table is the form of ChimesERP. rivendell's issues still
+  have the first form of RIV-049 (`RIV-049 SLUG: title`, three lines of text, no area,
+  no type); the owner the same day: 「你現在 rivendell 的 issue 寫法非常不標準啊」. They move
+  to this form in RIV-052; until then the rivendell profile of the check tests the first
+  form.
 
   | Part | Rule |
   |---|---|
@@ -263,9 +268,11 @@ ticket and closed. The differences from the rules:
     issues (their timelines show it) and wait for its answer.)
   - A default is not a decision. When a tool fills priority Medium for a ticket that
     nobody ranked, say so in the report; the list then looks sorted and is not.
-  - A mechanical check is the gate, not this text: `sk tickets check` lists each issue
-    with a gap and fails when there is one. It runs each night for the repos in its list
-    and after each bulk change. (RIV-052.)
+  - A mechanical check is the gate, not this text: `sk tickets check [--repo owner/name]`
+    counts the gaps by kind, shows the first 20 issues (`--limit N`; `--json` has all of
+    them), and exits 1 when there is a gap. `sk maintain` runs it each night for the
+    repos in `data/issue-check.json`. Run it yourself after each bulk change of issues,
+    and put its first line in the report. (RIV-052.)
   - Before a bulk move of tickets to GitHub: agree the form first, put the issue forms
     on the default branch, convert through one function, and run the check on the result
     before the owner looks. (2026-12-23, ChimesERP: about 950 tickets moved in one hour
