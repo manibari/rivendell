@@ -9,15 +9,12 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/development/deliveries.md"
 TITLE = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+): (.+)$")
 BODY = re.compile(r"zh: *([^\n]*)\nmodule: *([^\n]+)\nversion: *([^\n]+)(?:\n\n(.*))?", re.S)
-LINE = re.compile(r"- \[([ x~r-])\] \*\*(.+?)\*\* — (?:zh: *(.*?); )?"
-                  r"module: ([^;]+); version: ([^;]+); ?(.*)")
 BLOCK = re.compile(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
 MARK = {"open": " ", "in-progress": "~", "review": "r", "done": "x", "dropped": "-"}
 ACTIVE = ("open", "in-progress", "review")
@@ -61,7 +58,7 @@ def title_fields(title):
     return dict(zip(("id", "slug", "title"), match.groups()))
 
 
-def read_tickets():
+def read_tickets(allow_duplicates=False):
     issues = gh_json(["issue", "list", "--state", "all", "--limit", "1000", "--json", FIELDS])
     if not isinstance(issues, list) or len(issues) >= 1000:
         raise TicketsUnreadable("invalid or potentially truncated issue list")
@@ -80,6 +77,10 @@ def read_tickets():
         rows.append(dict(title_fields(issue["title"]), number=issue["number"], url=issue["url"],
                          closedAt=issue["closedAt"], labels=labels, status=status, zh=zh,
                          module=module, version=version, note=note or ""))
+    ids = [row["id"] for row in rows]
+    duplicates = sorted({key for key in ids if ids.count(key) > 1})
+    if duplicates and not allow_duplicates:
+        raise TicketsUnreadable("two issues have the ID " + ", ".join(duplicates))
     return sorted(rows, key=lambda row: int(row["id"][4:]))
 
 
@@ -128,6 +129,13 @@ def set_status(row, status):
 
 
 def released(row, version, commit):
+    """Record a release on the issue. Checks come before the first write."""
+    if row["status"] not in ACTIVE:
+        raise ValueError(f"{row['id']} is closed")
+    if row["version"] not in ("-", version):
+        raise ValueError(f"{row['id']} already has version {row['version']}")
+    if row["version"] == version and row["status"] == "review":
+        return  # a second run after a partial failure: nothing to add
     path = f"/{row['number']}"
     write_issue(path, body=body(dict(row, version=version)))
     set_status(row, "review")
@@ -200,60 +208,6 @@ def review_ages(rows):
         row["age_days"] = (date.today() - date.fromisoformat(start)).days if start else None
 
 
-def legacy_rows(path):
-    statuses = {mark: status for status, mark in MARK.items()}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not re.match(r"^- \[.\] \*\*RIV-", line):
-            continue
-        match = LINE.fullmatch(line)
-        if not match:
-            raise ValueError(f"Invalid ticket line: {line[:20]}")
-        mark, title, zh, module, version, note = match.groups()
-        yield dict(title_fields(title), status=statuses[mark], zh=zh or "",
-                   module=module, version=version, note=note)
-
-
-def close_migrated(number, status):
-    path = f"/{number}"
-    if status == "done":
-        write_issue(path + "/comments", body="accepted before the migration, see the note")
-        write_issue(path, state="closed", state_reason="completed")
-    elif status == "dropped":
-        write_issue(path, state="closed", state_reason="not_planned")
-
-
-def import_todos(args, rows):
-    existing = {row["id"]: row for row in rows}
-    seen = set(existing)
-    pending = []
-    unfinished = []
-    source = list(legacy_rows(args.file))
-    for row in source:
-        key = row["id"]
-        action = "略過 / skip" if key in seen else "建立 / create"
-        # A run that stopped after the create left the issue open. Finish it.
-        if (key in existing and row["status"] in ("done", "dropped")
-                and existing[key]["status"] in ACTIVE):
-            action = "補關 / close"
-            unfinished.append((existing[key]["number"], row["status"]))
-        print(key, row["status"], action)
-        if key not in seen:
-            pending.append(row)
-            seen.add(key)
-    if not args.dry_run:
-        for number, status in unfinished:
-            close_migrated(number, status)
-    if pending and not args.dry_run:
-        ensure_labels(label for row in pending for label in labels_for(row))
-        # In ID order, so the issue numbers follow the ticket numbers. One second
-        # between tickets keeps the run below the GitHub limit for new content.
-        for row in sorted(pending, key=lambda item: int(item["id"][4:])):
-            time.sleep(float(os.environ.get("SK_TICKETS_PAUSE", "1")))
-            issue = create(row)
-            close_migrated(issue["number"], row["status"])
-    print(f"共 {len(source)} 張，新增 {len(pending)} 張 / Total {len(source)}, new {len(pending)}")
-
-
 def run(args):
     rows = read_tickets()
     if args.command == "list":
@@ -283,7 +237,7 @@ def run(args):
             raise ValueError("Invalid slug, module or zh")
         ensure_labels(labels_for(row))
         create(row)
-        print(key, lookup(read_tickets(), key)["url"])
+        print(key, lookup(read_tickets(allow_duplicates=True), key)["url"])
     elif args.command == "set-status":
         set_status(lookup(rows, args.ticket), args.status)
     elif args.command == "mark-released":
@@ -293,8 +247,6 @@ def run(args):
         export(rows)
     elif args.command == "sync-accepted":
         sync_accepted(rows)
-    elif args.command == "import-todos":
-        import_todos(args, rows)
 
 
 def main():
@@ -318,9 +270,6 @@ def main():
         mark.add_argument(field)
     commands.add_parser("export")
     commands.add_parser("sync-accepted")
-    migration = commands.add_parser("import-todos")
-    migration.add_argument("--dry-run", action="store_true")
-    migration.add_argument("--file", type=Path, default=ROOT / "TODOS.md")
     try:
         run(parser.parse_args())
     except TicketsUnreadable as exc:

@@ -1,6 +1,5 @@
 """Offline integration tests for ticket commands."""
 
-from collections import Counter
 from datetime import datetime
 import json
 import os
@@ -114,24 +113,19 @@ class TicketTests(unittest.TestCase):
         self.assertIn("- [ ]", self.command("list"))
         self.assertIn("found 2", self.command(*NEW, code=1, FAKE_RACE="1"))
 
-    def test_real_migration_preview(self):
-        out = self.command("import-todos", "--dry-run", "--file", SOURCE / "TODOS.md")
-        self.assertEqual(Counter(line.split()[1] for line in out.splitlines()[:-1]),
-                         Counter(review=2, done=19, open=26, **{"in-progress": 2}))
-        self.assertEqual(json.loads(self.db.read_text())["writes"], [])
-
-    def test_import_and_sync(self):
-        self.todos.write_text("## Group\n" + "".join(
-            f"- [{mark}] **RIV-00{i} TEST: Example** — module: test; version: -; text; more\n"
-            for i, mark in enumerate("xx-r~ ", 1)))
-        self.command("import-todos")
+    def seed(self, *states):
         data = json.loads(self.db.read_text())
-        self.assertEqual(data["comments"], ["accepted before the migration, see the note"] * 2)
-        self.assertEqual(data["issues"][1]["body"], "zh: \nmodule: test\nversion: -\n\ntext; more")
-        self.assertIn("new 0", self.command("import-todos"))
-        self.assertEqual(data, json.loads(self.db.read_text()))
-        data["issues"][1]["closedAt"] = "2026-12-01T00:00:00Z"
+        for number, state in enumerate(states, 11):
+            row = issue(number, f"RIV-{number - 10:03} TEST: Example")
+            if state in ("COMPLETED", "NOT_PLANNED"):
+                row.update(state="CLOSED", stateReason=state, closedAt="2026-12-23T20:00:00Z")
+            elif state:
+                row["labels"] = [dict(name="status:" + state)]
+            data["issues"].append(row)
         self.db.write_text(json.dumps(data))
+
+    def test_sync_accepted_sets_the_close_date_once(self):
+        self.seed("COMPLETED", "COMPLETED", "NOT_PLANNED", "review", "in-progress", None)
         self.assertEqual([r["status"] for r in json.loads(self.command("list", "--json"))],
                          ["done", "done", "dropped", "review", "in-progress", "open"])
         original = "".join('```json\r\n{"verified_on" : null, "work_ids":["RIV-001","RIV-00'
@@ -143,16 +137,39 @@ class TicketTests(unittest.TestCase):
         self.assertIn("Updated 0", self.command("sync-accepted"))
         self.assertIn("RIV-007", self.command(*NEW))
 
-    def test_import_finishes_a_ticket_that_a_stopped_run_left_open(self):
-        self.todos.write_text("- [x] **RIV-001 TEST: Example** — module: test; version: -; text\n")
+    def test_no_command_closes_an_issue(self):
+        self.seed("review", None)
+        self.ledger.write_text("")
+        for args in [("set-status", "RIV-001", "open"), ("mark-released", "RIV-002", "1.0.0", "abc1234"),
+                     ("export",), ("sync-accepted",), NEW]:
+            self.command(*args)
         data = json.loads(self.db.read_text())
-        data["issues"].append(issue(11, "RIV-001 TEST: Example"))
+        self.assertTrue(all(row["state"] == "OPEN" for row in data["issues"]))
+        self.assertNotIn("state_reason", Path(self.cli).read_text())
+
+    def test_export_keeps_the_file_when_only_the_time_would_change(self):
+        self.seed(None)
+        self.command("export")
+        first = self.todos.read_text()
+        self.command("export")
+        self.assertEqual(self.todos.read_text(), first)
+
+    def test_duplicate_ids_stop_every_read(self):
+        self.seed(None)
+        data = json.loads(self.db.read_text())
+        data["issues"].append(issue(99, "RIV-001 TEST: Example"))
         self.db.write_text(json.dumps(data))
-        self.assertIn("RIV-001 done 補關 / close", self.command("import-todos", "--dry-run"))
-        self.assertEqual(json.loads(self.db.read_text())["writes"], [])
-        self.command("import-todos")
-        self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["status"], "done")
-        self.assertIn("RIV-001 done 略過 / skip", self.command("import-todos"))
+        self.assertIn("two issues have the ID RIV-001", self.command("list", code=2))
+
+    def test_mark_released_checks_before_it_writes_and_runs_twice_safely(self):
+        self.seed("COMPLETED", None)
+        before = self.db.read_text()
+        self.assertIn("is closed", self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=1))
+        self.assertEqual(self.db.read_text(), before)
+        self.command("mark-released", "RIV-002", "1.0.0", "abc1234")
+        self.command("mark-released", "RIV-002", "1.0.0", "abc1234")
+        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
+        self.assertIn("already has version", self.command("mark-released", "RIV-002", "2.0.0", "abc1234", code=1))
 
     def test_mark_released_sets_version_review_and_comment(self):
         self.command(*NEW)
@@ -163,7 +180,7 @@ class TicketTests(unittest.TestCase):
 
     def test_unreadable(self):
         for args in [("list",), ("show", "RIV-001"), NEW, ("set-status", "RIV-001", "open"),
-                     ("export",), ("sync-accepted",), ("import-todos",)]:
+                     ("export",), ("sync-accepted",)]:
             self.assertIn("Tickets not readable", self.command(*args, code=2, SK_GH_BIN=str(self.root / "missing")))
         for script in ("exit 1", "echo invalid"):
             self.binary.write_text("#!/bin/sh\n" + script)

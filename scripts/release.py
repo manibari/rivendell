@@ -128,8 +128,9 @@ def main():
             for row in selected:
                 tickets.released(row, version, commit)
             tickets.export()
-        except tickets.TicketsUnreadable as exc:
+        except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
             # The release commit and the tag exist. Do not release again.
+            # mark-released adds nothing to a ticket that is already updated.
             ids = " ".join(row["id"] for row in selected)
             print(f"版本 {version} 已建立，但 GitHub 更新失敗：{exc} / "
                   f"Release {version} exists, but the GitHub update failed: {exc}\n"
