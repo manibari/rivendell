@@ -1,0 +1,132 @@
+"""Read issue metadata and report gaps by repository."""
+
+from collections import Counter, defaultdict
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+PROFILES = Path(__file__).resolve().parents[1] / "data/issue-check.json"
+
+
+def label_gaps(issue, profile):
+    labels = defaultdict(set)
+    for item in issue.get("labels") or []:
+        key, sep, value = item["name"].partition(profile["sep"])
+        if sep and value.strip():
+            labels[key].add(value)
+
+    for rule in profile["label_keys"]:
+        key = rule["key"]
+        values = labels[key]
+        if not values and (rule["required_when"] == "always" or issue["state"].lower() == "open"):
+            yield "label-missing:" + key
+        if len(values) > 1:
+            yield "label-multi:" + key
+        if rule["values"] is not None and values.difference(rule["values"]):
+            yield "label-value:" + key
+
+    # A value that a field holds must not have a label copy: two copies drift.
+    for key in profile.get("label_forbidden", []):
+        if labels[key]:
+            yield "label-extra:" + key
+
+    fields = {item["issue_field_name"]: (item.get("single_select_option") or {}).get("name")
+              for item in issue.get("issue_field_values") or []}
+    for rule in profile["field_map"]:
+        field = rule["field"]
+        values = labels[rule["label_key"]]
+        if not fields.get(field):
+            yield "field-missing:" + field
+        elif len(values) == 1:
+            expected = rule["map"].get(next(iter(values)))
+            if expected and expected != fields[field]:
+                yield "field-differs:" + field
+
+
+def gaps(issue, profile, body_pattern):
+    title = issue["title"]
+    if not re.match(profile["title_pattern"], title):
+        yield "title"
+    order = profile["area_order"]
+    match = re.search(r"\[([^\]]+)\]", title)
+    if order and match:
+        areas = match[1].split("+")
+        if areas != [area for area in order if area in areas]:
+            yield "area-order"
+    if profile["types"] is not None and (issue.get("type") or {}).get("name") not in profile["types"]:
+        yield "type"
+    yield from label_gaps(issue, profile)
+
+    body = (issue.get("body") or "").replace("\r\n", "\n").rstrip("\n")
+    if profile.get("body_pattern") == "tickets.BODY" and not body_pattern.fullmatch(body):
+        yield "body:format"
+    headings = re.findall(r"^#{2,3}[ \t]+(.*)", body, re.M)
+    for section in profile["body_sections"]:
+        if not any(text.startswith(section) for text in headings):
+            yield "body:" + section
+
+
+def inspect_repo(repo, profile, tickets):
+    path = f"repos/{repo}/issues?state=all&per_page=100"
+    items = tickets.gh_json(["api", path, "--paginate"])
+    if not isinstance(items, list):
+        raise tickets.TicketsUnreadable("invalid issue list")
+    count = 0
+    kinds = Counter()
+    rows = []
+    titles = {}
+    for issue in items:
+        if "pull_request" in issue:
+            continue
+        count += 1
+        codes = list(gaps(issue, profile, tickets.BODY))
+        if codes:
+            kinds.update(codes)
+            titles[issue["number"]] = issue["title"][:60]
+            rows.append(dict(number=issue["number"], state=issue["state"], gaps=codes))
+    return dict(issues=count, with_gap=len(rows), kinds=dict(kinds.most_common()), rows=rows), titles
+
+
+def print_report(repo, report, titles, args):
+    total, missing = report["issues"], report["with_gap"]
+    print(f"{repo} 共 {total} 張，{missing} 張有缺漏 / {total} issues, {missing} with gaps")
+    kinds = list(report["kinds"].items())
+    if kinds and not args.summary:
+        print("缺漏類別\t張數 / Gap kind\tCount")
+    for code, count in kinds[:3] if args.summary else kinds:
+        print(f"{code}\t{count}")
+    if not args.summary:
+        for row in report["rows"][:max(0, args.limit)]:
+            number = row["number"]
+            print(f"#{number} {' '.join(row['gaps'])} {titles[number]}")
+
+
+def run(args, tickets):
+    path = Path(os.environ.get("SK_ISSUE_PROFILES") or PROFILES)
+    profiles = json.loads(path.read_text(encoding="utf-8"))
+    if args.repo is not None:
+        if args.repo not in profiles:
+            raise ValueError(f"找不到設定 / Unknown profile: {args.repo}")
+        profiles = {args.repo: profiles[args.repo]}
+
+    reports = {}
+    unreadable = False
+    for repo, profile in profiles.items():
+        try:
+            report, titles = inspect_repo(repo, profile, tickets)
+        except tickets.TicketsUnreadable as exc:
+            if not args.summary:
+                raise
+            print(f"{repo} 無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
+            unreadable = True
+            continue
+        reports[repo] = report
+        if not args.json:
+            print_report(repo, report, titles, args)
+    if args.json:
+        print(json.dumps(reports, ensure_ascii=False))
+    if unreadable:
+        return 2
+    return int(any(report["with_gap"] for report in reports.values()))

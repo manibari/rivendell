@@ -274,8 +274,18 @@ def main():
         mark.add_argument(field)
     commands.add_parser("export")
     commands.add_parser("sync-accepted")
+    check = commands.add_parser("check", help="檢查票單資料 / Check issue metadata")
+    check.add_argument("--repo")
+    check.add_argument("--limit", type=int, default=20)
+    output = check.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--summary", action="store_true", help=argparse.SUPPRESS)
     try:
-        run(parser.parse_args())
+        args = parser.parse_args()
+        if args.command == "check":
+            import issue_check
+            return issue_check.run(args, sys.modules[__name__])
+        run(args)
     except TicketsUnreadable as exc:
         print(f"無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
         return 2

@@ -250,13 +250,17 @@ ticket and closed. The differences from the rules:
   |---|---|
   | Title | `<ID> [<area>] <verb> ...` in the repo's language; areas in one fixed order (`FE+BE`, not `BE+FE`) |
   | Type | each issue has one: Bug, Feature or Task |
-  | Labels | one value for each key the repo uses: status, priority, effort, source, module |
-  | Fields | Priority and Effort hold the same value as the labels (`P0` Urgent, `P1` High, `P2` Medium; `S` Low, `M` Medium, `L` High) |
+  | Labels | one value for each key the repo uses: status, source, module |
+  | Priority, effort | one place only. In an organization repo: the fields Priority and Effort, and no label copy. In a personal repo (no fields): labels |
   | Body | the sections of the repo's issue form, with the same names and heading level |
   | Unknown | write it as unknown (`來源：未記錄`); do not leave the key out, and do not guess |
 
-  - A value that is in two places (a label and a field) has one source. A tool writes
-    the other. Two hand-kept copies drift.
+  - A value lives in one place. Do not keep a label and a field for the same thing: two
+    copies drift. (2026-12-23, ChimesERP: the repo's own session moved priority and effort
+    to the fields and removed the labels. Claude, from another session, added 642 of the
+    labels back in the same hour, and then had to remove them. Before a bulk change of
+    issues in a repo that another session works in, read what that session does to the
+    issues (their timelines show it) and wait for its answer.)
   - A default is not a decision. When a tool fills priority Medium for a ticket that
     nobody ranked, say so in the report; the list then looks sorted and is not.
   - A mechanical check is the gate, not this text: `sk tickets check` lists each issue
