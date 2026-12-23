@@ -138,8 +138,10 @@ def released(row, version, commit):
         return  # a second run after a partial failure: nothing to add
     path = f"/{row['number']}"
     write_issue(path, body=body(dict(row, version=version)))
-    set_status(row, "review")
+    # The label comes last: status:review with this version means that the comment
+    # exists. When the comment or the label fails, the next run does both again.
     write_issue(path + "/comments", body=f"released in {version} ({commit})")
+    set_status(row, "review")
 
 
 def snapshot_line(row):

@@ -43,6 +43,8 @@ def fake_gh():
         print(json.dumps([dict(name=name) for name in data["labels"]]))
         return
     data["writes"].append(args)
+    if os.environ.get("FAKE_FAIL_COMMENT") and args[-3].endswith("/comments"):
+        sys.exit(1)
     if args[:2] == ["label", "create"]:
         assert args[2] not in data["labels"]
         data["labels"].append(args[2])
@@ -177,6 +179,15 @@ class TicketTests(unittest.TestCase):
         row = json.loads(self.command("show", "RIV-001", "--json"))
         self.assertEqual((row["version"], row["status"]), ("1.2.3", "review"))
         self.assertIn("released in 1.2.3 (abc1234)", json.loads(self.db.read_text())["comments"])
+
+    def test_mark_released_posts_the_comment_after_a_failed_comment(self):
+        self.seed(None)
+        self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=2, FAKE_FAIL_COMMENT="1")
+        self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["status"], "open")
+        self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+        row = json.loads(self.command("show", "RIV-001", "--json"))
+        self.assertEqual((row["version"], row["status"]), ("1.0.0", "review"))
+        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
 
     def test_unreadable(self):
         for args in [("list",), ("show", "RIV-001"), NEW, ("set-status", "RIV-001", "open"),

@@ -57,6 +57,16 @@ class ReleaseTests(unittest.TestCase):
     def release(self, *args):
         return self.run_cmd(sys.executable, "scripts/release.py", *args)
 
+    def test_failure_after_the_tag_gives_the_recovery_command(self):
+        result = subprocess.run(
+            [sys.executable, "scripts/release.py", "--ticket", "RIV-001", "--kind", "fix", "--title", "Fix"],
+            cwd=self.root, text=True, capture_output=True,
+            env={**os.environ, "SK_GH_BIN": str(self.binary), "FAKE_FAIL_COMMENT": "1"})
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("mark-released RIV-NNN 0.3.1", result.stderr)
+        self.assertNotIn("Release refused", result.stderr)
+        self.assertEqual(self.git("tag", "--list", "v0.3.1"), "v0.3.1")
+
     def check(self, *args):
         return self.run_cmd(sys.executable, "scripts/check_version.py", *args)
 

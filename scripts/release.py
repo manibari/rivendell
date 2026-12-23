@@ -123,23 +123,25 @@ def main():
             raise
         git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
         git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}")
-        commit = git("rev-parse", "--short", "HEAD")
+        # From here the release commit and the tag exist. Each failure below gives
+        # the recovery commands and exit 3; the release must not run again.
+        commit = "HEAD"
         try:
+            commit = git("rev-parse", "--short", "HEAD")
             for row in selected:
                 tickets.released(row, version, commit)
             tickets.export()
+            if git("status", "--porcelain", "--", "TODOS.md"):
+                git("commit", "--only", "-m", f"docs: ticket snapshot after {version}", "--", "TODOS.md")
         except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
-            # The release commit and the tag exist. Do not release again.
-            # mark-released adds nothing to a ticket that is already updated.
             ids = " ".join(row["id"] for row in selected)
-            print(f"版本 {version} 已建立，但 GitHub 更新失敗：{exc} / "
-                  f"Release {version} exists, but the GitHub update failed: {exc}\n"
-                  f"每張票執行 / Run for each ticket ({ids}): "
-                  f"python3 scripts/tickets.py mark-released RIV-NNN {version} {commit}",
+            print(f"版本 {version} 已建立，但後續步驟失敗：{exc} / "
+                  f"Release {version} exists, but a later step failed: {exc}\n"
+                  f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
+                  f"python3 scripts/tickets.py mark-released RIV-NNN {version} {commit}\n"
+                  f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {version}' -- TODOS.md",
                   file=sys.stderr)
             return 3
-        if git("status", "--porcelain", "--", "TODOS.md"):
-            git("commit", "--only", "-m", f"docs: ticket snapshot after {version}", "--", "TODOS.md")
         print(f"已建立版本 {version} / Created release {version}")
         return 0
     except tickets.TicketsUnreadable as exc:
