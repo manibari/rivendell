@@ -255,3 +255,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-047-1223",
+  "title": "系統監控頁顯示磁碟可用空間和使用率",
+  "version": "0.7.0",
+  "delivered_on": "2026-12-23",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-047"
+  ],
+  "sources": [
+    "TODOS.md"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.6.5",
+    "kind": "minor",
+    "requirement_source": "TODOS.md#RIV-047"
+  }
+}
+```

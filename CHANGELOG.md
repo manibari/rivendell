@@ -25,6 +25,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.7.0 — 系統監控頁顯示磁碟可用空間和使用率 — 2026-12-23
+
+- RIV-047 SENSORS-DISK: the 系統監控 page shows the free space and the used percentage of the data volume (0c8d56b)
+
 ## 0.6.5 — 專案用量照 repo 分，不再把 ChimesERP 和 PTI-ARES 併成 Chimes — 2026-12-17
 
 - RIV-044 PROJECT-NAME-BY-REPO: the 專案用量 table has one row for each repo, not for each group folder or scratchpad (ec638a6)
