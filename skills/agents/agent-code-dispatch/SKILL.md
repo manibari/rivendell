@@ -520,6 +520,17 @@ for example a registry import. Keep such an import with `# noqa: F401`.
   It does not stop for a confirmation (owner 2026-11-29 「改成不跳確認」); `git worktree remove --force` in a
   command that reads its path from `$(...)` does. Delete the remote branch if it was pushed. (2026-11-23,
   ChimesERP: 305 worktrees used 91 GB of a disk with 91 GB free; the owner: 「清」.)
+- A worktree that other worktrees use (they link their `.venv` or `node_modules` to it,
+  or scripts load tools from it) is a shared environment, not a lane. Put an empty
+  `.worktree-keep` file in it and add `.worktree-keep` to `.git/info/exclude`.
+  `sk clean --worktrees` (each Sunday in `sk maintain`) removes a worktree with no changed
+  file that was idle for 3 days and keeps its branch. It keeps a worktree with
+  `.worktree-keep` and one that a different worktree links into. Git ignores `.venv` and
+  `node_modules`, so "no changed file" does not mean "nobody uses it". Before a rule
+  deletes something, find who reads it. (2026-12-23, ChimesERP: the first run of the rule
+  removed `claude-merge-1031`, the `.venv` and `node_modules` of every lane, and
+  `claude-manual-steps`, the Playwright of 32 QA scripts. All lane tests, two runs and one
+  gate failed. No commit was lost.)
 
 ### 7. Report to the user (Traditional Chinese)
 

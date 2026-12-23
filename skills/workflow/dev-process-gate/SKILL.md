@@ -115,6 +115,13 @@ If the user explicitly says to skip a stage (e.g., "just code it", "skip wirefra
 
 Do NOT block the user — this is guidance, not a hard gate.
 
+### Why the early stages matter
+
+A feature that ships with no written rules comes back as many small fix tickets. In
+ChimesERP (2026-12-09 to 12-22) four modules had 76 to 183 fix commits each and 4 to 10
+feat commits. Each fix was one rule that nobody wrote before the build: a state, a role,
+an error path, an edge value. `spine-roadmap` rule 8 has the numbers and the measure.
+
 ### When NOT to Gate
 
 Skip this check entirely for:

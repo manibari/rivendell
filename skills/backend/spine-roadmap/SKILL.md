@@ -60,6 +60,25 @@ the tickets instead of being hand-maintained beside them. Pairs with
    (ChimesERP DEV-TRACKER-MODULE: the module is required on create; ERP-314). A
    ticket whose module is not on the blueprint means the blueprint is out of date:
    change the blueprint in the same ticket.
+7. **Acceptance has a queue that the owner sees.** Show the number of `review` tickets
+   and the age of the oldest one where the owner looks each day (the 開發進度 page, or
+   the nightly report). A `review` status that nobody reads means nothing. Accept in
+   batches: the owner uses the pages each day, so one sentence can accept many tickets.
+   (rivendell 2026-12-23: 19 of 47 tickets were in `review`, the oldest from version
+   0.4.0 of late November. Owner: 「之前忘記處理驗收，導致很多東西積累」.)
+8. **Count the fix tickets of each module. A high share means the rules were not
+   written, not that the executor is bad.** Measure two weeks:
+   `git log origin/main --since=<date> --no-merges --format=%s`, then count `fix(<module>)`
+   and `feat(<module>)`. When most tickets of a module are fixes, stop new tickets for
+   that module and write its rule table first: each state, each role, each error path,
+   each edge value (zero, a very small amount, a null field, a duplicate). Use
+   `requirement` and `system-design`. The owner sets the limit for each product.
+   (ChimesERP 2026-12-09 to 12-22: 960 fix commits and 215 feat commits. 費用 183 fix
+   and 8 feat, 行事曆 108 and 5, 合約 101 and 10, 報價 76 and 4. Of 1,059 tickets, 836
+   had one commit: not many rounds on one ticket, but one small ticket for each rule
+   that was missing, for example "six terms of 16.67 percent", "a null sequence answers
+   422, not 500", "the per-diem rate is checked on every submit path". Owner 2026-12-23:
+   「主要的問題是，大多數問題都是邊做邊開發」.)
 
 ## Two layers: tickets = work, 細項 = capability
 

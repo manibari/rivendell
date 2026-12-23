@@ -67,7 +67,16 @@ that fixes it.
    (2026-12-18 and 12-19, ChimesERP: the two night sessions grew to 964k-967k on Opus before
    they compacted. On 2026-12-21 at 23:28 they used up the weekly Fable quota.)
 
-Completion: eight lines, each `ok` or the failure and its fix.
+9. Capacity: `sk check disk` is below the warning level (90 %), and the 系統監控 page
+   shows RAM 可用率 with 壓力正常. Count the sessions that will run tests or builds at the
+   same time: each one starts its own workers, and no layer limits the total for the Mac.
+   A full disk leaves no room for swap, so full memory stops the Mac. (2026-12-23 04:33:
+   five sessions ran pytest, npm test, docker build and cargo build together; 22 pytest
+   workers and 31 node processes used 30 GB, fseventsd had grown to 20 GB in 20 hours, and
+   the disk had 2 GB free of 926 GB. The Mac stopped and the owner reset it by the power
+   button. ChimesERP had 159 worktrees, 118 GB.)
+
+Completion: nine lines, each `ok` or the failure and its fix.
 
 ## While the sessions run
 
@@ -79,6 +88,9 @@ Completion: eight lines, each `ok` or the failure and its fix.
   session with 840k tokens of context re-reads all of it (owner 2026-11-30: 「在不吃長 session 的前提下做即時回報」).
 - A question that only the owner can answer: send one PushNotification, put the ticket on
   hold in the handoff note, and continue with the next ticket.
+- At most three sessions run tests or builds at the same time on this Mac (48 GB). The
+  other sessions wait or do read-only work. (2026-12-23, see check 9. The number is
+  Claude's estimate from that night. Owner 2026-12-23: 「三個 session 先留著」.)
 - Full suites run one at a time (`dev-test-speed`). A push to main and a deploy need a pass
   record (`dev-deploy-gate`). Owner 2026-11-29: 「開發到哪裡就部署到哪裡」.
 - Before a session restarts, it writes the handoff note: production commit, main commit,
