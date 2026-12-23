@@ -545,7 +545,7 @@ request, the cross review of step 5c and the identity lines.
 | Lane | Which ticket | Review | When |
 |---|---|---|---|
 | Full | a feature, and each change that touches the dataflow or permissions | the full development flow and the full QA | at night (`dev-night-shift`) |
-| Fast | a hotfix that touches neither | a review of its own area (「區域審查」), then it can go | not tied to the night |
+| Fast | a hotfix that touches neither | a review of its own area (「區域審查」), then it can go | the owner named no time |
 
 Claude's reading, not yet confirmed by the owner:
 
