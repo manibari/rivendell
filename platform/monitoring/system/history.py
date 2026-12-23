@@ -116,6 +116,12 @@ def flatten(snap: dict[str, Any]) -> dict[str, float]:
             put(key, value / 1024**3 if value is not None else None)
         put("mem.available_pct", mem.get("available_percent"))
         put("mem.pressure", mem.get("pressure_level_raw"))
+    disk = snap.get("disk") or {}
+    if disk.get("status") == "ok":
+        available = disk.get("available_bytes")
+        if available is not None:
+            put("disk.available_gib", available / 1024**3)
+        put("disk.used_pct", disk.get("used_percent"))
     return out
 
 

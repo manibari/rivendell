@@ -28,6 +28,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import battery  # noqa: E402
 import cores  # noqa: E402
+import disk  # noqa: E402
 import memory  # noqa: E402
 
 SOURCE = HERE / "sensors.c"
@@ -155,9 +156,9 @@ def _power(smc: dict[str, float], energy: dict[str, Any]) -> dict[str, Any]:
 
 
 def snapshot(interval_ms: int = 250) -> dict[str, Any]:
-    """{status, temperatures, fans, power, cpu, gpu, battery} or {status: unavailable, error}.
+    """Return a sensor snapshot or {status: unavailable, error}.
 
-    battery carries its own status (a desktop Mac has none).
+    Battery, memory and disk carry independent statuses.
     """
     try:
         raw = read_raw(interval_ms)
@@ -178,6 +179,7 @@ def snapshot(interval_ms: int = 250) -> dict[str, Any]:
         "gpu": cores.gpu(residency, watts),
         "battery": battery.snapshot(),
         "memory": memory.snapshot(),
+        "disk": disk.snapshot(),
     }
 
 

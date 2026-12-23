@@ -25,6 +25,16 @@ class HistoryTest(unittest.TestCase):
         for i, ts in enumerate(range(start, start + seconds, history.SAMPLE_SEC)):
             history.write(self.conn, ts, {"cpu.total": value(i), "temp.cpu": 50.0})
 
+    def test_disk_metrics(self) -> None:
+        disk = {"status": "ok", "available_bytes": 5 * 1024**3 // 2, "used_percent": 95}
+        self.assertEqual(history.flatten({"disk": disk}), {"disk.available_gib": 2.5, "disk.used_pct": 95})
+        self.assertEqual(history.flatten({"disk": {"status": "ok", "available_bytes": 0}}),
+                         {"disk.available_gib": 0})
+
+    def test_missing_disk_metrics(self) -> None:
+        for snap in ({}, {"disk": {"status": "unavailable"}}, {"disk": {"status": "ok"}}):
+            self.assertEqual(history.flatten(snap), {})
+
     def test_no_store_is_unavailable_not_empty(self) -> None:
         with tempfile.TemporaryDirectory() as other:
             res = history.query(0, 60, db_dir=Path(other))
