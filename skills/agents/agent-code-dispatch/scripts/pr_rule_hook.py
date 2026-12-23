@@ -85,7 +85,7 @@ def pushes(command, cwd):
                     rest.pop(0)
             else:
                 valued = {"timeout": ("-s", "--signal", "-k", "--kill-after"),
-                          "caffeinate": ("-t", "-w"), "time": ("-o", "-f")}.get(program, ())
+                          "caffeinate": ("-t", "-w"), "time": ("-o", "-f", "--output", "--format")}.get(program, ())
                 while rest and (rest[0].startswith("-") or re.fullmatch(r"\d+(\.\d+)?[smhd]?", rest[0])):
                     if rest.pop(0) in valued and rest:
                         rest.pop(0)
