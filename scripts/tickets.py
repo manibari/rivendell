@@ -137,10 +137,12 @@ def released(row, version, commit):
     if row["version"] == version and row["status"] == "review":
         return  # a second run after a partial failure: nothing to add
     path = f"/{row['number']}"
-    write_issue(path, body=body(dict(row, version=version)))
-    # The label comes last: status:review with this version means that the comment
-    # exists. When the comment or the label fails, the next run does both again.
+    # The comment comes first, then the version, then the label. A ticket that has this
+    # version and status:review thus has its comment, also when it was in review before
+    # the release. A run that failed after the comment posts a second comment on the
+    # next run; that duplicate is accepted.
     write_issue(path + "/comments", body=f"released in {version} ({commit})")
+    write_issue(path, body=body(dict(row, version=version)))
     set_status(row, "review")
 
 

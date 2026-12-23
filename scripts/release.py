@@ -125,7 +125,7 @@ def main():
         git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}")
         # From here the release commit and the tag exist. Each failure below gives
         # the recovery commands and exit 3; the release must not run again.
-        commit = "HEAD"
+        commit = f"v{version}"  # the tag names the commit if the lookup below fails
         try:
             commit = git("rev-parse", "--short", "HEAD")
             for row in selected:

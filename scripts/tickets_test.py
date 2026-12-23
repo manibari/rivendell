@@ -189,6 +189,14 @@ class TicketTests(unittest.TestCase):
         self.assertEqual((row["version"], row["status"]), ("1.0.0", "review"))
         self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
 
+    def test_mark_released_of_a_ticket_already_in_review_keeps_no_half_state(self):
+        self.seed("review")
+        self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=2, FAKE_FAIL_COMMENT="1")
+        self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["version"], "-")
+        self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+        self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["version"], "1.0.0")
+        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
+
     def test_unreadable(self):
         for args in [("list",), ("show", "RIV-001"), NEW, ("set-status", "RIV-001", "open"),
                      ("export",), ("sync-accepted",)]:
