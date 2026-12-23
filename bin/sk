@@ -73,7 +73,8 @@ Standalone tools (bin/):
   audit               Generate audit report → reports/skill-audit-YYYY-MM-DD-<host>.md
   permissions [dir]   Scan project tooling and update .claude/settings.local.json
   maintain            Nightly maintenance: permissions sync, deploy check, agent health, audit, disk alert
-  clean               Reclaim disk from regenerable caches (npm/pip/uv/brew, docker build cache, stale .next)
+  clean [--worktrees] Reclaim disk from regenerable caches (npm/pip/uv/brew, docker build cache, stale .next);
+                      --worktrees also removes unchanged worktrees idle 3 days, branches stay (sk maintain: Sundays)
   readme              Regenerate README.md Skills Catalog from SKILL.md frontmatter
   sync                Show Google Drive import status for re-import
   agent               Manage automated agents (list/start/stop/status/log/create)
@@ -393,6 +394,14 @@ cmd_rename() {
 # .next snapshots). Data, running services, and model caches are never touched;
 # oversized live dev caches are REPORTED with the safe procedure, not deleted.
 cmd_clean() {
+  local with_worktrees=false arg
+  for arg in "$@"; do
+    case "$arg" in
+      --worktrees) with_worktrees=true ;;
+      -h|--help) echo "Usage: sk clean [--worktrees]"; return 0 ;;
+      *) echo "Usage: sk clean [--worktrees]" >&2; return 2 ;;
+    esac
+  done
   local avail_before avail_after
   avail_before="$(df -k "$HOME" | tail -1 | awk '{print $4}')"
   echo -e "${CYAN}=== sk clean — regenerable caches only ===${NC}"
@@ -404,7 +413,8 @@ cmd_clean() {
   command -v brew >/dev/null && { brew cleanup -s 2>&1 | tail -1 | sed 's/^/  brew: /' || true; }
 
   echo -e "\n${CYAN}[2/4] Docker build cache + dangling images${NC}"
-  if docker info >/dev/null 2>&1; then
+  # A full disk can hang the Docker daemon; do not wait for it.
+  if timeout 20 docker info >/dev/null 2>&1; then
     docker builder prune -f 2>&1 | tail -1 | sed 's/^/  builder: /'
     docker image prune -f 2>&1 | tail -1 | sed 's/^/  images:  /'
   else
@@ -438,10 +448,39 @@ cmd_clean() {
     echo "  (all under 3G)"
   fi
 
+  if [ "$with_worktrees" = true ]; then
+    echo -e "\n${CYAN}[+] Stale worktrees (no changed file, idle 3 days; branches stay)${NC}"
+    _clean_worktrees
+  fi
+
   avail_after="$(df -k "$HOME" | tail -1 | awk '{print $4}')"
   local freed_g
   freed_g="$(awk -v a="$avail_after" -v b="$avail_before" 'BEGIN{printf "%.1f", (a-b)/1024/1024}')"
   echo -e "\n${GREEN}Freed: ${freed_g}G${NC} — $(df -h "$HOME" | tail -1 | awk '{print $5" used, "$4" free"}')"
+}
+
+# Remove the worktrees that check-worktrees.py marks removable_keep_branch, in each
+# repo below SK_CODE_ROOT. worktree_rm.py keeps a worktree that is in use or
+# has tracked changes. The branches stay, so the commits stay.
+_clean_worktrees() {
+  local root="${SK_CODE_ROOT:-$HOME/Code}" gitdir repo paths count total=0
+  while IFS= read -r gitdir; do
+    repo="$(dirname "$gitdir")"
+    paths="$(python3 "$REPO_DIR/scripts/check-worktrees.py" --repo "$repo" --json 2>/dev/null \
+      | python3 -c 'import json,sys
+for w in json.load(sys.stdin)["worktrees"]:
+    if w["removable_keep_branch"]: print(w["path"])' 2>/dev/null || true)"
+    [ -z "$paths" ] && continue
+    count="$(printf '%s\n' "$paths" | wc -l | tr -d ' ')"
+    echo "  $repo: $count"
+    printf '%s\n' "$paths" | (cd "$repo" && tr '\n' '\0' | xargs -0 python3 \
+      "$REPO_DIR/skills/quality/session-away-guard/scripts/worktree_rm.py") 2>&1 \
+      | grep -v '^removed ' | sed 's/^/    /' || true
+    total=$((total+count))
+  done < <(find "$root" -maxdepth 3 -type d -name .git \
+             -not -path '*/node_modules/*' -not -path '*/.worktrees/*' 2>/dev/null)
+  [ "$total" -eq 0 ] && echo "  (none)"
+  return 0
 }
 
 cmd_import() {
@@ -2448,6 +2487,14 @@ cmd_maintain() {
   echo -e "${CYAN}[5/11] Disk Check${NC}"
   cmd_check_disk --notify || true
   echo ""
+
+  # Weekly, on Sunday: caches and stale worktrees (owner 2026-12-23:
+  # 「每週清一次電腦」; the disk was full that morning, 159 worktrees in one repo).
+  if [ "$(date +%u)" = 7 ] || [ "${SK_MAINTAIN_WEEKLY:-}" = 1 ]; then
+    echo -e "${CYAN}[Weekly] Disk Cleanup${NC}"
+    cmd_clean --worktrees || true
+    echo ""
+  fi
 
   # 6. Portability guard. Runs nightly so a hardcoded path or a pipefail trap
   #    is caught the day it lands, not on the next machine six months later.
@@ -4713,7 +4760,7 @@ case "${1:-help}" in
   lint)       shift; cmd_lint "$@" ;;
   permissions) cmd_permissions "${2:-.}" ;;
   maintain)   cmd_maintain ;;
-  clean)      cmd_clean ;;
+  clean)      shift; cmd_clean "$@" ;;
   agent)      shift; cmd_agent "$@" ;;
   sync)       cmd_sync ;;
   readme)     cmd_readme ;;

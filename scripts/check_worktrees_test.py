@@ -61,6 +61,33 @@ class CheckWorktreesTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0)
         self.assertEqual(process.stdout.strip(), "0 worktrees")
 
+    def test_worktree_linked_from_a_different_worktree_is_kept(self) -> None:
+        self.add_worktree()
+        lane = self.root / "lane"
+        self.git("worktree", "add", "-b", "lane", str(lane))
+        exclude = self.repo / ".git" / "info" / "exclude"
+        exclude.write_text(".venv\n", encoding="utf-8")
+        (self.worktree / ".venv").mkdir()
+        (lane / ".venv").symlink_to(self.worktree / ".venv")
+        _, data = self.result()
+        by_name = {Path(item["path"]).name: item for item in data["worktrees"]}
+        self.assertTrue(by_name["linked"]["keep"])
+        self.assertFalse(by_name["linked"]["safe_to_remove"])
+        self.assertFalse(by_name["linked"]["removable_keep_branch"])
+        self.assertFalse(by_name["lane"]["keep"])
+        self.assertTrue(by_name["lane"]["removable_keep_branch"])
+
+    def test_worktree_with_keep_file_is_kept(self) -> None:
+        self.add_worktree()
+        exclude = self.repo / ".git" / "info" / "exclude"
+        exclude.write_text(".worktree-keep\n", encoding="utf-8")
+        (self.worktree / ".worktree-keep").write_text("shared tools\n", encoding="utf-8")
+        _, data = self.result()
+        item = data["worktrees"][0]
+        self.assertEqual(item["dirty"], 0)
+        self.assertFalse(item["safe_to_remove"])
+        self.assertFalse(item["removable_keep_branch"])
+
     def test_old_clean_worktree_is_safe(self) -> None:
         self.add_worktree()
         process, data = self.result()

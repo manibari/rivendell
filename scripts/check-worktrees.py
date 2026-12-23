@@ -65,6 +65,49 @@ def display_name(path: Path, repo: Path) -> str:
         return str(path)
 
 
+KEEP_FILE = ".worktree-keep"
+LINK_SCAN_DEPTH = 3
+SKIP_DIRS = {".git", "node_modules", ".venv", ".worktrees", "worktrees", "__pycache__"}
+
+
+def link_targets(root: Path) -> set[Path]:
+    """Return the resolved targets of the symlinks in the top levels of root."""
+    targets: set[Path] = set()
+    stack = [(root, 0)]
+    while stack:
+        folder, depth = stack.pop()
+        try:
+            children = list(os.scandir(folder))
+        except OSError:
+            continue
+        for child in children:
+            if child.is_symlink():
+                targets.add(Path(os.path.realpath(child.path)))
+            elif (depth + 1 < LINK_SCAN_DEPTH and child.name not in SKIP_DIRS
+                  and child.is_dir(follow_symlinks=False)):
+                stack.append((Path(child.path), depth + 1))
+    return targets
+
+
+def shared_worktrees(paths: list[Path]) -> set[Path]:
+    """Return the worktrees that a symlink in a different worktree points into.
+
+    A lane can link its .venv or node_modules to one shared worktree. Those
+    folders are ignored by git, so the shared worktree has no changed file and
+    looks idle (2026-12-23: ChimesERP claude-merge-1031 was removed that way).
+    """
+    real = {path: Path(os.path.realpath(path)) for path in paths}
+    shared: set[Path] = set()
+    for source in paths:
+        if not source.exists():
+            continue
+        for target in link_targets(source):
+            for path, resolved in real.items():
+                if path != source and (target == resolved or resolved in target.parents):
+                    shared.add(path)
+    return shared
+
+
 def inspect(repo: Path, days: float, now: float) -> list[dict[str, object]]:
     entries = worktree_entries(git(repo, "worktree", "list", "--porcelain"))
     if not entries:
@@ -74,6 +117,8 @@ def inspect(repo: Path, days: float, now: float) -> list[dict[str, object]]:
         raise GitError("main worktree has no branch")
     main_branch = main_ref.removeprefix("refs/heads/")
     results: list[dict[str, object]] = []
+    all_paths = [Path(str(entry["worktree"])) for entry in entries if "bare" not in entry]
+    shared = shared_worktrees(all_paths)
     for entry in entries[1:]:
         if "bare" in entry:
             continue
@@ -108,6 +153,8 @@ def inspect(repo: Path, days: float, now: float) -> list[dict[str, object]]:
                 except FileNotFoundError:
                     pass
         idle_days = round((now - last_active) / 86400, 1)
+        # In use by a different worktree, or marked by its owner: never removable.
+        keep = path in shared or (path / KEEP_FILE).exists()
         stale = missing or broken or idle_days >= days
         results.append({
             "path": str(path),
@@ -120,7 +167,13 @@ def inspect(repo: Path, days: float, now: float) -> list[dict[str, object]]:
             "stale": stale,
             "missing": missing,
             "broken": broken,
-            "safe_to_remove": bool(missing or (stale and ahead == 0 and dirty == 0)),
+            "keep": keep,
+            "safe_to_remove": bool(missing or (stale and ahead == 0 and dirty == 0 and not keep)),
+            # The worktree folder can go and no commit is lost: no changed file,
+            # and a branch holds its commits (owner 2026-12-23: 「繼續清啊」).
+            "removable_keep_branch": bool(
+                not missing and not broken and not keep and stale and dirty == 0
+                and (branch is not None or ahead == 0)),
         })
     return sorted(results, key=lambda item: float(item["idle_days"]), reverse=True)
 
@@ -136,6 +189,8 @@ def print_text(worktrees: list[dict[str, object]], repo: Path) -> None:
             suffix = "  keep: no .git link, check the files by hand"
         elif item["stale"]:
             reasons = []
+            if item["keep"]:
+                reasons.append("a different worktree links into it, or it has .worktree-keep")
             if item["ahead"]:
                 reasons.append(f"{item['ahead']} commits not in main")
             if item["dirty"]:
