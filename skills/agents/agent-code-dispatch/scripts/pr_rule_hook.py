@@ -26,7 +26,7 @@ def mask(command):
     return re.sub(r"(?i)(?:ghp_|sk-|bearer\s+)[^\s'\";&|]+", "***", command)
 
 
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n.*?^\s*\2[ \t]*$", re.S | re.M)
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([^\s'\"<>|;&()]+)\1[^\n]*\n.*?^\t*\2[ \t]*$", re.S | re.M)
 
 
 def segments(command):
@@ -78,9 +78,14 @@ def pushes(command, cwd):
         if program in ("xargs", "nohup", "time", "caffeinate", "timeout"):
             # The rest of the line is the command that runs.
             rest = args[:]
-            while rest and Path(rest[0]).name != "git":
-                rest.pop(0)
-            if rest:
+            if program == "xargs":
+                # xargs options can take values; find the command word.
+                while rest and Path(rest[0]).name != "git":
+                    rest.pop(0)
+            else:
+                while rest and (rest[0].startswith("-") or re.fullmatch(r"\d+(\.\d+)?[smhd]?", rest[0])):
+                    rest.pop(0)
+            if rest and Path(rest[0]).name == "git":
                 yield from pushes(shlex.join(rest), directory)
         if program != "git":
             continue
@@ -135,8 +140,10 @@ def target(args, default, branch):
             next(specs, None)
             continue
         spec = spec.lstrip("+")
-        if "$" in spec or "`" in spec:
+        if re.search(r"[$`]", spec.split(":")[-1]):
             # The destination is not readable here. Deny when there are commits to send.
+            # A refspec built with a command substitution that has spaces is cut into
+            # words before this point, so it is denied too. Write the names literally.
             return "HEAD"
         if spec.startswith(":") and spec != ":":
             continue
