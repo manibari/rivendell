@@ -551,13 +551,19 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   4. Run the cross review of step 5c on the pushed branch. Post it (step 5c, last item).
   5. `Verdict: changes needed`: fix, commit, push, and run the cross review again on the
      new commits. The reviewer of a fix is not the writer of that fix.
-  6. After `Verdict: pass` and the owner's OK for the merge: run the release on the
-     ticket branch (`scripts/release.py`), so the version, the changelog, the delivery
-     and the ticket snapshot are commits of the same pull request. Push the branch and
-     the tag. When main moved and VERSION conflicts, merge main into the branch and run
-     the release again.
-  7. Merge the pull request on GitHub (`gh pr merge --merge`). Then update the local
-     main from origin.
+  6. After `Verdict: pass` and the owner's OK for the merge: merge `origin/main` into
+     the ticket branch first, so VERSION is current. A merge that changes the ticket's
+     own files goes back to step 4. Then run the release on the branch
+     (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
+     snapshot are commits of the same pull request.
+  7. The release commits are output of the script, not written code, so they get no
+     cross review. Check them instead: `git diff --stat <last reviewed commit>..HEAD`
+     names only VERSION, CHANGELOG.md, the deliveries ledger and TODOS.md. Any other
+     file stops the merge.
+  8. Push the branch and the tag, and merge the pull request at once
+     (`gh pr merge --merge`). Then update the local main from origin. If main moved
+     between the release and the merge and GitHub reports a conflict, stop and tell the
+     user: the ticket already has its version, so the release does not run a second time.
 - A small defect: fix it yourself and say what you fixed.
 - A larger defect: give the same executor one fix round with a new brief that
   lists the findings. If the second round fails too, stop and ask the user
