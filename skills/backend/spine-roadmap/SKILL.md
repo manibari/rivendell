@@ -272,7 +272,8 @@ ticket and closed. The differences from the rules:
     counts the gaps by kind, shows the first 20 issues (`--limit N`; `--json` has all of
     them), and exits 1 when there is a gap. `sk maintain` runs it each night for the
     repos in `data/issue-check.json`. Run it yourself after each bulk change of issues,
-    and put its first line in the report. (RIV-052.)
+    with `--repo` for the repo that you changed, and put its first line (issues, issues
+    with a gap) in the report. (RIV-052.)
   - Before a bulk move of tickets to GitHub: agree the form first, put the issue forms
     on the default branch, convert through one function, and run the check on the result
     before the owner looks. (2026-12-23, ChimesERP: about 950 tickets moved in one hour
