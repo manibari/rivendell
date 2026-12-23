@@ -530,12 +530,28 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
 - The main session posts the review; a read-only reviewer cannot. Post the full text,
   with the reviewer line and the verdict, as a comment on the pull request
   (`gh pr comment <n> --body-file <file>`) and as a comment on the ticket's issue
-  (`gh issue comment <n> --body-file <file>`). Add the model from the run log when the
+  (`gh issue comment <n> --body-file <file>`; where the tickets are not GitHub issues, on
+  the ticket's record in the repo's tracker). Add the model from the run log when the
   reviewer wrote `model unknown`. Wait a few seconds between two comments: GitHub
   refuses comments that come too fast. The owner reads the review when the owner closes
   the issue.
 
 ### 6. Decide
+
+Two lanes (owner 2026-12-23: 「請大家後續用 github 當標準版控，開發流程與 QA 基本上要走完全套」
+「正式的晚上跑，hotfix 但沒碰到資料流或是權限的可以做區域審查完後上」). Both lanes use one pull
+request, the cross review of step 5c and the identity lines.
+
+| Lane | Which ticket | Review | When |
+|---|---|---|---|
+| Full | a feature, and each change that touches the dataflow or permissions | the full development flow and the full QA | at night (`dev-night-shift`) |
+| Fast | a hotfix of existing behavior that touches neither | the diff and the tests of its area only | at once, also in the day |
+
+Claude's reading, not yet confirmed by the owner: the dataflow is the schema and
+migrations, which table a change writes, an API or a field that another module reads,
+jobs, import and export, and money amounts; permissions are login, roles, and who sees
+or does what. The changed files decide the lane, not the writer. When in doubt, use the
+full lane.
 
 - All items pass: tell the user the result. Commit only if the user asks.
 - In every repo, each ticket merges through one pull request. Nobody pushes to main: not
@@ -549,7 +565,8 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   The main session (Claude) does each step, in this order:
   1. Do the review gate of step 5b on the worktree (scope, guards, language, tests).
   2. Commit on the ticket branch, with the `Written by:` line. Push the branch.
-  3. Open the pull request. The body has: the ticket ID and `refs #<issue>`; what
+  3. Open the pull request. The body has: the ticket ID and, when the ticket is a GitHub
+     issue, `refs #<issue>`; what
      changes; who wrote it, with the model; the tests; "Review: in the comments".
      Do not write `closes`, `fixes` or `resolves` before the issue number: GitHub would
      close the issue at the merge, and only the owner closes an issue.
@@ -563,8 +580,9 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
      (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
      snapshot are commits of the same pull request.
   7. The release commits are output of the script, not written code, so they get no
-     cross review. Check them instead: `git diff --stat $BASE..HEAD` names only VERSION,
-     CHANGELOG.md, the deliveries ledger and TODOS.md. Any other file stops the merge.
+     cross review. Check them instead: `git diff --stat $BASE..HEAD` names only the files
+     that the repo's release command writes (rivendell: VERSION, CHANGELOG.md, the
+     deliveries ledger and TODOS.md). Any other file stops the merge.
   8. Push the branch and the tag, and merge the pull request at once
      (`gh pr merge --merge`). Then update the local main from origin. If main moved
      between the release and the merge and GitHub reports a conflict, stop and tell the
@@ -582,7 +600,7 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
 - (Before 2026-12-23 the merge was local and went to main by a push. The flow above
   replaces the push; the versioning rules below stay.) After the user approves the merge, do the merge flow of `spine-versioning` ("The
   merge flow for one ticket"): ticket to `review`, one new version, the release record,
-  the blueprint, generated data, then push. (2026-10-28 to 11-01: ChimesERP and TWstock
+  the blueprint, generated data, then push the ticket branch and merge through the pull request. (2026-10-28 to 11-01: ChimesERP and TWstock
   merged tickets with no new version, and the developer pages disagreed.)
 - Write the review record in the body of the merge commit, so that git keeps who
   checked the ticket and how. When the ticket merges through a PR, put the same
