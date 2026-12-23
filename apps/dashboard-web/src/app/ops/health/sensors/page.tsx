@@ -42,16 +42,21 @@ function points(d: Ok): Record<string, number> {
     if (d.memory.compressed_bytes !== null) p["mem.compressed"] = d.memory.compressed_bytes / 1024 ** 3;
     if (d.memory.swap_used_bytes !== null) p["mem.swap"] = d.memory.swap_used_bytes / 1024 ** 3;
   }
+  if (d.disk?.status === "ok") {
+    p["disk.available"] = d.disk.available_bytes / 1024 ** 3;
+    p["disk.used_pct"] = d.disk.used_percent;
+  }
   return p;
 }
 
 // Collector store key (platform/monitoring/system/history.py flatten) → tile key.
 function seriesKey(historyKey: string): string | null {
-  const memoryKeys: Record<string, string> = {
+  const capacityKeys: Record<string, string> = {
     "mem.used_gib": "mem.used", "mem.available_pct": "mem.available_pct",
     "mem.compressed_gib": "mem.compressed", "mem.swap_gib": "mem.swap",
+    "disk.available_gib": "disk.available", "disk.used_pct": "disk.used_pct",
   };
-  if (memoryKeys[historyKey]) return memoryKeys[historyKey];
+  if (capacityKeys[historyKey]) return capacityKeys[historyKey];
   if (historyKey === "cpu.total") return "cpu";
   if (historyKey === "gpu.util") return "gpu";
   const m = /^(temp|power|fan|core)\.([^.]+)$/.exec(historyKey);
@@ -169,6 +174,13 @@ function Readings({ d, series }: { d: Ok; series: Series }) {
   const mem = d.memory.status === "ok" ? d.memory : null;
   const gib = (bytes: number | null | undefined) => bytes == null ? null : bytes / 1024 ** 3;
   const memoryUnavailable = d.memory.status === "unavailable" ? d.memory.error : "—";
+  const disk = d.disk?.status === "ok" ? d.disk : null;
+  const diskUnavailable = d.disk?.status === "unavailable" ? d.disk.error : "—";
+  const diskFlags = {
+    normal: { label: "容量正常", color: "var(--status-ok)" },
+    warn: { label: "容量偏高", color: "var(--status-warn)" },
+    critical: { label: "容量危急", color: "var(--status-err)" },
+  };
   const pressureFlags: Record<string, { label: string; color: string }> = {
     normal: { label: "壓力正常", color: "var(--status-ok)" },
     warn: { label: "壓力偏高", color: "var(--status-warn)" },
@@ -201,6 +213,12 @@ function Readings({ d, series }: { d: Ok; series: Series }) {
         <Tile title="Swap 已用" value={gib(mem?.swap_used_bytes)} unit="GiB" digits={1}
           sub={mem?.swap_total_bytes != null ? `總量 ${gib(mem.swap_total_bytes)?.toFixed(1)} GiB` : mem ? "系統未回報 swap 用量" : memoryUnavailable}
           series={series["mem.swap"] ?? EMPTY} />
+        <Tile title="磁碟可用" value={gib(disk?.available_bytes)} unit="GiB" digits={1}
+          sub={disk ? `共 ${gib(disk.total_bytes)?.toFixed(1)} GiB` : diskUnavailable}
+          series={series["disk.available"] ?? EMPTY} />
+        <Tile title="磁碟使用率" value={disk?.used_percent ?? null} unit="%" digits={0}
+          sub={disk ? `已用 ${gib(disk.used_bytes)?.toFixed(1)} GiB` : diskUnavailable}
+          series={series["disk.used_pct"] ?? EMPTY} flag={disk && diskFlags[disk.level]} />
       </div>
 
       <Section title="機身溫度分布">

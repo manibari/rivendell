@@ -30,6 +30,19 @@ class SensorsTest(unittest.TestCase):
         with patch.object(sensors, "read_raw", return_value=raw):
             return sensors.snapshot()
 
+    def test_disk_failure_is_isolated(self) -> None:
+        with patch.object(sensors.disk, "_cache", None), patch.object(sensors.disk, "_cache_until", 0), \
+             patch.object(sensors.disk.os, "statvfs", side_effect=OSError):
+            result = self.snap()
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["disk"]["status"], "unavailable")
+        self.assertTrue(result["disk"]["error"])
+        self.assertIn("memory", result)
+        self.assertTrue(result["temperatures"]["groups"])
+
+    def test_disk_reading(self) -> None:
+        self.assertEqual(self.snap()["disk"]["status"], "ok")
+
     def test_temperature_groups_and_placeholders(self) -> None:
         temps = self.snap()["temperatures"]
         groups = {g["id"]: g for g in temps["groups"]}
