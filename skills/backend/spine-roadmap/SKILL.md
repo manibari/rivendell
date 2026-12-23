@@ -242,6 +242,36 @@ ticket and closed. The differences from the rules:
 - The repo is public: no customer name, key or customer amount in a ticket.
 - Each ticket merges through one pull request with a cross review; nobody pushes to main
   (`agent-code-dispatch`, steps 5c and 6).
+- One metadata set for each issue, complete and in agreement (owner 2026-12-23, on
+  ChimesERP: 「issue 的寫法沒有統一」「這個沒做好我沒辦法管理」「這還不夠 critical 嗎」). The
+  owner filters and sorts by these values; an issue with a gap is out of sight.
+
+  | Part | Rule |
+  |---|---|
+  | Title | `<ID> [<area>] <verb> ...` in the repo's language; areas in one fixed order (`FE+BE`, not `BE+FE`) |
+  | Type | each issue has one: Bug, Feature or Task |
+  | Labels | one value for each key the repo uses: status, priority, effort, source, module |
+  | Fields | Priority and Effort hold the same value as the labels (`P0` Urgent, `P1` High, `P2` Medium; `S` Low, `M` Medium, `L` High) |
+  | Body | the sections of the repo's issue form, with the same names and heading level |
+  | Unknown | write it as unknown (`來源：未記錄`); do not leave the key out, and do not guess |
+
+  - A value that is in two places (a label and a field) has one source. A tool writes
+    the other. Two hand-kept copies drift.
+  - A default is not a decision. When a tool fills priority Medium for a ticket that
+    nobody ranked, say so in the report; the list then looks sorted and is not.
+  - A mechanical check is the gate, not this text: `sk tickets check` lists each issue
+    with a gap and fails when there is one. It runs each night for the repos in its list
+    and after each bulk change. (RIV-052.)
+  - Before a bulk move of tickets to GitHub: agree the form first, put the issue forms
+    on the default branch, convert through one function, and run the check on the result
+    before the owner looks. (2026-12-23, ChimesERP: about 950 tickets moved in one hour
+    while the issue forms were still on a branch. Result: 288 body layouts, 147 titles
+    with no area, 86 English titles, 564 open issues with no priority label.)
+  - A bulk rewrite of issue text reads each issue again just before it writes, keeps a
+    copy of the old text, checks that no line is lost, and starts with 20 issues that a
+    person looks at. Match headings by their start, not by the whole line. (Same day:
+    a rewrite by Claude did not know the heading 「規格說明（第一步：…）」 and moved its
+    text under another section; 2 of 134 issues, restored from the copy.)
 - Why: 19 of 47 tickets waited for acceptance, and nothing showed the queue (rule 7).
   GitHub shows it, sends a notice, and the owner can accept on the phone.
 - Reference: rivendell `scripts/tickets.py`, `scripts/release.py`,
