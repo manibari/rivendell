@@ -217,8 +217,16 @@ ticket SoT.
 
 Owner decision (2026-10-15): the tracker stays the SoT. The other channels feed it or read from it; they do not hold status.
 
-Exception, the GitHub tier (owner 2026-12-23, rivendell only: 「GitHub issue 當唯一來源」).
-The tracker is the repo's GitHub issues, so rule 3 still holds: one writable place.
+Exception for rivendell only (owner 2026-12-23: 「GitHub issue 當唯一來源」). The tracker of
+rivendell is its GitHub issues. This is not a third tier for other repos; another repo
+moves only when its owner says so. In rivendell the table above and items 1 and 2 below
+do not apply: a roadmap item is an issue. The differences from the rules:
+
+- Rule 3: the spec (title, detail) and the status are both in the issue. There is still
+  one writable place.
+- Rule 4: the owner's close of the issue is the acceptance. The nightly step then copies
+  the close date to `verified_on` of the delivery; that copy is a record, not a second
+  acceptance.
 
 - One issue for each ticket. The title starts with the fixed ID (`RIV-049 SLUG: title`).
   Commits and deliveries cite the ID, not the issue number.
@@ -230,14 +238,12 @@ The tracker is the repo's GitHub issues, so rule 3 still holds: one writable pla
   tools stop; they do not use the snapshot as the source.
 - The deliveries ledger stays in Git. A nightly step copies the close date to `verified_on`.
 - The repo is public: no customer name, key or customer amount in a ticket.
-- Each ticket merges through one pull request with a cross review (`agent-code-dispatch`,
-  steps 5c and 6).
+- Each ticket merges through one pull request with a cross review; nobody pushes to main
+  (`agent-code-dispatch`, steps 5c and 6).
 - Why: 19 of 47 tickets waited for acceptance, and nothing showed the queue (rule 7).
   GitHub shows it, sends a notice, and the owner can accept on the phone.
 - Reference: rivendell `scripts/tickets.py`, `scripts/release.py`,
   `docs/design/2026-12-23-tickets-on-github-sd.md` (RIV-049, RIV-050).
-- Choose this tier for a repo that has no admin portal and whose owner accepts on GitHub.
-  A product with a platform-admin surface keeps the full tier.
 
 | Channel | Answers | Do not use it for |
 |---|---|---|

@@ -508,10 +508,13 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   that codex wrote.
 - The writer is named with its model: in the commit message (`Written by: codex
   (gpt-6.3-astra, reasoning medium)`) and in the pull request ("Who wrote it"). Take the
-  model from the run record (`summary.json`, `~/.codex/config.toml`, the `-m` option),
-  not from memory and not from a rule file. For codex, the run log prints `model:` and
-  `reasoning effort:`. For claude, it is the model of the session (for example
-  `claude-fable-5-2`). (2026-12-23, rivendell RIV-049: Claude wrote "codex (gpt-6-sol)" in
+  model from what the run printed, not from memory and not from a rule file. A config
+  file and a `-m` option say which model was asked for; the run log says which model
+  ran. For codex, the log of the run starts with `model:` and `reasoning effort:`
+  (`stderr.log` or `events.jsonl` in the run directory). For claude, it is the model of
+  the session (for example `claude-fable-5-2`). Give the reviewer the path of the run
+  record in its question. When no record of the run exists, write `model unknown` for
+  the writer and say which record was missing. (2026-12-23, rivendell RIV-049: Claude wrote "codex (gpt-6-sol)" in
   a commit, a pull request and three reports, from the rule in the global CLAUDE.md. The
   run log and `~/.codex/config.toml` said `gpt-6.3-astra`.)
 - The reviewer starts its review with one line: `Reviewer: <executor> (<model>,
@@ -524,25 +527,37 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   name stops the review: ask the owner.
 - The review ends with `Verdict: pass` or `Verdict: changes needed` and the list of
   required changes. Claude confirms or rejects each one, as in step 5a.
-- Post the review, with the reviewer line and the verdict, as a comment on the pull
-  request and as a comment on the ticket's issue. The owner reads it when the owner
-  closes the issue.
+- The main session posts the review; a read-only reviewer cannot. Post the full text,
+  with the reviewer line and the verdict, as a comment on the pull request
+  (`gh pr comment <n> --body-file <file>`) and as a comment on the ticket's issue
+  (`gh issue comment <n> --body-file <file>`). Add the model from the run log when the
+  reviewer wrote `model unknown`. Wait a few seconds between two comments: GitHub
+  refuses comments that come too fast. The owner reads the review when the owner closes
+  the issue.
 
 ### 6. Decide
 
 - All items pass: tell the user the result. Commit only if the user asks.
 - In a repo whose tickets are GitHub issues (rivendell since 2026-12-23), each ticket
-  merges through one pull request. Nobody pushes a ticket's commits to main. Owner:
-  「每張票走一個 PR，連到它的 issue，不再直接推 main」.
-  1. Push the ticket branch and open the pull request. The body has: the ticket ID and
-     `refs #<issue>`; what changes; who wrote it, with the model; the review; the tests.
+  merges through one pull request. Nobody pushes to main: not a ticket's commits, not a
+  release commit, not a snapshot. Owner: 「每張票走一個 PR，連到它的 issue，不再直接推 main」.
+  The main session (Claude) does each step, in this order:
+  1. Do the review gate of step 5b on the worktree (scope, guards, language, tests).
+  2. Commit on the ticket branch, with the `Written by:` line. Push the branch.
+  3. Open the pull request. The body has: the ticket ID and `refs #<issue>`; what
+     changes; who wrote it, with the model; the tests; "Review: in the comments".
      Do not write `closes`, `fixes` or `resolves` before the issue number: GitHub would
      close the issue at the merge, and only the owner closes an issue.
-  2. Do the review gate and the cross review. Post the results (step 5c).
-  3. Merge the pull request on GitHub (`gh pr merge --merge`) after `Verdict: pass` and
-     the owner's OK for the merge.
-  4. Then do the release on main. The release commit, its tag and the ticket snapshot
-     commit are the only commits that go to main with no pull request.
+  4. Run the cross review of step 5c on the pushed branch. Post it (step 5c, last item).
+  5. `Verdict: changes needed`: fix, commit, push, and run the cross review again on the
+     new commits. The reviewer of a fix is not the writer of that fix.
+  6. After `Verdict: pass` and the owner's OK for the merge: run the release on the
+     ticket branch (`scripts/release.py`), so the version, the changelog, the delivery
+     and the ticket snapshot are commits of the same pull request. Push the branch and
+     the tag. When main moved and VERSION conflicts, merge main into the branch and run
+     the release again.
+  7. Merge the pull request on GitHub (`gh pr merge --merge`). Then update the local
+     main from origin.
 - A small defect: fix it yourself and say what you fixed.
 - A larger defect: give the same executor one fix round with a new brief that
   lists the findings. If the second round fails too, stop and ask the user
