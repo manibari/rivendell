@@ -64,6 +64,7 @@ class HookTests(unittest.TestCase):
             "caffeinate -i git push origin main",
             "timeout 30 git push origin main", "timeout -s TERM 30 git push origin main",
             "timeout -k 5 30 git push origin main", "caffeinate -t 60 git push origin main",
+            "/usr/bin/time --output timing.log git push origin main", "time -f %e git push origin main",
             "cat <<'END DOC'\ntext\nEND DOC\ngit push origin main", "nohup git push origin main", "time git push origin main",
             "git push origin `echo main`", "cat <<'END-DOC'\ntext\nEND-DOC\ngit push origin main",
         ):
@@ -81,7 +82,7 @@ class HookTests(unittest.TestCase):
             'echo "git push origin main"',
             "cat <<'END-DOC'\ngit push origin main\nEND-DOC", "cat <<'END DOC'\ngit push origin main\nEND DOC",
             'cat <<"END DOC"\ngit push origin main\nEND DOC', 'git push origin "$SHA:refs/heads/main-fix"',
-            "timeout -s TERM 30 echo git push origin main", "time echo git push origin main",
+            "timeout -s TERM 30 echo git push origin main", "time --output t.log echo git push origin main", "time echo git push origin main",
             "timeout 5 echo git push origin main", "nohup echo git push origin main",
             "caffeinate -i echo git push origin main", 'git push origin "$SHA:refs/heads/topic"',
             "cat > note.md <<'EOF'\nrun this later:\ngit push origin main\nEOF",
