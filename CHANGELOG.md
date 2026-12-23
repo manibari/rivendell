@@ -27,6 +27,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.9.0 — 每張票一個 PR、互審並報上身分；全套線與快線 — 2026-12-23
+
+- RIV-050 PR-CROSS-REVIEW: each ticket merges through one pull request with a cross review; no direct push to main (caec0a1)
+
 ## 0.8.0 — 票改由 GitHub issues 管理 — 2026-12-23
 
 - RIV-049 TICKETS-ON-GITHUB: GitHub issues are the source of the tickets; TODOS.md becomes a snapshot (88f645d)
