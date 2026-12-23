@@ -545,13 +545,20 @@ request, the cross review of step 5c and the identity lines.
 | Lane | Which ticket | Review | When |
 |---|---|---|---|
 | Full | a feature, and each change that touches the dataflow or permissions | the full development flow and the full QA | at night (`dev-night-shift`) |
-| Fast | a hotfix of existing behavior that touches neither | the diff and the tests of its area only | at once, also in the day |
+| Fast | a hotfix that touches neither | a review of its own area (「區域審查」), then it can go | not tied to the night |
 
-Claude's reading, not yet confirmed by the owner: the dataflow is the schema and
-migrations, which table a change writes, an API or a field that another module reads,
-jobs, import and export, and money amounts; permissions are login, roles, and who sees
-or does what. The changed files decide the lane, not the writer. When in doubt, use the
-full lane.
+Claude's reading, not yet confirmed by the owner:
+
+- A review of its own area means: the review gate of step 5b stays in full (scope, guards,
+  language, tests, claims, changed expectations), and the tests are those of the changed
+  area. What the fast lane leaves out is the earlier stages (requirement, design, mockup),
+  the full QA run, and the wait for the night.
+- The fast lane can merge in the day.
+- The dataflow is the schema and migrations, which table a change writes, an API or a
+  field that another module reads,
+  jobs, import and export, and money amounts; permissions are login, roles, and who
+  sees or does what.
+- The changed files decide the lane, not the writer. When in doubt, use the full lane.
 
 - All items pass: tell the user the result. Commit only if the user asks.
 - In every repo, each ticket merges through one pull request. Nobody pushes to main: not
