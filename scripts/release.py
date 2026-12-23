@@ -8,11 +8,16 @@ import re
 import subprocess
 import sys
 
+if __package__:
+    from . import tickets
+else:
+    import tickets
+
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("VERSION", "CHANGELOG.md", "TODOS.md", "docs/development/deliveries.md")
+FILES = ("VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
 SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
-TICKET = re.compile(r"RIV-\d{3}")
+TICKET = re.compile(r"RIV-\d{3,}")
 
 
 def git(*args):
@@ -22,26 +27,9 @@ def git(*args):
     return result.stdout.strip()
 
 
-def ticket_line(text, ticket):
-    matches = [line for line in text.splitlines() if re.match(
-        rf"^- \[[ x~r-]\] \*\*{re.escape(ticket)} .+?\*\*", line
-    )]
-    if len(matches) != 1:
-        raise ValueError(f"{ticket} must appear on exactly one TODOS.md ticket line")
-    line = matches[0]
-    title = re.search(rf"\*\*{re.escape(ticket)} (.+?)\*\*", line).group(1)
-    version = re.search(r"; version: ([^;\n]+)", line)
-    if version is None:
-        raise ValueError(f"{ticket} has no version field")
-    if version.group(1) != "-":
-        raise ValueError(f"{ticket} already has version {version.group(1)}")
-    return line, title
-
-
-def ticket_hash(line, ticket):
-    # The TODOS.md note "commit <hash>" names the ticket's commit. Without it, use
-    # the newest commit whose subject has the ID. A body can mention any ticket.
-    note = re.search(r"; commit ([0-9a-f]{7,40})\b", line)
+def ticket_hash(text, ticket):
+    # Prefer a commit in the issue note over a subject match.
+    note = re.search(r"(?:^|; )commit ([0-9a-f]{7,40})\b", text, re.M)
     if note:
         return note.group(1)[:7]
     for row in git("log", "--format=%h %s", "HEAD").splitlines():
@@ -54,7 +42,7 @@ def ticket_hash(line, ticket):
 def prepare(args):
     if len(set(args.ticket)) != len(args.ticket):
         raise ValueError("Duplicate ticket ID")
-    staged = git("diff", "--cached", "--name-only", "--", *FILES)
+    staged = git("diff", "--cached", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
         raise ValueError(f"Release files have staged changes: {staged.replace(chr(10), ', ')}")
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
@@ -67,16 +55,17 @@ def prepare(args):
                       cwd=ROOT).returncode == 0:
         raise ValueError(f"Tag v{version} already exists")
 
-    todos = old["TODOS.md"]
+    rows = tickets.read_tickets()
+    selected = [tickets.lookup(rows, key) for key in args.ticket]
     bullets = []
-    for ticket in args.ticket:
-        line, title = ticket_line(todos, ticket)
-        replacement = line.replace("; version: -;", f"; version: {version};", 1)
-        if replacement == line:
-            raise ValueError(f"Version replacement did not match {ticket}")
-        todos = todos.replace(line, replacement, 1)
-        short_hash = ticket_hash(line, ticket)
-        bullets.append(f"- {ticket} {title}" + (f" ({short_hash})" if short_hash else ""))
+    for row in selected:
+        ticket = row["id"]
+        if row["status"] not in tickets.ACTIVE:
+            raise ValueError(f"{ticket} is closed")
+        if row["version"] != "-":
+            raise ValueError(f"{ticket} already has version {row['version']}")
+        short_hash = ticket_hash(row["note"], ticket)
+        bullets.append("- " + tickets.heading(row) + (f" ({short_hash})" if short_hash else ""))
 
     changelog = old["CHANGELOG.md"]
     match = re.search(r"(?m)^## Unreleased\s*$", changelog)
@@ -94,20 +83,20 @@ def prepare(args):
     delivery = {
         "id": f"{args.ticket[0].lower()}-{today[5:7]}{today[8:10]}",
         "title": args.title, "version": version, "delivered_on": today,
-        "verified_on": None, "work_ids": args.ticket, "sources": ["TODOS.md"],
+        "verified_on": None, "work_ids": args.ticket, "sources": [row["url"] for row in selected],
         "deployments": ([{"environment": "local-development", "deployed_on": today,
                          "evidence": args.deployed}] if args.deployed else []),
         "release": {"previous_version": previous,
                     "kind": "minor" if args.kind == "feature" else "patch",
-                    "requirement_source": f"TODOS.md#{args.ticket[0]}"},
+                    "requirement_source": selected[0]["url"]},
     }
     block = "```json\n" + json.dumps(delivery, ensure_ascii=False, indent=2) + "\n```"
     deliveries = old["docs/development/deliveries.md"].rstrip() + "\n\n" + block + "\n"
     new = {"VERSION": version + "\n", "CHANGELOG.md": changelog,
-           "TODOS.md": todos, "docs/development/deliveries.md": deliveries}
+           "docs/development/deliveries.md": deliveries}
     if any(new[name] == old[name] for name in FILES):
         raise ValueError("A release file did not change")
-    return version, section, block, old, new
+    return version, section, block, old, new, selected
 
 
 def main():
@@ -119,7 +108,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        version, section, block, old, new = prepare(args)
+        version, section, block, old, new, selected = prepare(args)
         if args.dry_run:
             print(version, section, block, sep="\n\n")
             return 0
@@ -134,8 +123,30 @@ def main():
             raise
         git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
         git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}")
+        # From here the release commit and the tag exist. Each failure below gives
+        # the recovery commands and exit 3; the release must not run again.
+        commit = f"v{version}"  # the tag names the commit if the lookup below fails
+        try:
+            commit = git("rev-parse", "--short", "HEAD")
+            for row in selected:
+                tickets.released(row, version, commit)
+            tickets.export()
+            if git("status", "--porcelain", "--", "TODOS.md"):
+                git("commit", "--only", "-m", f"docs: ticket snapshot after {version}", "--", "TODOS.md")
+        except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
+            ids = " ".join(row["id"] for row in selected)
+            print(f"版本 {version} 已建立，但後續步驟失敗：{exc} / "
+                  f"Release {version} exists, but a later step failed: {exc}\n"
+                  f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
+                  f"python3 scripts/tickets.py mark-released RIV-NNN {version} {commit}\n"
+                  f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {version}' -- TODOS.md",
+                  file=sys.stderr)
+            return 3
         print(f"已建立版本 {version} / Created release {version}")
         return 0
+    except tickets.TicketsUnreadable as exc:
+        print(f"無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
+        return 2
     except (OSError, ValueError) as exc:
         print(f"拒絕發布：{exc} / Release refused: {exc}", file=sys.stderr)
         return 1

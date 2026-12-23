@@ -26,6 +26,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.8.0 — 票改由 GitHub issues 管理 — 2026-12-23
+
+- RIV-049 TICKETS-ON-GITHUB: GitHub issues are the source of the tickets; TODOS.md becomes a snapshot (88f645d)
+
 ## 0.7.0 — 系統監控頁顯示磁碟可用空間和使用率 — 2026-12-23
 
 - RIV-047 SENSORS-DISK: the 系統監控 page shows the free space and the used percentage of the data volume (0c8d56b)
