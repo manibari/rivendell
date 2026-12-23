@@ -217,6 +217,36 @@ ticket SoT.
 
 Owner decision (2026-10-15): the tracker stays the SoT. The other channels feed it or read from it; they do not hold status.
 
+Exception for rivendell only (owner 2026-12-23: 「GitHub issue 當唯一來源」). The tracker of
+rivendell is its GitHub issues. This is not a third tier for other repos; another repo
+moves only when its owner says so. In rivendell the table below and the numbered items
+after it do not apply: a roadmap item is an issue, and an issue is not converted to a
+ticket and closed. The differences from the rules:
+
+- Rule 3: the spec (title, detail) and the status are both in the issue. There is still
+  one writable place.
+- Rule 4: the owner's close of the issue is the acceptance. The nightly step then copies
+  the close date to `verified_on` of the delivery; that copy is a record, not a second
+  acceptance.
+
+- One issue for each ticket. The title starts with the fixed ID (`RIV-049 SLUG: title`).
+  Commits and deliveries cite the ID, not the issue number.
+- Status: an open issue is open; the labels `status:in-progress` and `status:review`;
+  closed as completed is done; closed as not planned is dropped.
+- The owner accepts a ticket by closing its issue. No tool and no agent closes an issue
+  as completed. A pull request refers to the issue (`refs #57`) and never closes it.
+- `TODOS.md` is a snapshot that only the export writes (`scripts/tickets.py export`;
+  `scripts/release.py` calls it and does not edit the file, since RIV-049). When GitHub cannot be read, the
+  tools stop; they do not use the snapshot as the source.
+- The deliveries ledger stays in Git. A nightly step copies the close date to `verified_on`.
+- The repo is public: no customer name, key or customer amount in a ticket.
+- Each ticket merges through one pull request with a cross review; nobody pushes to main
+  (`agent-code-dispatch`, steps 5c and 6).
+- Why: 19 of 47 tickets waited for acceptance, and nothing showed the queue (rule 7).
+  GitHub shows it, sends a notice, and the owner can accept on the phone.
+- Reference: rivendell `scripts/tickets.py`, `scripts/release.py`,
+  `docs/design/2026-12-23-tickets-on-github-sd.md` (RIV-049, RIV-050).
+
 | Channel | Answers | Do not use it for |
 |---|---|---|
 | GitHub issue | "Someone outside reported this. Do we do it?" | Roadmap items, status, acceptance |
