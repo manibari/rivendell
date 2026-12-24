@@ -28,6 +28,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.10.0 — 直接推 main 會被擋下；sk pr 開 PR、跑互審、貼留言 — 2026-12-24
+
+- RIV-051 PR-RULE-GATE: a check refuses a direct push of ticket commits to main, and a command opens the pull request and posts the cross review (b232a44)
+
 ## 0.9.0 — 每張票一個 PR、互審並報上身分；全套線與快線 — 2026-12-23
 
 - RIV-050 PR-CROSS-REVIEW: each ticket merges through one pull request with a cross review; no direct push to main (caec0a1)
