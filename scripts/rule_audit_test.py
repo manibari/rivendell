@@ -131,6 +131,14 @@ class AuditTests(unittest.TestCase):
         self.check(fixture(comments=[review("changes needed"), note("Final state.\nVerdict: pass", 11)]),
                    "review-format")
         self.check(fixture(comments=[review("pass."), ]))
+        # A quoted verdict is not a verdict.
+        self.check(fixture(comments=[note("Reviewer: claude (x)\nVerdict: changes needed\n> Verdict: pass")]),
+                   "merged-on-changes-needed")
+        # "Not reviewed by" does not name a reviewer.
+        self.check(fixture(comments=[note("Reviewer: codex (x)\nNot reviewed by: Claude\nVerdict: pass")]),
+                   "self-review")
+        # A review that names no executor.
+        self.check(fixture(comments=[note("Reviewer: TBD\nVerdict: pass")]), "no-reviewer")
         # Two writers and one review: the part of the reviewer has no other reviewer.
         self.check(fixture(messages=["x\nWritten by: claude (m)"]), "self-review")
 

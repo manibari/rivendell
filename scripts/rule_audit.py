@@ -51,7 +51,7 @@ def writers(text):
                 yield match[1].lower()
 
 
-REVIEWER = re.compile(r"review(?:er|ed by)\b\W{0,4}" + EXECUTOR, re.I)
+REVIEWER = re.compile(r"(?<!not )(?<!no )\breview(?:er|ed by)\b\W{0,4}" + EXECUTOR, re.I)
 
 
 def review_codes(comments, merged, authors):
@@ -62,7 +62,8 @@ def review_codes(comments, merged, authors):
     for comment in comments:
         body = comment["body"] or ""
         # A review is a comment with a verdict line. A list mark before it is fine.
-        verdicts = [line.strip().lstrip("-*> ").strip() for line in body.splitlines()]
+        # A quoted line (">") repeats another text and is not a verdict.
+        verdicts = [line.strip().lstrip("-* ").strip() for line in body.splitlines()]
         verdicts = [line for line in verdicts if line.startswith("Verdict:")]
         if not verdicts:
             continue
@@ -82,6 +83,9 @@ def review_codes(comments, merged, authors):
     else:
         if loose:
             yield "review-format"
+        if not reviewers:
+            # No review names one of the executors, so nobody can check who reviewed.
+            yield "no-reviewer"
         # Each writer needs a reviewer that is not that writer.
         if reviewers and any(not reviewers - {author} for author in authors):
             yield "self-review"
