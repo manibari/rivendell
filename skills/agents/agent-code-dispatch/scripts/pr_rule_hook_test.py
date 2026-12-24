@@ -82,9 +82,22 @@ class HookTests(unittest.TestCase):
                         'pushd /tmp && pushd / && popd && popd && cd "test repo" && git push',
                         'cd "test repo/.." && git -C "test repo" push origin main',
                         'cd "test repo" && pushd /tmp && pushd && git push origin main',
-                        'cd "test repo"; cd missing-dir; git push origin main'):
+                        ):
             with self.subTest(command=command):
                 self.deny(command, self.root)
+        # A directory that is not there yet: the repo is unknown, so a push that can
+        # reach the default branch is denied, and a push of a named branch is not.
+        for command in ('cd "test repo"; cd missing-dir; git push origin main',
+                        "git clone URL new-repo && cd new-repo && git commit -m x && git push origin main",
+                        "git clone URL new-repo && cd new-repo && git push"):
+            with self.subTest(command=command):
+                out = json.loads(self.invoke(command, self.root))["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("sk pr open", out["permissionDecisionReason"])
+        for command in ("git clone URL new-repo && cd new-repo && git push -u origin topic",
+                        "(cd missing-dir && git push origin main); ls",):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, self.root).strip() == "", command.startswith("git clone"))
         # The directory of a subshell ends with it: these pushes run where there is no repo.
         for command in ('(cd "test repo" && git status) && git push origin main',
                         'pushd "test repo" && popd && git push origin main',
