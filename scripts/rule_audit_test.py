@@ -117,10 +117,28 @@ class AuditTests(unittest.TestCase):
         self.check(fixture(body, [review(), review(executor="codex")],
                            ["Written by: codex (m)"]))
 
+    def test_other_layout(self):
+        def note(text, hour=10):
+            return {"body": text, "created_at": f"2026-12-23T{hour}:00:00Z"}
+        # The reviewer is in the text, with a list mark or "Reviewed by:".
+        for text in ("## Review\n- Reviewer: Claude Fable 5.2 (claude-fable-5-2). Read the diff.\nVerdict: pass",
+                     "Written by: codex (m). Reviewed by: claude read-only (m).\n- Verdict: pass"):
+            self.check(fixture(comments=[note(text)]), "review-format")
+        # The same layout by the writer is also a self review.
+        self.check(fixture(comments=[note("Reviewed by: codex (m)\nVerdict: pass")]),
+                   "review-format", "self-review")
+        # A later comment with only the final verdict decides.
+        self.check(fixture(comments=[review("changes needed"), note("Final state.\nVerdict: pass", 11)]),
+                   "review-format")
+        self.check(fixture(comments=[review("pass."), ]))
+        # Two writers and one review: the part of the reviewer has no other reviewer.
+        self.check(fixture(messages=["x\nWritten by: claude (m)"]), "self-review")
+
     def test_timing(self):
         self.check(fixture(comments=[]), "no-review")
         parts = [dict(review(), body=line) for line in ("Reviewer: claude", "Verdict: pass")]
-        self.check(fixture(comments=parts), "no-review")
+        # A verdict with no "Reviewer:" line is a review in another layout, not no review.
+        self.check(fixture(comments=parts), "review-format")
         self.check(fixture(comments=[review(hour=13)]), "review-after-merge")
         self.check(fixture(comments=[review(), review("changes needed", hour=13)]))
 

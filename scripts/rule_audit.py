@@ -51,32 +51,41 @@ def writers(text):
                 yield match[1].lower()
 
 
+REVIEWER = re.compile(r"review(?:er|ed by)\b\W{0,4}" + EXECUTOR, re.I)
+
+
 def review_codes(comments, merged, authors):
     last = None
     first = None
-    self_review = False
+    reviewers = set()
+    loose = False
     for comment in comments:
-        lines = (comment["body"] or "").splitlines()
-        reviewers = [line for line in lines if line.startswith("Reviewer:")]
-        verdicts = [line for line in lines if line.startswith("Verdict:")]
-        if not reviewers or not verdicts:
+        body = comment["body"] or ""
+        # A review is a comment with a verdict line. A list mark before it is fine.
+        verdicts = [line.strip().lstrip("-*> ").strip() for line in body.splitlines()]
+        verdicts = [line for line in verdicts if line.startswith("Verdict:")]
+        if not verdicts:
             continue
         created = timestamp(comment["created_at"])
         if first is None:
             first = created
         if created >= merged:
             continue
-        for line in reviewers:
-            match = re.match(r"Reviewer:\s*" + EXECUTOR, line, re.I)
-            if match and authors == {match[1].lower()}:
-                self_review = True
-        last = verdicts[-1].strip()
+        # Find the reviewer anywhere in the text, so that a review in another
+        # layout is not reported as no review. The layout is its own finding.
+        reviewers.update(name.lower() for name in REVIEWER.findall(body))
+        if not any(line.startswith("Reviewer:") for line in body.splitlines()):
+            loose = True
+        last = verdicts[-1]
     if last is None:
         yield "review-after-merge" if first and first > merged else "no-review"
     else:
-        if self_review:
+        if loose:
+            yield "review-format"
+        # Each writer needs a reviewer that is not that writer.
+        if reviewers and any(not reviewers - {author} for author in authors):
             yield "self-review"
-        if last != "Verdict: pass":
+        if not re.fullmatch(r"Verdict:\s*pass\.?", last.rstrip("* "), re.I):
             yield "merged-on-changes-needed"
 
 
