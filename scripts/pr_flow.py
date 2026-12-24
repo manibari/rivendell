@@ -1,6 +1,7 @@
 """Open a ticket PR, run a cross review, and publish the review."""
 
 import argparse
+from datetime import datetime
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,169 @@ if __package__:
     from . import tickets
 else:
     import tickets
+
+
+CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(?:[\w.-]+/[\w.-]+)?#\d+", re.I)
+EXECUTORS = {"codex", "gemini", "claude", "qwen"}
+REQUIRED = {"scope", "guards", "tests", "claims", "possible bugs"}
+
+
+EVIDENCE = re.compile(r"(?<!\S)\S*[/.]\S*:\d|`\s*[^\s`][^`]*`|[\w-]+\.\w+\b")
+
+
+def parse_form(text, *, acceptance=False, legacy=False):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    role, end, negative = (("Acceptor", "Acceptance", "fail") if acceptance
+                           else ("Reviewer", "Verdict", "changes needed"))
+    if (len(lines) < 2 or not lines[0].startswith(role + ":")
+            or lines[-1] not in (end + ": pass", end + ": " + negative)):
+        raise ValueError(f"缺少身分或結論 / Expected {role} and {end}")
+    if legacy and not any(re.match(r"^-\s*\[", line) for line in lines[1:-1]):
+        if not lines[0].split(":", 1)[1].strip():
+            raise ValueError("缺少審查者 / Missing reviewer")
+        print("警告：舊審查無列點，無法合併 / Warning: legacy review cannot authorize merge",
+              file=sys.stderr)
+        return
+    identity = re.fullmatch(role + r": (\w+) \((.+)\)", lines[0])
+    if not identity or not identity[2].strip() or identity[1].lower() not in EXECUTORS:
+        raise ValueError("執行者或模型無效 / Invalid executor or model")
+    items = set()
+    passed = lines[-1] == end + ": pass"
+    for line in lines[1:-1]:
+        match = re.fullmatch(r"- \[(pass|fail)\] (.+?) —( .*|)", line)
+        if not match or not match[2].strip():
+            raise ValueError("列點格式錯誤或缺少證據 / Invalid item or missing evidence")
+        item = match[2].strip()
+        if item.lower() in items:
+            raise ValueError(f"重複項目 {item} / Duplicate item {item}")
+        if not EVIDENCE.search(match[3]):
+            raise ValueError(f"項目 {item} 缺少有效證據 / Invalid evidence for item {item}")
+        if passed and match[1] != "pass":
+            raise ValueError("有未通過項目 / Failed item in passing form")
+        items.add(item.lower())
+    if not items or (not acceptance and not REQUIRED.issubset(items)):
+        raise ValueError("缺少必要列點 / Missing required items")
+    return identity[1].lower(), passed, len(items)
+
+
+def writer_names(value):
+    # Model descriptions can contain commas and executor names.
+    value = re.sub(r"\([^()]*\)", "", value.strip().lstrip("-* "))
+    value = re.sub(r"^(?:Written by|Changed in review by):", "", value, flags=re.I)
+    value = re.split(r"[.:]", value, maxsplit=1)[0]
+    names = set()
+    for part in re.split(r"[,，、;&+/]|\band\b", value.lower()):
+        word = re.match(r"\s*(\w+)\b", part)
+        if not word or word[1] not in EXECUTORS:
+            raise ValueError("無法辨識作者 / Unknown writer")
+        names.add(word[1])
+    return names
+
+
+def pages(path):
+    result = tickets.gh_json(["api", path, "--paginate", "--slurp"])
+    if not isinstance(result, list):
+        raise tickets.TicketsUnreadable()
+    for page in result:
+        yield from page if isinstance(page, list) else [page]
+
+
+def pull(number, ticket, merging=False):
+    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid"])
+    body = pr["body"] or ""
+    if not re.fullmatch(r"RIV-\d+", ticket) or not re.search(
+            rf"^Ticket:[ \t]+{ticket}(?:, refs #\d+\.)?[ \t]*\r?$", body, re.M):
+        raise ValueError("PR 未指明此票 / PR does not name this ticket")
+    if merging and (pr["state"] != "OPEN" or CLOSING.search(body)):
+        raise ValueError("PR 未開啟或有關票關鍵字 / PR not open or contains closing keyword")
+    return pr
+
+
+def writers(number, pr):
+    names = set()
+    section = False
+    for line in pr["body"].splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            section = line.lower() == "## who wrote it"
+        elif section and line:
+            names.update(writer_names(line))
+    commits = list(pages(f"repos/{{owner}}/{{repo}}/pulls/{number}/commits"))
+    if not commits or commits[-1]["sha"] != pr["headRefOid"]:
+        raise ValueError("提交不完整 / Missing or outdated PR commits")
+    for entry in commits:
+        for value in re.findall(r"^[ \t]*(?:Written by|Changed in review by):([^\n]*)",
+                                entry["commit"]["message"], re.M | re.I):
+            names.update(writer_names(value))
+    if not names:
+        raise ValueError("缺少作者 / Missing writers")
+    return names, [entry["commit"] for entry in commits]
+
+
+def timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def merge_checks(args, report):
+    number = str(args.pr)
+    pr = pull(number, args.ticket, merging=True)
+    report("PR 與票號通過 / PR and ticket passed")
+    names, commits = writers(number, pr)
+    report("作者已確認 / Writers identified")
+    latest = {}
+    for comment in pages(f"{tickets.ISSUES}/{number}/comments"):
+        body = (comment["body"] or "").strip()
+        match = re.match(r"Reviewer:\s*(\w+)", body, re.I)
+        if not match:
+            continue
+        reviewer = match[1].lower()
+        if reviewer not in EXECUTORS or not names - {reviewer}:
+            continue
+        when = timestamp(comment["created_at"])
+        if reviewer not in latest or when >= latest[reviewer][0]:
+            latest[reviewer] = when, body
+    # A single writer cannot review itself. Two writers require two reviewers.
+    if len(latest) < min(2, len(names)):
+        raise ValueError("缺少交叉審查 / Missing independent cross review")
+    report("交叉審查人數通過 / Independent reviewers confirmed")
+    for _, body in latest.values():
+        if not parse_form(body)[1]:
+            raise ValueError("審查要求修改 / Review requests changes")
+    report("列點全數通過 / All review items passed")
+    dates = [timestamp(c["committer"]["date"]) for c in commits
+             if not re.match(r"^(release: |docs: ticket snapshot after )", c["message"])]
+    if dates and min(when for when, _ in latest.values()) <= max(dates):
+        raise ValueError("審查已過期 / Review predates or matches latest commit")
+    report("審查時間通過 / Reviews are current")
+    return pr["headRefOid"]
+
+
+def merge(args):
+    step = 1
+
+    def report(message):
+        nonlocal step
+        if args.dry_run:
+            print(f"{step}. {message}")
+        step += 1
+
+    try:
+        head = merge_checks(args, report)
+    except (ValueError, tickets.TicketsUnreadable):
+        if args.dry_run:
+            report("未通過 / Failed")
+            while step <= 5:
+                report("未檢查 / Skipped")
+        raise
+    if args.dry_run:
+        return
+    number = str(args.pr)
+    if gh("pr", "merge", number, "--merge", "--match-head-commit", head).returncode:
+        raise ValueError("合併失敗 / Merge failed")
+    result = tickets.gh_json(["pr", "view", number, "--json", "mergeCommit"])
+    if not result.get("mergeCommit"):
+        raise ValueError("尚無合併提交 / Merge commit unavailable")
+    print("合併提交 / Merge commit", result["mergeCommit"]["oid"])
 
 
 def git(*args):
@@ -49,14 +213,13 @@ def open_pr(args):
     summary = args.summary_file.read_text()
     footer = args.footer_file.read_text() if args.footer_file else ""
     number = issue_number(args)
-    body = (f"Ticket: {args.ticket}, refs #{number} (the owner closes the issue; "
-            "this pull request does not close it).\n\n"
+    body = (f"Ticket: {args.ticket}, refs #{number}.\n\n"
             f"## What changes\n{summary.rstrip()}\n\n## Who wrote it\n{args.writer}\n\n"
             f"## Review\nIn the comments.\n\n## Tests\n{args.tests}")
     if footer:
         body += "\n\n" + footer
-    if re.search(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(?:[\w.-]+/[\w.-]+)?#\d+", body, re.I):
-        raise ValueError("只有擁有者能關票 / Only the owner closes issues")
+    if CLOSING.search(body):
+        raise ValueError("請移除關票關鍵字 / Remove issue closing keywords")
     git("push", "-u", "origin", branch)
     result = gh("pr", "create", "--base", default, "--head", branch,
                 "--title", subjects.splitlines()[0], "--body", body)
@@ -87,6 +250,9 @@ Check the run record when supplied. Report any identity mismatch.
 Review git diff {base} for logic errors, edge cases, error paths, data written to the wrong place,
 and security issues. List required changes.
 {focus}
+Write one line each for scope, guards, tests, claims and possible bugs. Do not repeat items.
+Each item needs evidence with a path:line, text in backticks, or a filename with an extension.
+Use - [pass] item — evidence or - [fail] item — evidence. Include no other prose.
 End with a line that reads Verdict: pass or Verdict: changes needed.
 """
     log_path = Path(str(args.out) + ".log")
@@ -106,22 +272,17 @@ End with a line that reads Verdict: pass or Verdict: changes needed.
 
 
 def posted(number, body):
-    pages = tickets.gh_json(["api", f"{tickets.ISSUES}/{number}/comments", "--paginate", "--slurp"])
-    if not isinstance(pages, list):
-        raise tickets.TicketsUnreadable()
-    for page in pages:
-        for comment in page if isinstance(page, list) else [page]:
-            if not isinstance(comment, dict) or "body" not in comment:
-                raise tickets.TicketsUnreadable()
-            if comment["body"] == body:
-                return True
+    for comment in pages(f"{tickets.ISSUES}/{number}/comments"):
+        if not isinstance(comment, dict) or "body" not in comment:
+            raise tickets.TicketsUnreadable()
+        if comment["body"] == body:
+            return True
     return False
 
 
 def post(args):
     body = args.file.read_text()
-    if not all(re.search("^" + key, body, re.M) for key in ("Reviewer:", "Verdict:")):
-        raise ValueError("審查缺少審查者或結論 / Review needs Reviewer: and Verdict: lines")
+    parse_form(body, legacy=True)
     issue = issue_number(args)
     try:
         pause = float(os.environ.get("SK_PR_PAUSE", "60"))
@@ -157,11 +318,11 @@ def post(args):
 def main():
     parser = argparse.ArgumentParser(prog="sk pr")
     commands = parser.add_subparsers(required=True)
-    for name, action in (("open", open_pr), ("review", review), ("post", post)):
+    for name, action in (("open", open_pr), ("review", review), ("post", post), ("merge", merge)):
         command = commands.add_parser(name)
         command.set_defaults(action=action)
         command.add_argument("--ticket", required=True)
-        if name != "post":
+        if name in ("open", "review"):
             command.add_argument("--writer", required=True)
         if name == "open":
             command.add_argument("--summary-file", type=Path, required=True)
@@ -173,7 +334,10 @@ def main():
             command.add_argument("--out", type=Path, required=True)
         else:
             command.add_argument("--pr", type=int, required=True)
-            command.add_argument("--file", type=Path, required=True)
+            if name == "merge":
+                command.add_argument("--dry-run", action="store_true")
+            else:
+                command.add_argument("--file", type=Path, required=True)
     args = parser.parse_args()
     tickets.ROOT = Path.cwd()
     try:
@@ -182,7 +346,7 @@ def main():
         args.action(args)
     except tickets.TicketsUnreadable:
         print("無法讀取 GitHub / Cannot read GitHub", file=sys.stderr)
-        return 2
+        return 1 if args.action == merge else 2
     except (OSError, subprocess.CalledProcessError, UnicodeError):
         print("讀寫檔案或執行指令失敗 / File or command failed", file=sys.stderr)
         return 1

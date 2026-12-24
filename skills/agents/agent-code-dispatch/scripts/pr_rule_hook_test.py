@@ -46,6 +46,83 @@ class HookTests(unittest.TestCase):
         self.assertIn("sk pr open", output["permissionDecisionReason"])
         self.assertEqual(len(self.log.read_text().splitlines()), len(before) + 1)
 
+    def test_itemized_gates(self):
+        self.git("remote", "set-url", "origin", "https://github.com/manibari/rivendell.git")
+        for expected, commands in {
+            "sk pr merge": ["gh pr merge 8", "bash -c 'gh pr merge 8 --merge'",
+                            "true && env X=1 /bin/gh -R manibari/rivendell pr merge 8",
+                            "eval 'gh pr merge'", "timeout 5 gh pr merge 8",
+                            "gh api -X PUT repos/manibari/rivendell/pulls/8/merge"],
+            "sk pr post": ["gh pr review 8 --approve", "gh pr review -a"],
+            "sk tickets accept": ["gh issue close 8", "gh issue close 8 --reason completed",
+                                  "gh api repos/manibari/rivendell/issues/8 -f state=closed",
+                                  "gh api repos/manibari/rivendell/issues/8 -F state=closed",
+                                  "gh api repos/manibari/rivendell/issues/8 -f state_reason=completed"],
+        }.items():
+            for command in commands:
+                with self.subTest(command=command):
+                    result = json.loads(self.invoke(command))["hookSpecificOutput"]
+                    self.assertEqual(result["permissionDecision"], "deny")
+                    self.assertIn(expected, result["permissionDecisionReason"])
+
+    def test_allowed_gh(self):
+        self.git("remote", "set-url", "origin", "git@github.com:manibari/rivendell.git")
+        for command in ("gh pr view", "gh pr list", "gh issue comment 8",
+                        'gh issue close 8 --reason "not planned"', "echo gh pr merge",
+                        "grep 'gh issue close' log", "cat <<EOF\ngh pr merge\nEOF",
+                        "gh api repos/manibari/rivendell/issues/8 -f state=open", "gh pr review --comment"):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command), "")
+
+    def gated(self, command, repo="manibari/rivendell", cwd=None):
+        result = json.loads(self.invoke(command, cwd))["hookSpecificOutput"]
+        self.assertEqual(result["permissionDecision"], "deny")
+        self.assertIn(repo, result["permissionDecisionReason"])
+
+    def test_repo_selection(self):
+        merge = "gh pr merge 5 --merge"
+        for origin in ("https://github.com/manibari/rivendell.git",
+                       "ssh://git@github.com/manibari/rivendell",
+                       "git@github.com:manibari/rivendell.git"):
+            with self.subTest(origin=origin):
+                self.git("remote", "set-url", "origin", origin)
+                self.gated(merge)
+        self.gated("cd 'test repo' && " + merge, cwd=self.root)
+        self.assertEqual(self.invoke("cd .. && " + merge), "")
+        for command in ("gh -R other/project pr merge 5", "gh pr merge 5 --repo=other/project",
+                        "gh api repos/other/project/pulls/5/merge -X PUT"):
+            self.assertEqual(self.invoke(command), "")
+        self.gated("gh api repos/manibari/rivendell/pulls/5/merge -X PUT")
+        self.gated("gh api repos/{owner}/{repo}/pulls/5/merge -X PUT")
+        self.git("remote", "set-url", "origin", "git@github.com:other/project.git")
+        for command in (merge, "gh issue close 8", "gh pr review --approve",
+                        "gh api repos/{owner}/{repo}/issues/8 -f state=closed",
+                        "gh api --method PATCH repos/o/r/issues/8 --input close.json"):
+            self.assertEqual(self.invoke(command), "")
+        self.gated("gh -R manibari/rivendell pr merge 5")
+        self.gated("gh pr merge 5 --repo manibari/rivendell")
+        self.gated("gh api repos/manibari/rivendell/pulls/5/merge -X PUT")
+        self.gated("cd missing && bash -c 'gh pr merge 5'", "unknown repo")
+
+    def test_shell_commands(self):
+        for wrapper in ("cat <<EOF && {}\nbody\nEOF", "bash --norc -c '{}'",
+                        "sh -e -c '{}'", "bash --noprofile --posix --login -ec '{}'"):
+            with self.subTest(wrapper=wrapper):
+                self.git("remote", "set-url", "origin", "git@github.com:other/project.git")
+                self.deny(wrapper.format("git push origin main"))
+                self.assertEqual(self.invoke(wrapper.format("gh pr merge 5")), "")
+                self.git("remote", "set-url", "origin", "https://github.com/manibari/rivendell.git")
+                self.deny(wrapper.format("git push origin main"))
+                self.gated(wrapper.format("gh pr merge 5"))
+
+    def test_issue_input(self):
+        for method in ("--method PATCH", "-X PATCH"):
+            with self.subTest(method=method):
+                command = f"gh api {method} repos/manibari/rivendell/issues/8 --input close.json"
+                self.gated(command)
+                self.gated(command.replace("--input ", "--input="))
+                self.assertEqual(self.invoke(command.replace("manibari/rivendell", "o/r")), "")
+
     def test_forms(self):
         for command in (
             "git push origin main", "git push", "git push origin", "git push origin HEAD:main",

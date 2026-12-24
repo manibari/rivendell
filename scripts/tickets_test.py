@@ -139,7 +139,7 @@ class TicketTests(unittest.TestCase):
         self.assertIn("Updated 0", self.command("sync-accepted"))
         self.assertIn("RIV-007", self.command(*NEW))
 
-    def test_no_command_closes_an_issue(self):
+    def test_no_command_except_accept_closes_an_issue(self):
         self.seed("review", None)
         self.ledger.write_text("")
         for args in [("set-status", "RIV-001", "open"), ("mark-released", "RIV-002", "1.0.0", "abc1234"),
@@ -147,7 +147,93 @@ class TicketTests(unittest.TestCase):
             self.command(*args)
         data = json.loads(self.db.read_text())
         self.assertTrue(all(row["state"] == "OPEN" for row in data["issues"]))
-        self.assertNotIn("state_reason", Path(self.cli).read_text())
+        source = self.cli.read_text()
+        self.assertNotIn("state_reason", source.split("def accept(")[0] + source.split("def run(")[1])
+
+    def acceptance(self):
+        shutil.copyfile(SOURCE / "scripts/pr_flow.py", self.cli.with_name("pr_flow.py"))
+        self.seed("review")
+        data = json.loads(self.db.read_text())
+        data["issues"][-1]["body"] = "zh: a\nmodule: test\nversion: 1\n\n## 驗收條件\n- [x] a\n## Other\n- [ ] b"
+        self.db.write_text(json.dumps(data))
+        self.ledger.write_text('```json\n{"work_ids":["RIV-001"],"writers":["claude (m)"]}\n```\n')
+        self.form = self.root / "acceptance"
+        self.text = "Acceptor: codex (m)\n- [pass] a — test.py:4\nAcceptance: pass"
+        self.form.write_text(self.text)
+        return ("accept", "RIV-001", "--file", str(self.form))
+
+    def test_accept_closes_completed(self):
+        self.command(*self.acceptance())
+        data = json.loads(self.db.read_text())
+        self.assertEqual(data["comments"], [self.text])
+        self.assertEqual(data["issues"][-1]["stateReason"], "COMPLETED")
+        self.assertEqual(data["issues"][-1]["state"], "CLOSED")
+
+    def test_accept_failed(self):
+        args = self.acceptance()
+        failed = self.text.replace("pass", "fail")
+        self.form.write_text(failed)
+        self.command(*args, code=1)
+        data = json.loads(self.db.read_text())
+        self.assertEqual(data["comments"], [failed])
+        self.assertEqual(data["issues"][-1]["state"], "OPEN")
+        self.assertEqual(data["issues"][-1]["labels"], [dict(name="status:in-progress")])
+
+    def test_accept_invalid_ticket(self):
+        args = self.acceptance()
+        data = json.loads(self.db.read_text())
+        row = data["issues"][-1]
+        for change in (dict(state="CLOSED"), dict(labels=[]),
+                       dict(body=row["body"].replace("version: 1", "version: -")),
+                       dict(body=row["body"].replace("## Other", "### Cases"))):
+            with self.subTest(change=change):
+                data["issues"][-1] = dict(row, **change)
+                self.db.write_text(json.dumps(data))
+                self.command(*args, code=1)
+                self.assertFalse(json.loads(self.db.read_text())["writes"])
+
+    def test_accept_invalid_form(self):
+        args = self.acceptance()
+        for old, new in (("codex", "claude"), ("Acceptor", "Reviewer"), ("Acceptance", "Verdict"),
+                         ("[pass]", "[fail]"), ("test.py:4", ""), ("- [pass] a — test.py:4", "")):
+            with self.subTest(old=old):
+                self.form.write_text(self.text.replace(old, new))
+                self.command(*args, code=1)
+                self.assertFalse(json.loads(self.db.read_text())["writes"])
+
+    def test_accept_evidence_and_duplicates(self):
+        args = self.acceptance()
+        for evidence, error in (("whatever", "evidence for item a"),
+                                ("test.py:4\n- [pass] a — other.png", "Duplicate item a")):
+            with self.subTest(evidence=evidence):
+                self.form.write_text(self.text.replace("test.py:4", evidence))
+                self.assertIn(error, self.command(*args, code=1))
+                self.assertFalse(json.loads(self.db.read_text())["writes"])
+
+    def test_accept_pr(self):
+        args = self.acceptance()
+        self.ledger.write_text("")
+        self.assertIn("--pr", self.command(*args, code=1))
+        wrapper = self.root / "pr-reader"
+        wrapper.write_text("""#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:3] == ["pr", "view"]:
+    print(json.dumps(dict(body=os.environ.get("PR_BODY", "Ticket: RIV-001, refs #68."), headRefOid="abc")))
+elif sys.argv[2].endswith("/commits"):
+    print(json.dumps([[dict(sha="abc", commit=dict(message="Written by: claude (m)"))]]))
+else:
+    os.execv("./fake-gh", ["./fake-gh", *sys.argv[1:]])
+""")
+        wrapper.chmod(0o755)
+        self.assertIn("PR does not name this ticket", self.command(
+            *args, "--pr", "8", code=1, SK_GH_BIN=str(wrapper), PR_BODY="depends on RIV-001"))
+        self.assertFalse(json.loads(self.db.read_text())["writes"])
+        self.form.write_text(self.text.replace("codex", "claude"))
+        self.command(*args, "--pr", "8", code=1, SK_GH_BIN=str(wrapper))
+        self.assertFalse(json.loads(self.db.read_text())["writes"])
+        self.form.write_text(self.text)
+        self.command(*args, "--pr", "8", SK_GH_BIN=str(wrapper))
+        self.assertEqual(json.loads(self.db.read_text())["issues"][-1]["state"], "CLOSED")
 
     def test_export_keeps_the_file_when_only_the_time_would_change(self):
         self.seed(None)

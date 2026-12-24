@@ -225,7 +225,7 @@ ticket and closed. The differences from the rules:
 
 - Rule 3: the spec (title, detail) and the status are both in the issue. There is still
   one writable place.
-- Rule 4: the owner's close of the issue is the acceptance. The nightly step then copies
+- Rule 4: AI closes the issue after itemized acceptance. The nightly step then copies
   the close date to `verified_on` of the delivery; that copy is a record, not a second
   acceptance.
 
@@ -233,8 +233,20 @@ ticket and closed. The differences from the rules:
   Commits and deliveries cite the ID, not the issue number.
 - Status: an open issue is open; the labels `status:in-progress` and `status:review`;
   closed as completed is done; closed as not planned is dropped.
-- The owner accepts a ticket by closing its issue. No tool and no agent closes an issue
-  as completed. A pull request refers to the issue (`refs #57`) and never closes it.
+- The 2026-12-23 rule reserved acceptance and closing as completed for the owner.
+  It barred tools and agents from closing as completed. The owner replaced it on
+  2026-12-24 (RIV-055) 「我不可能自己合併驗收，這樣完全無法動作」
+  「所以後來才會走列點審查制」「驗收也走列點審查，通過就由 AI 關票」.
+  The owner reads the nightly audit and samples. Merge and close need no owner OK.
+  Use `sk pr merge --ticket RIV-NNN --pr N` after cross review. An executor who
+  wrote no part of the ticket runs `sk tickets accept RIV-NNN --file F --pr N`
+  after release. Follow agent-code-dispatch steps 5c and 6b. Start with
+  `Reviewer: <executor> (<model>)` or `Acceptor: <executor> (<model>)`.
+  Write `- [pass] <item> — <evidence>` or `- [fail] <item> — <evidence>`
+  for each review item or acceptance criterion. End with `Verdict: pass` or
+  `Verdict: changes needed` for review, `Acceptance: pass` or `Acceptance: fail`
+  for acceptance. Only a full pass closes as completed. Failure returns the ticket
+  to in-progress. A pull request refers to the issue (`refs #57`) and never closes it.
 - `TODOS.md` is a snapshot that only the export writes (`scripts/tickets.py export`;
   `scripts/release.py` calls it and does not edit the file, since RIV-049). When GitHub cannot be read, the
   tools stop; they do not use the snapshot as the source.
@@ -285,7 +297,7 @@ ticket and closed. The differences from the rules:
     a rewrite by Claude did not know the heading 「規格說明（第一步：…）」 and moved its
     text under another section; 2 of 134 issues, restored from the copy.)
 - Why: 19 of 47 tickets waited for acceptance, and nothing showed the queue (rule 7).
-  GitHub shows it, sends a notice, and the owner can accept on the phone.
+  GitHub shows it, sends a notice, and the owner can sample on the phone (formerly accept on the phone).
 - Reference: rivendell `scripts/tickets.py`, `scripts/release.py`,
   `docs/design/2026-12-23-tickets-on-github-sd.md` (RIV-049, RIV-050).
 
