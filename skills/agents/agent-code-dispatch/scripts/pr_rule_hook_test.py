@@ -89,7 +89,10 @@ class HookTests(unittest.TestCase):
         # reach the default branch is denied, and a push of a named branch is not.
         for command in ('cd "test repo"; cd missing-dir; git push origin main',
                         "git clone URL new-repo && cd new-repo && git commit -m x && git push origin main",
-                        "git clone URL new-repo && cd new-repo && git push"):
+                        "git clone URL new-repo && cd new-repo && git push",
+                        "git clone URL new-repo && cd new-repo && time git push origin main",
+                        'git clone URL new-repo && cd new-repo && bash -c "git push origin main"',
+                        'cd new-repo; eval "git push origin main"', "cd new-repo; xargs git push origin main"):
             with self.subTest(command=command):
                 out = json.loads(self.invoke(command, self.root))["hookSpecificOutput"]
                 self.assertEqual(out["permissionDecision"], "deny")

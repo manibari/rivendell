@@ -106,10 +106,10 @@ def pushes(command, cwd):
         if program in ("bash", "sh", "zsh"):
             for i, flag in enumerate(args[:-1]):
                 if flag.startswith("-") and "c" in flag:
-                    yield from pushes(args[i + 1], directory)
+                    yield from ((None if unknown else d, a) for d, a in pushes(args[i + 1], directory))
                     break
         if program == "eval":
-            yield from pushes(" ".join(args), directory)
+            yield from ((None if unknown else d, a) for d, a in pushes(" ".join(args), directory))
         if program in ("xargs", "nohup", "time", "caffeinate", "timeout"):
             # The rest of the line is the command that runs.
             rest = args[:]
@@ -124,7 +124,7 @@ def pushes(command, cwd):
                     if rest.pop(0) in valued and rest:
                         rest.pop(0)
             if rest and Path(rest[0]).name == "git":
-                yield from pushes(shlex.join(rest), directory)
+                yield from ((None if unknown else d, a) for d, a in pushes(shlex.join(rest), directory))
         if program != "git":
             continue
         has_options = bool(args and args[0].startswith("-"))
