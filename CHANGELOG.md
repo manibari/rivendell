@@ -32,6 +32,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.13.0 — 合併與驗收走列點審查並由工具檢查；驗收通過由 AI 關票 — 2026-12-24
+
+- RIV-055 ITEMIZED-GATES: merge and acceptance go through an itemized review that a tool checks; the AI closes the issue when acceptance passes (f31d4b1)
+
 ## 0.12.0 — 每晚稽核：列出沒照 PR 與互審規則走的合併 — 2026-12-24
 
 - RIV-054 RULE-AUDIT: a nightly audit lists each merged change that did not follow the pull request and cross review rules (1a5a818)

@@ -212,6 +212,74 @@ def review_ages(rows):
         row["age_days"] = (date.today() - date.fromisoformat(start)).days if start else None
 
 
+def criteria_count(note):
+    level = count = 0
+    for line in note.splitlines():
+        heading = re.match(r"^\s*(#{1,6})\s+(.+)", line)
+        if heading:
+            depth = len(heading[1])
+            if not level or depth <= level:
+                level = depth if heading[2].startswith("驗收") else 0
+        elif level and re.match(r"^\s*-\s+\[[ xX]\]", line):
+            count += 1
+    return count
+
+
+def delivery_writers(row, writer_names):
+    names = set()
+    if LEDGER.exists():
+        for match in BLOCK.finditer(LEDGER.read_text()):
+            delivery = json.loads(match[1])
+            if row["id"] not in delivery.get("work_ids", []) or delivery.get("version", row["version"]) != row["version"]:
+                continue
+            for source in (delivery, delivery.get("release", {})):
+                for field in ("writer", "writers", "written_by", "changed_in_review_by"):
+                    values = source.get(field, [])
+                    for value in values if isinstance(values, list) else [values]:
+                        if isinstance(value, dict):
+                            value = value.get("executor")
+                        if not isinstance(value, str):
+                            raise ValueError("請指定 PR / Supply --pr")
+                        try:
+                            names.update(writer_names(value))
+                        except ValueError:
+                            raise ValueError("交付作者不明，請指定 PR / Unknown delivery writer, supply --pr") from None
+    if not names:
+        raise ValueError("交付紀錄缺少作者，請指定 PR / Missing delivery writers, supply --pr")
+    return names
+
+
+def accept(row, args):
+    if __package__:
+        from . import pr_flow
+    else:
+        import pr_flow
+
+    if row["status"] != "review" or row["version"].strip() in ("", "-"):
+        raise ValueError("票須開啟、待驗收且有版本 / Expected open review ticket with version")
+    text = args.file.read_text()
+    executor, passed, count = pr_flow.parse_form(text, acceptance=True)
+    if count < criteria_count(row["note"]):
+        raise ValueError("驗收項目不足 / Too few acceptance items")
+    if args.pr is None:
+        names = delivery_writers(row, pr_flow.writer_names)
+    else:
+        try:
+            pr = pr_flow.pull(args.pr, row["id"])
+            names, _ = pr_flow.writers(args.pr, pr)
+        except pr_flow.tickets.TicketsUnreadable as exc:
+            raise TicketsUnreadable("PR") from exc
+    if executor in names:
+        raise ValueError("作者不可驗收 / Writer cannot accept")
+    path = f"/{row['number']}"
+    write_issue(path + "/comments", body=text)
+    if not passed:
+        set_status(row, "in-progress")
+        raise ValueError("驗收未通過，已轉回進行中 / Acceptance failed, moved to in-progress")
+    write_issue(path, state="closed", state_reason="completed")
+    print("驗收通過，已關票 / Accepted and closed", row["id"])
+
+
 def run(args):
     rows = read_tickets()
     if args.command == "list":
@@ -242,6 +310,8 @@ def run(args):
         ensure_labels(labels_for(row))
         create(row)
         print(key, lookup(read_tickets(allow_duplicates=True), key)["url"])
+    elif args.command == "accept":
+        accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
         set_status(lookup(rows, args.ticket), args.status)
     elif args.command == "mark-released":
@@ -266,6 +336,10 @@ def main():
     for field in ("slug", "title", "zh", "module"):
         new.add_argument("--" + field, required=True)
     new.add_argument("--note", default="")
+    acceptance = commands.add_parser("accept")
+    acceptance.add_argument("ticket")
+    acceptance.add_argument("--file", type=Path, required=True)
+    acceptance.add_argument("--pr", type=int)
     status = commands.add_parser("set-status")
     status.add_argument("ticket")
     status.add_argument("status", choices=ACTIVE)

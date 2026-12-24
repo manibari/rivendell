@@ -409,3 +409,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-055-1224",
+  "title": "合併與驗收走列點審查並由工具檢查；驗收通過由 AI 關票",
+  "version": "0.13.0",
+  "delivered_on": "2026-12-24",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-055"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/68"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.12.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/68"
+  }
+}
+```

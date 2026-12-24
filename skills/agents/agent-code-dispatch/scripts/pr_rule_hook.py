@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Block direct pushes using only local Git metadata."""
+"""Check direct pushes and gated GitHub commands locally."""
 
 from datetime import datetime
 import json
@@ -32,7 +32,7 @@ HEREDOC = re.compile(r"<<-?[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|([^\s'\"<>|;&()]+
 
 def segments(command):
     # The body of a here-document is data, not a command.
-    command = HEREDOC.sub("\n", command)
+    command = HEREDOC.sub(lambda match: match[0].split("\n", 1)[0], command)
     lexer = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars=";&|()\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -62,11 +62,84 @@ def segments(command):
         yield words
 
 
-def pushes(command, cwd):
+class GateRequired(Exception):
+    pass
+
+
+def gh_gate(args):
+    while args and args[0].startswith("-"):
+        if args.pop(0) == "--hostname" and args:
+            args.pop(0)
+    if not args:
+        return
+    if args[:2] == ["pr", "merge"]:
+        return "sk pr merge", None
+    if args[:2] == ["pr", "review"] and any(
+            flag in ("-a", "--approve") or flag.startswith("--approve=") for flag in args[2:]):
+        return "sk pr post", None
+    if args[:2] == ["issue", "close"]:
+        reasons = [args[i + 1] if arg in ("--reason", "-r") and i + 1 < len(args)
+                   else arg.partition("=")[2] for i, arg in enumerate(args)
+                   if arg in ("--reason", "-r") or arg.startswith(("--reason=", "-r="))]
+        if reasons != ["not planned"]:
+            return "sk tickets accept", None
+    if args[0] == "api":
+        for arg in args[1:]:
+            path = arg.partition("?")[0].rstrip("/")
+            if re.search(r"(?:^|/)pulls/\d+/merge$", path):
+                return "sk pr merge", path
+            if re.search(r"(?:^|/)issues/\d+$", path) and any(
+                    field == "--input" or field.startswith("--input=") or
+                    re.fullmatch(r"(?:(?:-f|-F|--field|--raw-field)=?)?(?:state=closed|state_reason=completed)",
+                                 field, re.I) for field in args[1:]):
+                return "sk tickets accept", path
+
+
+def origin_repo(directory):
+    # Git can rewrite github.com to a local SSH alias.
+    for args in (("remote", "get-url", "origin"), ("config", "--get", "remote.origin.url")):
+        origin = subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True)
+        match = re.fullmatch(r"(?:https?://|ssh://)?(?:[^/@]+@)?github\.com(?::\d+)?[/:]([\w.-]+/[\w.-]+)/?",
+                             origin.stdout.strip(), re.I)
+        if match:
+            return match[1]
+
+
+def check_gh(args, directory, unknown):
+    repo = None
+    words = []
+    while args:
+        arg = args.pop(0)
+        if arg in ("-R", "--repo") and args:
+            repo = args.pop(0)
+        elif arg.startswith("--repo="):
+            repo = arg.partition("=")[2]
+        elif arg.startswith("-R") and len(arg) > 2:
+            repo = arg[2:].lstrip("=")
+        else:
+            words.append(arg)
+    gate = gh_gate(words)
+    if not gate:
+        return
+    action, path = gate
+    literal = re.search(r"(?:^|/)repos/([\w.-]+/[\w.-]+)/", path or "")
+    if not repo and literal:
+        repo = literal[1]
+    if not repo:
+        if unknown:
+            raise GateRequired(None, action)
+        repo = origin_repo(directory)
+        if not repo:
+            return
+    repo = repo.lower().removeprefix("github.com/").removesuffix(".git")
+    if repo in json.loads(Path(__file__).with_name("gate-repos.json").read_text()):
+        raise GateRequired(repo, action)
+
+
+def pushes(command, cwd, unknown=False):
     previous = cwd
     stack = []   # pushd and popd
     shells = []  # the state outside each open subshell
-    unknown = False  # a cd went to a directory that is not there yet
     for args in segments(command):
         # `cd <dir>` earlier in the command moves the later commands. A subshell end is
         # not tracked: the hook then checks the push in the directory of the last cd.
@@ -97,34 +170,50 @@ def pushes(command, cwd):
                 cwd, previous = cwd / Path(target).expanduser(), cwd
             continue
         directory = cwd
-        while args and (args[0] in ("command", "exec", "env", "sudo", "--", "then", "do", "if", "!")
-                        or re.match(r"\w+=", args[0])):
-            args.pop(0)
+        while args:
+            wrapper = Path(args[0]).name
+            if args[0] in ("--", "then", "do", "if", "!") or re.match(r"\w+=", args[0]):
+                args.pop(0)
+            elif wrapper in ("command", "exec", "env", "sudo"):
+                args.pop(0)
+                while args and args[0].startswith("-"):
+                    option = args.pop(0)
+                    if option in ("-u", "-g", "-C", "--user", "--group", "--unset", "--chdir") and args:
+                        args.pop(0)
+            else:
+                break
         if not args:
             continue
         program = Path(args.pop(0)).name
         if program in ("bash", "sh", "zsh"):
             for i, flag in enumerate(args[:-1]):
-                if flag.startswith("-") and "c" in flag:
-                    yield from ((None if unknown else d, a) for d, a in pushes(args[i + 1], directory))
+                if flag.startswith("--") and flag != "--":
+                    continue
+                if not re.fullmatch(r"-[a-zA-Z]+", flag):
+                    break
+                if "c" in flag:
+                    yield from pushes(args[i + 1], directory, unknown)
                     break
         if program == "eval":
-            yield from ((None if unknown else d, a) for d, a in pushes(" ".join(args), directory))
+            yield from pushes(" ".join(args), directory, unknown)
         if program in ("xargs", "nohup", "time", "caffeinate", "timeout"):
             # The rest of the line is the command that runs.
             rest = args[:]
             if program == "xargs":
                 # xargs options can take values; find the command word.
-                while rest and Path(rest[0]).name != "git":
-                    rest.pop(0)
+                while rest and rest[0].startswith("-"):
+                    if rest.pop(0) in ("-I", "-n", "-P", "-L", "-s", "-E", "-J") and rest:
+                        rest.pop(0)
             else:
                 valued = {"timeout": ("-s", "--signal", "-k", "--kill-after"),
                           "caffeinate": ("-t", "-w"), "time": ("-o", "-f", "--output", "--format")}.get(program, ())
                 while rest and (rest[0].startswith("-") or re.fullmatch(r"\d+(\.\d+)?[smhd]?", rest[0])):
                     if rest.pop(0) in valued and rest:
                         rest.pop(0)
-            if rest and Path(rest[0]).name == "git":
-                yield from ((None if unknown else d, a) for d, a in pushes(shlex.join(rest), directory))
+            if rest:
+                yield from pushes(shlex.join(rest), directory, unknown)
+        if program == "gh":
+            check_gh(args, directory, unknown)
         if program != "git":
             continue
         has_options = bool(args and args[0].startswith("-"))
@@ -220,8 +309,6 @@ def main():
     try:
         payload = json.load(sys.stdin)
         command = payload["tool_input"]["command"]
-        if "push" not in command:
-            return
         for directory, args in pushes(command, Path(payload.get("cwd") or ".")):
             if directory is None:
                 # No repo to read: deny a push that can reach the default branch.
@@ -252,6 +339,13 @@ def main():
                               "permissionDecision": "deny", "permissionDecisionReason": reason}},
                              ensure_ascii=False))
             return
+    except GateRequired as gate:
+        repo, action = gate.args
+        reason = (f"{repo or '未知儲存庫'} 請透過列點審查指令 {action} / "
+                  f"Use {action} for itemized review in {repo or 'unknown repo'}")
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                          "permissionDecision": "deny", "permissionDecisionReason": reason}},
+                         ensure_ascii=False))
     except Exception as exc:
         log(f"error {now} {type(exc).__name__}")
 

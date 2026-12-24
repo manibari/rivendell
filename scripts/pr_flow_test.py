@@ -137,6 +137,7 @@ exec "{shutil.which('git')}" "$@"
         question = (self.root / "question").read_text()
         for part in ("git diff origin/main...HEAD", self.writer, "Summary", "git log"):
             self.assertIn(part, question)
+        self.assertIn("path:line, text in backticks, or a filename with an extension", question)
         self.assertIn("model: m-1", (self.root / "review.log").read_text())
         self.command("review", *args, self.writer, VERDICT="", code=1)
         self.assertNotIn("Verdict:", self.out.read_text())
@@ -166,3 +167,136 @@ exec "{shutil.which('git')}" "$@"
         self.assertIn("#61", self.command("post", *self.post_args, UNREADABLE="61", code=2))
         self.command("post", *self.post_args)
         self.assertEqual([c["number"] for c in self.data()["comments"]], ["71", "61"])
+
+
+class MergeTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+
+        self.args = SimpleNamespace(ticket="RIV-055", pr=71, dry_run=False)
+        self.pr = dict(state="OPEN", body="Ticket: RIV-055, refs #68.", headRefOid="abc")
+        self.commit = dict(message="work\nWritten by: claude (m)",
+                           committer=dict(date="2026-12-23T00:00:00Z"))
+        self.form = "Reviewer: codex (m)\n" + "".join(
+            f"- [pass] {key} — x.py:1\n" for key in sorted(pr_flow.REQUIRED)) + "Verdict: pass"
+        self.comments = [dict(body=self.form, created_at="2026-12-24T00:00:00Z")]
+
+        def read(args):
+            if args[-1] == "mergeCommit":
+                return dict(mergeCommit=dict(oid="merged"))
+            if args[:2] == ["pr", "view"]:
+                return self.pr
+            if args[1].endswith("/commits"):
+                return [[dict(sha="abc", commit=self.commit)]]
+            self.assertTrue(args[1].endswith("/71/comments"))
+            return [self.comments]
+
+        self.enterContext(patch.object(pr_flow.tickets, "gh_json", side_effect=read))
+        self.merge = self.enterContext(patch.object(pr_flow, "gh", return_value=SimpleNamespace(returncode=0)))
+        self.output = self.enterContext(patch("builtins.print"))
+
+    def refused(self, reason):
+        with self.assertRaisesRegex(ValueError, reason):
+            pr_flow.merge(self.args)
+        self.merge.assert_not_called()
+
+    def test_pr(self):
+        for body in ("RIV-055", "depends on RIV-055", "Ticket: RIV-0550",
+                     "Ticket: RIV-055\nFixes #68", "Ticket: RIV-055\nresolves a/b#68"):
+            self.pr["body"] = body
+            self.refused("PR")
+        self.pr.update(body="Ticket: RIV-055, refs #68.", state="CLOSED")
+        self.refused("PR")
+
+    def test_writer_lines(self):
+        cases = [
+            ("Written by: claude (claude-fable-5-2). Finding by: codex "
+             "(gpt-6.3-astra, reasoning medium), round 3.", {"claude"}),
+            ("Changed in review by: claude (claude-fable-5-2): a count by kind "
+             "and --limit in the text output.", {"claude"}),
+            ("Written by: codex (model unknown in the run record; config "
+             "gpt-6.3-astra, reasoning medium).", {"codex"}),
+            ("Written by: claude / codex", {"claude", "codex"}),
+            ("Written by: claude (m) and codex (m)", {"claude", "codex"}),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(pr_flow.writer_names(line), expected)
+                self.commit["message"] = line
+                self.assertEqual(pr_flow.writers(71, self.pr)[0], expected)
+        for value in ("the team", "claude / the team"):
+            with self.assertRaisesRegex(ValueError, "Unknown writer"):
+                pr_flow.writer_names("Written by: " + value)
+
+    def test_review_evidence(self):
+        for evidence in ("src/tool:42", "`check passed`", "screen.png"):
+            with self.subTest(evidence=evidence):
+                self.assertTrue(pr_flow.parse_form(self.form.replace("x.py:1", evidence))[1])
+        self.comments[0]["body"] = self.form.replace("scope — x.py:1", "scope — whatever")
+        self.refused("evidence.*scope")
+
+    def test_duplicate_review_item(self):
+        self.comments[0]["body"] = self.form.replace("Verdict:", "- [pass] scope — y.py:3\nVerdict:")
+        self.refused("Duplicate item scope")
+
+    def test_dry_run_exit(self):
+        from unittest.mock import patch
+
+        with patch.object(sys, "argv", ["sk pr", "merge", "--ticket", "RIV-055",
+                                       "--pr", "71", "--dry-run"]), patch.object(pr_flow.tickets, "ROOT"):
+            self.pr["body"] = "Ticket: RIV-055"
+            self.assertEqual(pr_flow.main(), 0)
+            self.comments.clear()
+            self.assertEqual(pr_flow.main(), 1)
+        self.merge.assert_not_called()
+
+    def test_unknown_writer(self):
+        self.commit["message"] = "work"
+        self.refused("writers")
+
+    def test_self_review(self):
+        self.comments[0]["body"] = self.form.replace("codex", "claude")
+        self.refused("independent")
+
+    def test_two_writers(self):
+        self.commit["message"] += "\nChanged in review by: codex (m)"
+        self.refused("independent")
+        self.comments.append(dict(self.comments[0], body=self.form.replace("codex", "claude")))
+        pr_flow.merge(self.args)
+        self.merge.assert_called_once()
+
+    def test_shared_writer_line(self):
+        self.pr["body"] += "\n## Who wrote it\nclaude (m, high), codex (m)\n## Tests\nok"
+        self.refused("independent")
+
+    def test_two_writers_one_outside_reviewer(self):
+        self.commit["message"] += "\nChanged in review by: gemini (m)"
+        self.refused("independent")
+
+    def test_latest_review(self):
+        for bad in (self.form.replace("Verdict: pass", "Verdict: changes needed"),
+                    self.form.replace("[pass]", "[fail]", 1), self.form.replace("x.py:1", ""),
+                    self.form.replace("scope", "other"), "Reviewer: codex (m)\nVerdict: pass"):
+            with self.subTest(bad=bad):
+                self.comments.insert(0, dict(body=bad, created_at="2026-12-25T00:00:00Z"))
+                self.refused("Review|item|evidence")
+                self.comments.pop(0)
+
+    def test_stale(self):
+        self.commit["committer"]["date"] = self.comments[0]["created_at"]
+        self.refused("latest commit")
+        self.pr["body"] += "\n## Who wrote it\nclaude (m)"
+        self.args.dry_run = True
+        for subject in ("release: 1", "docs: ticket snapshot after 1"):
+            self.commit["message"] = subject
+            pr_flow.merge(self.args)
+        self.merge.assert_not_called()
+        self.assertEqual(self.output.call_count, 10)
+
+    def test_clean_merge(self):
+        self.comments.append(dict(body=self.form.replace("Verdict: pass", "Verdict: changes needed"),
+                                  created_at="2026-12-23T12:00:00Z"))
+        pr_flow.merge(self.args)
+        self.merge.assert_called_once_with("pr", "merge", "71", "--merge", "--match-head-commit", "abc")
+        self.output.assert_called_once_with("合併提交 / Merge commit", "merged")

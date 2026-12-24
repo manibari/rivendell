@@ -489,6 +489,11 @@ for example a registry import. Keep such an import with `# noqa: F401`.
 
 #### 5c. Cross review: the writer never reviews its own code, and each one says who it is
 
+Owner 2026-12-24 (RIV-055) 「我不可能自己合併驗收，這樣完全無法動作」
+「所以後來才會走列點審查制」「驗收也走列點審查，通過就由 AI 關票」.
+The owner reads the nightly audit and samples reviews and acceptances.
+Neither merge nor close needs the owner's OK.
+
 Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，並說明自己是誰(模型版本)」
 「審查結果以留言貼在 issue 上」「未來如果別人寫的時候，也要確認對方是誰」.
 
@@ -525,6 +530,11 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   agent outside these four wrote the code, the reviewer names the git author and the
   GitHub login, and says that it could not confirm a model. An author that nobody can
   name stops the review: ask the owner.
+- Use one line per distinct item between the identity and the verdict. Write
+  `- [pass] <item> — <evidence>` or `- [fail] <item> — <evidence>`.
+  Include scope, guards, tests, claims and possible bugs. Give a path:line,
+  text in backticks or a filename with an extension for each. Put required
+  changes on the failed lines. Only a full pass permits a merge.
 - The review ends with `Verdict: pass` or `Verdict: changes needed` and the list of
   required changes. Claude confirms or rejects each one, as in step 5a.
 - The main session posts the review; a read-only reviewer cannot. Post the full text,
@@ -533,8 +543,9 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   (`gh issue comment <n> --body-file <file>`; where the tickets are not GitHub issues, on
   the ticket's record in the repo's tracker). Add the model from the run log when the
   reviewer wrote `model unknown`. Wait a few seconds between two comments: GitHub
-  refuses comments that come too fast. The owner reads the review when the owner closes
-  the issue.
+  refuses comments that come too fast. Under the 2026-12-23 rule the owner read the review
+  when closing the issue. Use `sk pr post` for GitHub tickets. A legacy review
+  without items posts with a warning and cannot authorize a merge.
 
 For a Codex review, include the writer's run record path in the focus file.
 Read the log beside the output at `review.md.log`. For a Claude review, write
@@ -585,7 +596,8 @@ Claude's reading, not yet confirmed by the owner:
      issue, `refs #<issue>`; what
      changes; who wrote it, with the model; the tests; "Review: in the comments".
      Do not write `closes`, `fixes` or `resolves` before the issue number: GitHub would
-     close the issue at the merge, and only the owner closes an issue.
+     close the issue at the merge, before acceptance. Only the owner could close
+     under the 2026-12-23 rule.
      For GitHub tickets, this command pushes the ticket branch and opens the PR
      (steps 2 and 3). Omit `--footer-file` when there is no footer.
 
@@ -594,9 +606,10 @@ Claude's reading, not yet confirmed by the owner:
   4. Run the cross review of step 5c on the pushed branch. Post it (step 5c, last item).
   5. `Verdict: changes needed`: fix, commit, push, and run the cross review again on the
      new commits. The reviewer of a fix is not the writer of that fix.
-  6. After `Verdict: pass` and the owner's OK for the merge: merge `origin/main` into
+  6. After `Verdict: pass`, merge `origin/main` into
      the ticket branch first, so VERSION is current. A merge that changes the ticket's
-     own files is pushed and goes back to step 4. Then record the commit
+     own files is pushed and goes back to step 4. Do this for any new commit
+     except subjects starting with `release: ` or `docs: ticket snapshot after `. Then record the commit
      (`BASE=$(git rev-parse HEAD)`) and run the release on the branch
      (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
      snapshot are commits of the same pull request.
@@ -604,8 +617,11 @@ Claude's reading, not yet confirmed by the owner:
      cross review. Check them instead: `git diff --stat $BASE..HEAD` names only the files
      that the repo's release command writes (rivendell: VERSION, CHANGELOG.md, the
      deliveries ledger and TODOS.md). Any other file stops the merge.
-  8. Push the branch and the tag, and merge the pull request at once
-     (`gh pr merge --merge`). Then update the local main from origin. If main moved
+  8. Push the branch and the tag, then immediately run
+     `sk pr merge --ticket "$ticket" --pr "$pr"` (formerly `gh pr merge --merge`).
+     Use `--dry-run` to inspect the checks (exit 0 on pass, 1 on failure). Each writer needs a different executor
+     to review their part. Two writers need two distinct reviewers. Each reviewer's
+     latest comment must pass after the last non-exempt commit. Then update the local main from origin. If main moved
      between the release and the merge and GitHub reports a conflict, stop and tell the
      user: the ticket already has its version, so the release does not run a second time.
 - A small defect: fix it yourself and say what you fixed.
@@ -613,13 +629,13 @@ Claude's reading, not yet confirmed by the owner:
   lists the findings. If the second round fails too, stop and ask the user
   which executor to use next.
 - A lane never pushes to main, never restarts a shared server, and never records a
-  merge approval. This applies to an executor and to a fresh agent. A merge approval
-  quotes the user's words about these tickets, from this decision. An older quote
-  about other tickets does not count. (2026-10-26, ChimesERP: a background lane pushed
+  merge approval. This applies to an executor and to a fresh agent. Under the former rule, a merge approval
+  quoted the user's words about these tickets, from this decision. An older quote
+  about other tickets did not count. (2026-10-26, ChimesERP: a background lane pushed
   to main, restarted the dev site, and recorded its own approval with a quote from the
   day before.)
 - (Before 2026-12-23 the merge was local and went to main by a push. The flow above
-  replaces the push; the versioning rules below stay.) After the user approves the merge, do the merge flow of `spine-versioning` ("The
+  replaces the push; the versioning rules below stay.) The 2026-12-23 rule required owner approval. After the itemized review passes, do the merge flow of `spine-versioning` ("The
   merge flow for one ticket"): ticket to `review`, one new version, the release record,
   the blueprint, generated data, then push the ticket branch and merge through the pull request. (2026-10-28 to 11-01: ChimesERP and TWstock
   merged tickets with no new version, and the developer pages disagreed.)
@@ -654,6 +670,16 @@ Claude's reading, not yet confirmed by the owner:
   `claude-manual-steps`, the Playwright of 32 QA scripts. All lane tests, two runs and one
   gate failed. No commit was lost.)
 
+### 6b. Acceptance
+
+After release, an executor who wrote no part of the ticket checks each acceptance
+criterion. Use the step 5c item format with unique item names, one per criterion. Start the
+file with `Acceptor: <executor> (<model>)` and end it with `Acceptance: pass`
+or `Acceptance: fail`. Run `sk tickets accept RIV-NNN --file acceptance.md --pr N`.
+Omit `--pr N` only when the delivery records the writers. The ticket must be open,
+in review and versioned. The tool posts the evidence. On pass it closes as completed.
+On failure it returns the ticket to in-progress. Fix and repeat the review.
+
 ### 7. Report to the user (Traditional Chinese)
 
 Result first. Then the executor, the six review items, time, tokens, and the
@@ -682,7 +708,10 @@ proxy starts on the first qwen run and keeps running; stop it with `proxy stop`.
 
 ## Files
 
-- `scripts/pr_rule_hook.py`: blocks direct pushes in Claude Code Bash sessions.
+- `scripts/pr_rule_hook.py`: blocks direct pushes to the default branch in all repos.
+  Only repos in `scripts/gate-repos.json` require the itemized commands for
+  GitHub merges, approvals and issue completion. Both merge and acceptance
+  with `--pr` require a PR body line like `Ticket: RIV-055, refs #68.`.
 - Repo-level `scripts/pr_flow.py`: runs `sk pr open`, `sk pr review` and `sk pr post`.
 
 - `scripts/code-run`: launcher (executor choice, proxy lifecycle, run directory).
