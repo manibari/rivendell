@@ -30,6 +30,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.11.1 — 擋推送的檢查會跟著指令裡的 cd 判斷 — 2026-12-24
+
+- RIV-053 PUSH-HOOK-CD: the push hook follows cd in the command (aa09d82)
+
 ## 0.11.0 — sk tickets check：列出資料不齊的 issue；issue 資料齊全的規則 — 2026-12-24
 
 - RIV-052 ISSUE-METADATA-SET: one metadata set for each GitHub issue: type, labels, priority and effort agree and are complete (0b1f717)

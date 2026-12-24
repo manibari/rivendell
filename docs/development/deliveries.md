@@ -365,3 +365,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-053-1224",
+  "title": "擋推送的檢查會跟著指令裡的 cd 判斷",
+  "version": "0.11.1",
+  "delivered_on": "2026-12-24",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-053"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/65"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.11.0",
+    "kind": "patch",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/65"
+  }
+}
+```

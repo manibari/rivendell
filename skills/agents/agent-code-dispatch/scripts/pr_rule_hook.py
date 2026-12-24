@@ -49,6 +49,8 @@ def segments(command):
                 if words:
                     yield words
                 words = []
+                # A subshell has its own directory: tell the caller where it starts and ends.
+                yield from ([char] for char in token if char in "()")
             else:
                 words.append(token)
     except ValueError:
@@ -61,7 +63,39 @@ def segments(command):
 
 
 def pushes(command, cwd):
+    previous = cwd
+    stack = []   # pushd and popd
+    shells = []  # the state outside each open subshell
+    unknown = False  # a cd went to a directory that is not there yet
     for args in segments(command):
+        # `cd <dir>` earlier in the command moves the later commands. A subshell end is
+        # not tracked: the hook then checks the push in the directory of the last cd.
+        if args in (["("], [")"]):
+            if args == ["("]:
+                shells.append((cwd, previous, list(stack), unknown))
+            elif shells:
+                cwd, previous, stack, unknown = shells.pop()
+            continue
+        if args and args[0] in ("cd", "pushd", "popd"):
+            target = args[1] if len(args) > 1 else ""
+            if args[0] == "popd":
+                if stack:
+                    cwd, previous = stack.pop(), cwd
+            elif target == "-":
+                cwd, previous = previous, cwd
+            elif args[0] == "pushd" and not target:
+                if stack:  # a bare pushd swaps the two top directories
+                    stack[-1], cwd, previous = cwd, stack[-1], cwd
+            elif target and target != "--" and not (cwd / Path(target).expanduser()).is_dir():
+                # The directory is not there now. The cd fails and the shell stays, or
+                # the same command makes the directory first (a clone). The hook cannot
+                # tell, so the repo of a later push is unknown.
+                unknown = True
+            elif target and target != "--":
+                if args[0] == "pushd":
+                    stack.append(cwd)
+                cwd, previous = cwd / Path(target).expanduser(), cwd
+            continue
         directory = cwd
         while args and (args[0] in ("command", "exec", "env", "sudo", "--", "then", "do", "if", "!")
                         or re.match(r"\w+=", args[0])):
@@ -72,10 +106,10 @@ def pushes(command, cwd):
         if program in ("bash", "sh", "zsh"):
             for i, flag in enumerate(args[:-1]):
                 if flag.startswith("-") and "c" in flag:
-                    yield from pushes(args[i + 1], directory)
+                    yield from ((None if unknown else d, a) for d, a in pushes(args[i + 1], directory))
                     break
         if program == "eval":
-            yield from pushes(" ".join(args), directory)
+            yield from ((None if unknown else d, a) for d, a in pushes(" ".join(args), directory))
         if program in ("xargs", "nohup", "time", "caffeinate", "timeout"):
             # The rest of the line is the command that runs.
             rest = args[:]
@@ -90,7 +124,7 @@ def pushes(command, cwd):
                     if rest.pop(0) in valued and rest:
                         rest.pop(0)
             if rest and Path(rest[0]).name == "git":
-                yield from pushes(shlex.join(rest), directory)
+                yield from ((None if unknown else d, a) for d, a in pushes(shlex.join(rest), directory))
         if program != "git":
             continue
         has_options = bool(args and args[0].startswith("-"))
@@ -102,10 +136,10 @@ def pushes(command, cwd):
             elif opt in ("-c", "--git-dir", "--work-tree", "--namespace", "--config-env") and args:
                 args.pop(0)
         if args and args[0] == "push":
-            yield directory, args[1:]
+            yield None if unknown else directory, args[1:]
         elif has_options and args[1:2] == ["push"]:
             # An unknown global option may consume the word before push.
-            yield directory, args[2:]
+            yield None if unknown else directory, args[2:]
 
 
 def target(args, default, branch):
@@ -189,6 +223,19 @@ def main():
         if "push" not in command:
             return
         for directory, args in pushes(command, Path(payload.get("cwd") or ".")):
+            if directory is None:
+                # No repo to read: deny a push that can reach the default branch.
+                if target(args, "main", "main"):
+                    reason = ("每張票走一個 PR，不直接推 main。這個指令先切到一個還不存在的資料夾，看不出推送的是哪個 repo；"
+                              "請把推送單獨下成一個指令，推票的分支並執行 sk pr open。 / One PR per ticket. "
+                              "This command changes to a directory that does not exist yet, so the repo of the "
+                              "push is unknown. Run the push as its own command: push the ticket branch and run sk pr open.")
+                    log(f"{now} unknown-repo - 0 {mask(command)[:300]}")
+                    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                      "permissionDecision": "deny", "permissionDecisionReason": reason}},
+                                     ensure_ascii=False))
+                    return
+                continue
             try:
                 result = check(directory, args)
             except (ValueError, FileNotFoundError) as exc:
