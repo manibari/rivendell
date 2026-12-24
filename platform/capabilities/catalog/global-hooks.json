@@ -3,6 +3,12 @@
   "hooks": [
     {
       "event": "PreToolUse",
+      "matcher": "Bash",
+      "command": "~/.claude/skills/agent-code-dispatch/scripts/pr_rule_hook.py",
+      "why": "2026-12-23「每張票走一個 PR，不直接推 main」「其實我是要強製機製的」「不然未來只會發生一直被鑽漏洞的是」 / Block direct pushes to the default branch."
+    },
+    {
+      "event": "PreToolUse",
       "matcher": "Bash|Write",
       "command": "~/.claude/skills/slide-workflow/scripts/storyline-gate-hook.sh",
       "why": "Deck generation is blocked while a storyline.md exists that is not signed-off (slide-workflow Gate 0). Escape: SK_SKIP_STORYLINE_GATE=1 or .storyline-gate-off"

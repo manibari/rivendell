@@ -536,6 +536,13 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   refuses comments that come too fast. The owner reads the review when the owner closes
   the issue.
 
+For a Codex review, include the writer's run record path in the focus file.
+Read the log beside the output at `review.md.log`. For a Claude review, write
+`review.md` directly. For GitHub tickets, post either review with the second command.
+
+    sk pr review --ticket "$ticket" --writer "$writer" --base origin/main --focus-file focus.md --out review.md
+    sk pr post --ticket "$ticket" --pr "$number" --file review.md
+
 ### 6. Decide
 
 Two lanes (owner 2026-12-23: 「請大家後續用 github 當標準版控，開發流程與 QA 基本上要走完全套」
@@ -579,6 +586,11 @@ Claude's reading, not yet confirmed by the owner:
      changes; who wrote it, with the model; the tests; "Review: in the comments".
      Do not write `closes`, `fixes` or `resolves` before the issue number: GitHub would
      close the issue at the merge, and only the owner closes an issue.
+     For GitHub tickets, this command pushes the ticket branch and opens the PR
+     (steps 2 and 3). Omit `--footer-file` when there is no footer.
+
+         sk pr open --ticket "$ticket" --writer "$writer" --summary-file summary.md --tests "$tests" --footer-file footer.md
+
   4. Run the cross review of step 5c on the pushed branch. Post it (step 5c, last item).
   5. `Verdict: changes needed`: fix, commit, push, and run the cross review again on the
      new commits. The reviewer of a fix is not the writer of that fix.
@@ -669,6 +681,9 @@ proxy starts on the first qwen run and keeps running; stop it with `proxy stop`.
 `CODEX_HOME=~/.codex-qwen`, so `/tokens` counts it under the Qwen source.
 
 ## Files
+
+- `scripts/pr_rule_hook.py`: blocks direct pushes in Claude Code Bash sessions.
+- Repo-level `scripts/pr_flow.py`: runs `sk pr open`, `sk pr review` and `sk pr post`.
 
 - `scripts/code-run`: launcher (executor choice, proxy lifecycle, run directory).
 - `scripts/qwen_codex_proxy.py`: Responses-stream shim for GMI. Tests:
