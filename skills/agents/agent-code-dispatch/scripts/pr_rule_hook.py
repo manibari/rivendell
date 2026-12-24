@@ -87,6 +87,8 @@ def pushes(command, cwd):
                     stack[-1], cwd, previous = cwd, stack[-1], cwd
             elif target and target != "--" and (cwd / Path(target).expanduser()).is_dir():
                 # A cd to a directory that is not there fails, and the shell stays.
+                # Known limit: a directory that the same command makes is not followed.
+                # Branch protection on GitHub is the layer for that case.
                 if args[0] == "pushd":
                     stack.append(cwd)
                 cwd, previous = cwd / Path(target).expanduser(), cwd
