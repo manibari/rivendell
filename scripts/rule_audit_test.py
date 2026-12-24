@@ -146,7 +146,8 @@ class AuditTests(unittest.TestCase):
         self.check(fixture(comments=[]), "no-review")
         parts = [dict(review(), body=line) for line in ("Reviewer: claude", "Verdict: pass")]
         # A verdict with no "Reviewer:" line is a review in another layout, not no review.
-        self.check(fixture(comments=parts), "review-format")
+        # It also names no reviewer: the "Reviewer:" line is in another comment.
+        self.check(fixture(comments=parts), "review-format", "no-reviewer")
         self.check(fixture(comments=[review(hour=13)]), "review-after-merge")
         self.check(fixture(comments=[review(), review("changes needed", hour=13)]))
 
