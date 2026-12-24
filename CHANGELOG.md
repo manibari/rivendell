@@ -29,6 +29,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.11.0 — sk tickets check：列出資料不齊的 issue；issue 資料齊全的規則 — 2026-12-24
+
+- RIV-052 ISSUE-METADATA-SET: one metadata set for each GitHub issue: type, labels, priority and effort agree and are complete (0b1f717)
+
 ## 0.10.0 — 直接推 main 會被擋下；sk pr 開 PR、跑互審、貼留言 — 2026-12-24
 
 - RIV-051 PR-RULE-GATE: a check refuses a direct push of ticket commits to main, and a command opens the pull request and posts the cross review (b232a44)

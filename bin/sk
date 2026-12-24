@@ -2516,6 +2516,10 @@ if data:
 ' || true
   echo ""
 
+  echo -e "${CYAN}[Issue check]${NC}"
+  python3 "$REPO_DIR/scripts/tickets.py" check --summary 2>&1 || true
+  echo ""
+
   # 6. Portability guard. Runs nightly so a hardcoded path or a pipefail trap
   #    is caught the day it lands, not on the next machine six months later.
   echo -e "${CYAN}[6/11] Portability${NC}"

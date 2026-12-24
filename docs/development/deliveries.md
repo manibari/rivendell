@@ -343,3 +343,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-052-1224",
+  "title": "sk tickets check：列出資料不齊的 issue；issue 資料齊全的規則",
+  "version": "0.11.0",
+  "delivered_on": "2026-12-24",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-052"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/63"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.10.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/63"
+  }
+}
+```

@@ -242,6 +242,48 @@ ticket and closed. The differences from the rules:
 - The repo is public: no customer name, key or customer amount in a ticket.
 - Each ticket merges through one pull request with a cross review; nobody pushes to main
   (`agent-code-dispatch`, steps 5c and 6).
+- One metadata set for each issue, complete and in agreement (owner 2026-12-23, on
+  ChimesERP: 「issue 的寫法沒有統一」「這個沒做好我沒辦法管理」「這還不夠 critical 嗎」). Claude's
+  reading of why: a list is filtered and sorted by these values, so an issue with a gap
+  drops out of the view. The table is the form of ChimesERP. rivendell's issues still
+  have the first form of RIV-049 (`RIV-049 SLUG: title`, three lines of text, no area,
+  no type); the owner the same day: 「你現在 rivendell 的 issue 寫法非常不標準啊」. They move
+  to this form in RIV-052; until then the rivendell profile of the check tests the first
+  form.
+
+  | Part | Rule |
+  |---|---|
+  | Title | `<ID> [<area>] <verb> ...` in the repo's language; areas in one fixed order (`FE+BE`, not `BE+FE`) |
+  | Type | each issue has one: Bug, Feature or Task |
+  | Labels | one value for each key the repo uses: status, source, module |
+  | Priority, effort | one place only. In an organization repo: the fields Priority and Effort, and no label copy. In a personal repo (no fields): labels |
+  | Body | the sections of the repo's issue form, with the same names and heading level |
+  | Unknown | write it as unknown (`來源：未記錄`); do not leave the key out, and do not guess |
+
+  - A value lives in one place. Do not keep a label and a field for the same thing: two
+    copies drift. (2026-12-23, ChimesERP: the repo's own session moved priority and effort
+    to the fields and removed the labels. Claude, from another session, added 642 of the
+    labels back in the same hour, and then had to remove them. Before a bulk change of
+    issues in a repo that another session works in, read what that session does to the
+    issues (their timelines show it) and wait for its answer.)
+  - A default is not a decision. When a tool fills priority Medium for a ticket that
+    nobody ranked, say so in the report; the list then looks sorted and is not.
+  - A mechanical check is the gate, not this text: `sk tickets check [--repo owner/name]`
+    counts the gaps by kind, shows the first 20 issues (`--limit N`; `--json` has all of
+    them), and exits 1 when there is a gap. `sk maintain` runs it each night for the
+    repos in `data/issue-check.json`. Run it yourself after each bulk change of issues,
+    with `--repo` for the repo that you changed, and put its first line (issues, issues
+    with a gap) in the report. (RIV-052.)
+  - Before a bulk move of tickets to GitHub: agree the form first, put the issue forms
+    on the default branch, convert through one function, and run the check on the result
+    before the owner looks. (2026-12-23, ChimesERP: about 950 tickets moved in one hour
+    while the issue forms were still on a branch. Result: 288 body layouts, 147 titles
+    with no area, 86 English titles, 564 open issues with no priority label.)
+  - A bulk rewrite of issue text reads each issue again just before it writes, keeps a
+    copy of the old text, checks that no line is lost, and starts with 20 issues that a
+    person looks at. Match headings by their start, not by the whole line. (Same day:
+    a rewrite by Claude did not know the heading 「規格說明（第一步：…）」 and moved its
+    text under another section; 2 of 134 issues, restored from the copy.)
 - Why: 19 of 47 tickets waited for acceptance, and nothing showed the queue (rule 7).
   GitHub shows it, sends a notice, and the owner can accept on the phone.
 - Reference: rivendell `scripts/tickets.py`, `scripts/release.py`,

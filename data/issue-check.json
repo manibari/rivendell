@@ -1,0 +1,31 @@
+{
+  "Chimes-AI-Projects/Chimes-ERP": {
+    "sep": "：",
+    "title_pattern": "^ERP-\\d+ \\[[^\\]]+\\] \\S",
+    "types": ["Bug", "Feature", "Task"],
+    "label_keys": [
+      {"key": "狀態", "required_when": "open", "values": ["待做", "進行中", "等驗收", "暫緩"]},
+      {"key": "來源", "required_when": "always", "values": null},
+      {"key": "模組", "required_when": "always", "values": null}
+    ],
+    "label_forbidden": ["優先", "工作量"],
+    "field_map": [
+      {"field": "Priority", "label_key": "優先", "map": {}},
+      {"field": "Effort", "label_key": "工作量", "map": {}}
+    ],
+    "body_sections": ["目的分類", "背景與目的", "規格說明", "驗收標準"],
+    "area_order": ["QA", "FE", "BE", "OPS", "DOC"]
+  },
+  "manibari/rivendell": {
+    "sep": ":",
+    "title_pattern": "^RIV-\\d+ [A-Z0-9-]+: \\S",
+    "types": null,
+    "label_keys": [
+      {"key": "module", "required_when": "always", "values": null}
+    ],
+    "field_map": [],
+    "body_sections": [],
+    "body_pattern": "tickets.BODY",
+    "area_order": []
+  }
+}
