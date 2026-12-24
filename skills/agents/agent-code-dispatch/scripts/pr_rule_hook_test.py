@@ -71,6 +71,14 @@ class HookTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.deny(command)
         self.deny('git -C "test repo" push origin main', self.root)
+        # The form that passed the first live trial: cd, then the push.
+        for command in ('cd "test repo" && git push origin main', 'cd "test repo"; git push',
+                        'cd "test repo" && git checkout -q main && git push origin main',
+                        'pushd "test repo" && git push origin HEAD:main',
+                        f"cd '{self.root / 'test repo'}' && git push origin main",
+                        'cd / && cd - ; cd "test repo" && git push origin main'):
+            with self.subTest(command=command):
+                self.deny(command, self.root)
 
     def test_ignore(self):
         self.git("tag", "v1")
