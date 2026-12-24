@@ -1,0 +1,10 @@
+{
+  "manibari/rivendell": {
+    "ticket": "RIV-\\d+",
+    "release_subject": "^(release: |docs: ticket snapshot after )"
+  },
+  "Chimes-AI-Projects/Chimes-ERP": {
+    "ticket": "ERP-\\d+",
+    "release_subject": "^(release|chore\\(release\\))"
+  }
+}

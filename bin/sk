@@ -96,6 +96,7 @@ Deploy & Infrastructure:
                       Remove worktrees under .worktrees/ or .claude/worktrees/ with no
                       confirmation; keeps one in use or with tracked changes.
   tickets <command>   管理 GitHub 票 / Manage GitHub tickets
+  rule-audit [--repo owner/name] [--since ISO|Nh] [--json]  稽核合併與審查 / Audit merges and reviews
   pr <command>        建立 PR、交叉審查與張貼結果 / Open a PR, cross-review and post results
   live [--json]       顯示即時開發看板；--json 輸出 JSON
   code exec --executor qwen|codex|gemini -C <dir> --brief-file <f>
@@ -2520,6 +2521,10 @@ if data:
   python3 "$REPO_DIR/scripts/tickets.py" check --summary 2>&1 || true
   echo ""
 
+  echo -e "${CYAN}[Rule audit]${NC}"
+  python3 "$REPO_DIR/scripts/rule_audit.py" 2>&1 || true
+  echo ""
+
   # 6. Portability guard. Runs nightly so a hardcoded path or a pipefail trap
   #    is caught the day it lands, not on the next machine six months later.
   echo -e "${CYAN}[6/11] Portability${NC}"
@@ -4801,6 +4806,7 @@ case "${1:-help}" in
               PYTHONPATH="$REPO_DIR/platform/monitoring${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import json, sys; from live import build_board, format_board; board = build_board(); print(json.dumps(board, ensure_ascii=False) if "--json" in sys.argv else format_board(board))' "$@" ;;
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
   tickets) shift; exec python3 "$REPO_DIR/scripts/tickets.py" "$@" ;;
+  rule-audit) shift; exec python3 "$REPO_DIR/scripts/rule_audit.py" "$@" ;;
   pr) shift; exec python3 "$REPO_DIR/scripts/pr_flow.py" "$@" ;;
   worktree)   shift; [ "${1:-}" = rm ] && shift || { echo "Usage: sk worktree rm [--branch] [--discard] <path>..."; exit 2; }
               exec python3 "$REPO_DIR/skills/quality/session-away-guard/scripts/worktree_rm.py" "$@" ;;
