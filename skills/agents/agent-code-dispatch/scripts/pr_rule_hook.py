@@ -49,6 +49,8 @@ def segments(command):
                 if words:
                     yield words
                 words = []
+                # A subshell has its own directory: tell the caller where it starts and ends.
+                yield from ([char] for char in token if char in "()")
             else:
                 words.append(token)
     except ValueError:
@@ -62,14 +64,27 @@ def segments(command):
 
 def pushes(command, cwd):
     previous = cwd
+    stack = []   # pushd and popd
+    shells = []  # the state outside each open subshell
     for args in segments(command):
         # `cd <dir>` earlier in the command moves the later commands. A subshell end is
         # not tracked: the hook then checks the push in the directory of the last cd.
+        if args in (["("], [")"]):
+            if args == ["("]:
+                shells.append((cwd, previous, list(stack)))
+            elif shells:
+                cwd, previous, stack = shells.pop()
+            continue
         if args and args[0] in ("cd", "pushd", "popd"):
             target = args[1] if len(args) > 1 else ""
-            if args[0] == "popd" or target == "-":
+            if args[0] == "popd":
+                if stack:
+                    cwd, previous = stack.pop(), cwd
+            elif target == "-":
                 cwd, previous = previous, cwd
             elif target and target != "--":
+                if args[0] == "pushd":
+                    stack.append(cwd)
                 cwd, previous = cwd / Path(target).expanduser(), cwd
             continue
         directory = cwd

@@ -76,9 +76,19 @@ class HookTests(unittest.TestCase):
                         'cd "test repo" && git checkout -q main && git push origin main',
                         'pushd "test repo" && git push origin HEAD:main',
                         f"cd '{self.root / 'test repo'}' && git push origin main",
-                        'cd / && cd - ; cd "test repo" && git push origin main'):
+                        'cd / && cd - ; cd "test repo" && git push origin main',
+                        '(cd "test repo" && git push origin main)',
+                        '(cd /tmp && ls); cd "test repo" && git push',
+                        'pushd /tmp && pushd / && popd && popd && cd "test repo" && git push',
+                        'cd "test repo/.." && git -C "test repo" push origin main'):
             with self.subTest(command=command):
                 self.deny(command, self.root)
+        # The directory of a subshell ends with it: these pushes run where there is no repo.
+        for command in ('(cd "test repo" && git status) && git push origin main',
+                        'pushd "test repo" && popd && git push origin main',
+                        'cd "test repo" && cd - && git push'):
+            with self.subTest(command=command):
+                self.assertEqual(self.invoke(command, self.root), "")
 
     def test_ignore(self):
         self.git("tag", "v1")
