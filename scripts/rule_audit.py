@@ -158,6 +158,8 @@ def main():
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
+    if args.limit < 0:
+        parser.error("--limit 不可小於 0 / --limit must not be negative")
     reports = {}
     failed = False
     for repo in [args.repo] if args.repo else profiles:

@@ -82,6 +82,19 @@ class AuditTests(unittest.TestCase):
         self.assertEqual([f["code"] for f in report["findings"]], list(codes))
         return report
 
+    def test_text_limit(self):
+        repo = fixture()
+        repo[f"commits/{SHA}/pulls"] = []
+        full = self.run_cli({RIV: repo}, 1, "--repo", RIV, "--since", START).stdout
+        self.assertIn("direct-push 1", full)
+        self.assertIn(SHA[:7], full)
+        cut = self.run_cli({RIV: repo}, 1, "--repo", RIV, "--since", START, "--limit", "0").stdout
+        self.assertIn("direct-push 1", cut)
+        self.assertNotIn(SHA[:7], cut)
+        # A negative limit is an argument error, not a wrong count.
+        bad = self.run_cli({RIV: repo}, 2, "--repo", RIV, "--since", START, "--limit", "-1")
+        self.assertIn("--limit", bad.stderr)
+
     def test_release_requires_merged_pull(self):
         repo = fixture()
         self.assertEqual(self.check(repo)["pulls"], 1)
