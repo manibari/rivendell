@@ -31,6 +31,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.12.0 — 每晚稽核：列出沒照 PR 與互審規則走的合併 — 2026-12-24
+
+- RIV-054 RULE-AUDIT: a nightly audit lists each merged change that did not follow the pull request and cross review rules (1a5a818)
+
 ## 0.11.1 — 擋推送的檢查會跟著指令裡的 cd 判斷 — 2026-12-24
 
 - RIV-053 PUSH-HOOK-CD: the push hook follows cd in the command (aa09d82)
