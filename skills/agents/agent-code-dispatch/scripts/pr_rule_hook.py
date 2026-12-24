@@ -82,7 +82,11 @@ def pushes(command, cwd):
                     cwd, previous = stack.pop(), cwd
             elif target == "-":
                 cwd, previous = previous, cwd
-            elif target and target != "--":
+            elif args[0] == "pushd" and not target:
+                if stack:  # a bare pushd swaps the two top directories
+                    stack[-1], cwd, previous = cwd, stack[-1], cwd
+            elif target and target != "--" and (cwd / Path(target).expanduser()).is_dir():
+                # A cd to a directory that is not there fails, and the shell stays.
                 if args[0] == "pushd":
                     stack.append(cwd)
                 cwd, previous = cwd / Path(target).expanduser(), cwd

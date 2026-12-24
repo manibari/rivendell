@@ -80,7 +80,9 @@ class HookTests(unittest.TestCase):
                         '(cd "test repo" && git push origin main)',
                         '(cd /tmp && ls); cd "test repo" && git push',
                         'pushd /tmp && pushd / && popd && popd && cd "test repo" && git push',
-                        'cd "test repo/.." && git -C "test repo" push origin main'):
+                        'cd "test repo/.." && git -C "test repo" push origin main',
+                        'cd "test repo" && pushd /tmp && pushd && git push origin main',
+                        'cd "test repo"; cd missing-dir; git push origin main'):
             with self.subTest(command=command):
                 self.deny(command, self.root)
         # The directory of a subshell ends with it: these pushes run where there is no repo.
