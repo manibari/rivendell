@@ -181,16 +181,16 @@ reads the card.
 | `### 目的分類` | Who gets what from it, in one sentence | Always |
 | `### 背景與目的` | The words of the owner, quoted. A bug also has 重現步驟, 預期, 實際 | Always |
 | `### 規格說明` | What changes. Three fixed lines: `資料流：碰到／沒碰（…）`, `權限：碰到／沒碰（…）`, `不做：…` | Always |
-| `### 相依性` | Tickets that must be merged first, or 「無」 | Always |
 | `### 驗收標準 (AC)` | 1 to 7 check boxes. Each one is a result that a person can see or a command can show | Always |
+| `### 相依性` | Only the reason of a dependency. The dependency itself is the GitHub link "blocked by" | When there is one |
 
-Not in the text, because GitHub has a place for it: state, team and module (labels), type (Bug, Feature, Task), version
-(release), writer and reviewer (pull request).
+The rule: a fact that GitHub has a field for is not in the text. One fact, one place.
 
 Three checks, each with its own subject:
 
 1. Form, by a program, before the issue exists. The console and `sk tickets new` refuse a ticket with a missing section, no
-   check box, or no answer for 資料流 and 權限. A person who writes an issue on GitHub gets the same form as a template.
+   check box, or no answer for 資料流 and 權限. For a person on github.com the same sections are an issue form
+   (`.github/ISSUE_TEMPLATE/ticket.yml`; GitHub writes each field as a `###` heading), and blank issues are off.
 2. Sense, by 門下省: the questions of `.sk/court.json`.
 3. Result, by 監察御史 and 侍御史: each check box, with what they saw.
 
@@ -198,30 +198,40 @@ A card that is too large (more than 7 check boxes, or two subjects) goes back to
 
 ## GitHub is the truth
 
-Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你的票務的真實資訊」.
+Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你的票務的真實資訊」「要定義清楚，尤其要跟 github 既有功能整合清楚」.
 
 - The console has no ticket table of its own. It reads GitHub and writes to GitHub. The short cache (45 s) is not a source.
 - A button or a program changes GitHub first. The screen changes only after GitHub accepted the change.
 - When GitHub cannot be read, the page says so and shows the time of the last read. It does not show "0 cards".
-- A change that a person makes on GitHub itself shows on the next read. There is no second place to repair.
-- Each card links to its issue, pull request and release.
+- A change that a person makes on GitHub itself shows on the next read.
+- Only the state of a program on this Mac is not on GitHub: session, minutes, memory, stalled or not.
 
-| Fact | Where it is on GitHub |
-|---|---|
-| Card, text, acceptance list | Issue |
-| Station | One label (table below); live = the issue is closed |
-| Team (州) | Label `team:1`, `team:2` |
-| Order in the queue | Label `priority:*`, then the issue number; a returned card goes first |
-| Result of 門下省, 監察御史, 侍御史; the reason of a return; the round | Comment on the issue with the model that wrote it |
-| Code and its review | Pull request, `refs #N` |
-| Waits for the owner | Label `owner:decide` |
-| Version and its cards | Release and tag; the notes list the issues |
+### Each fact and its GitHub feature
 
-Only this is not on GitHub, because it is the state of a program on this Mac: session, minutes, memory, stalled or not.
+| Fact | GitHub feature | Rule |
+|---|---|---|
+| Card | Issue | One subject. The number of GitHub is the key; the ID in the title is the name |
+| One plan of 中書省 with 2 or more cards | Parent issue with sub-issues | The parent has no station. It closes when all its cards are closed |
+| Feature, bug, other | Issue type `Feature`, `Bug`, `Task` | Decides the full line or the short line together with 資料流 and 權限 |
+| A card that needs another one first | "Blocked by" link | 尚書省 does not assign a card with an open blocker |
+| Station | Label, one `status:*` at most | Table below |
+| Team (州) | Label `team:1`, `team:2` | Models have no GitHub account, so not the assignee |
+| Module | Label `module:*` | From the blueprint |
+| Order | Label `priority:high`, else none; then the issue number | A returned card goes first |
+| The person who is responsible | Assignee | A real person only, never a model |
+| Waits for the owner | Label `owner:decide` | With a comment that says the question and the choices |
+| A date that was promised | Milestone | Not a version |
+| Work on a card | Branch `team-1/<ID>`, pull request, draft while the 刺史 works | `refs #N` in the text. No "closes", and no link in the box "Development": both can close the issue at the merge, before the deployment |
+| Result of a check | Comment with the itemized review, and a commit status on the last commit: `sk/tests`, `sk/qa` (監察御史) | A new commit has no status, so an old pass is never used for new code |
+| Merge | Merge commit of the pull request | The program of 尚書省 中央, one at a time |
+| Big QA of 侍御史 | Commit status `sk/censor` on the merge commit, and a comment on the issue | |
+| Version | Tag and release; the notes list the issues | |
+| What is live | Deployment `production` with its status | The number next to the project name comes from here, not from the release |
+| End of a card | Issue closed as `completed`, after the deployment succeeded | Not done: `not planned`. The same as another one: `duplicate`, with the link |
 
 | Station | Label |
 |---|---|
-| 中書省 | `gate:returned` or `owner:decide` with no `status:*` |
+| 中書省 | `gate:returned` or `owner:decide`, with no `status:*` |
 | 門下省 | no label yet |
 | 尚書省 地方: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
 | 御史臺 地方: in check, returned | `status:qa`, `status:returned` |
@@ -229,7 +239,28 @@ Only this is not on GitHub, because it is the state of a program on this Mac: se
 | 御史臺 中央 | `status:review` (it exists and means "waits for acceptance") |
 | 尚書省 中央: release | `status:release` |
 
-A card has at most one `status:*` label. `sk loop check` reports a card with two.
+A project can have its own label names; `.sk/court.json` maps them. `sk loop check` reports a card with two `status:*` labels.
+
+### What GitHub enforces, and what only our program enforces
+
+Checked on 2026-12-26 with the login of the owner:
+
+| | rivendell (public, personal account) | ChimesERP (private, organization) |
+|---|---|---|
+| Issue type, sub-issues, blocked by, milestone, deployment, commit status | Yes | Yes |
+| Used today | None of them; 49 open issues | Type, milestone and assignee on all 876; blocked by and sub-issues on none |
+| Rules for `main` (a pull request is necessary, named statuses must pass, no force push) | Available, **not switched on** | **Refused by GitHub (403)**: needs a paid plan, or a public repository |
+| Releases, deployments, issue form | None yet | None yet |
+
+- rivendell: switch on a ruleset for `main`: pull request, `sk/tests`, `sk/qa`, no force push, nobody can bypass it.
+  Then GitHub refuses a merge with no check, also when our hook does not run.
+- ChimesERP: until the plan changes, only our hooks and programs refuse. A person or a tool outside them can still push.
+- All programs use the account of the owner today. Thus GitHub cannot tell the owner from a program, an approval of a pull
+  request is not possible (the author cannot approve it), and a mention sends no message to the owner. A GitHub App for the
+  programs repairs all three. The statuses above work without it.
+
+Not used: Projects (a second place for the station, and the login has no permission for it) and Discussions (the talk is in
+Claude Code).
 
 ## The way of a card and its checks
 
@@ -265,8 +296,9 @@ Open, not decided by the owner:
 3. The 侍御史 finds that main is broken after a merge. Proposal: the program stops all merges and reverts that one card by a
    pull request; the card goes back to its 州.
 4. A fault after the deployment. Proposal: the health check fails, the program puts the version before back, and opens a card.
-5. A card that needs another card first. Proposal: GitHub "blocked by"; 尚書省 does not assign it before the other is merged.
+5. A GitHub App for the programs, so that GitHub knows who wrote, who checked, and can send a message to the owner.
 6. What always goes to the owner. Proposal: money amounts, who may see what, deleting data, a card with 3 returns.
+7. Rules for `main` on GitHub: switch them on for rivendell now; a paid plan for the organization of ChimesERP.
 
 ## Hundreds of cards
 
