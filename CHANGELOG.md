@@ -33,6 +33,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.14.0 — dev-test-speed：碰 SQL 行為的測試要在正式環境的資料庫引擎上跑 — 2026-12-25
+
+- RIV-060 TEST-ON-POSTGRES: dev-test-speed says that a test of SQL behavior runs on PostgreSQL (c5b5fdd)
+
 ## 0.13.0 — 合併與驗收走列點審查並由工具檢查；驗收通過由 AI 關票 — 2026-12-24
 
 - RIV-055 ITEMIZED-GATES: merge and acceptance go through an itemized review that a tool checks; the AI closes the issue when acceptance passes (f31d4b1)
