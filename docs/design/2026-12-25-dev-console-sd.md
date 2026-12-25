@@ -238,7 +238,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 
 | Station | Label |
 |---|---|
-| Stock | no `gate:*` and no `status:*` |
+| Stock | none of the labels below, or `status:in-progress` with no session (a fault that the stock line counts) |
 | 中書省 | `gate:returned`. A plan that is not agreed is not an issue yet |
 | 門下省 | `gate:waiting` |
 | 尚書省 地方: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
@@ -249,7 +249,8 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | 尚書省 中央: release | `status:release` |
 
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
-sub-issues is a plan, not a card, and has no station. `sk loop check` reports a card with two `status:*` labels.
+sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
+station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
 `scripts/tickets.py` reads only the old form today (title, three header lines); RIV-076 changes it before the old form goes.
 
 ### What GitHub enforces, and what only our program enforces
@@ -323,7 +324,7 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
 | 門下省 | One session for each card, 3 at the same time. A card with no pass does not go on |
 | 尚書省 地方 | 1 card in work for each 州; no next card while 2 cards have `status:qa` in that 州 |
 | 御史臺 地方 | 1 card in check for each 州, the others wait; a waiting card is a fault only after 30 min with no check in that 州. The model is not the model that wrote the card |
-| 尚書省 中央 merge | One card at a time: newest main, tests, merge. The next one waits for the result of the 侍御史 (open proposal 3). No card without the pass of the 監察御史 |
+| 尚書省 中央 merge | One branch at a time: newest main, tests, merge. The next one waits for the result of the 侍御史 (open proposal 3). No branch with a card that did not pass. When only newest main was added and there was no conflict, the program writes `sk/qa` again on the new commit after the tests pass. A conflict goes back to the 州 |
 | 御史臺 中央 | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code. The model is not the model that wrote the card |
 | 尚書省 中央 release | Version, deployment, health check, close. No card without the pass of the 侍御史 |
 
@@ -353,8 +354,8 @@ Open, not decided by the owner:
 
 Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合適，積壓幾百張 ticket」.
 
-- Flow and stock are two things. A card is in the flow when a session, a check or the owner has it now. All other open issues
-  are stock. The board shows the flow. One line above it shows the stock: the count, and how many say "in progress" with no
+- Flow and stock are two things. A card is in the flow when it has a station label or `owner:decide`, except `status:in-progress`
+  with no session. All other open issues are stock. The board shows the flow. One line above it shows the stock: the count, and how many say "in progress" with no
   session.
 - 尚書省 takes a card from the stock only when a 州 has a free place. New stock does not make the flow longer.
 - The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
@@ -425,7 +426,7 @@ RIV-064 moves the rivendell part to `.sk/court.json`. ChimesERP keeps its entry 
 
 ## Talk to a person
 
-`codex exec resume <session>` continues a Codex session, the same with `CODEX_HOME=~/.codex-gemini` a Gemini session, and `claude --resume <id>` a Claude session.
+`codex exec resume <session>` continues a Codex session, `sk code exec` does the same for a Gemini session, because it holds the gateway settings, and `claude --resume <id>` a Claude session.
 A message that arrives while a run is in progress waits until the run ends. The panel says so.
 
 ## Tickets and order
@@ -440,6 +441,7 @@ A message that arrives while a run is in progress waits until the run ends. The 
 | 6 | RIV-068 talk to a person | A click on a face opens that session |
 | 6 | RIV-070 loop gate | One ticket for each team; a program refuses the next one |
 | 7 | RIV-071 overview and RIV-072 skills page | All projects on one page; skills by project and step |
+| 7 | RIV-073 new project, RIV-074 stock page, RIV-075 GitHub release, RIV-076 ticket form | A project starts from its name; old cards are sorted; the live version is on GitHub; one form for all tickets |
 | 8 | RIV-069 trial | Three small rivendell tickets go through the full line; tokens for each ticket against the week of 2026-12-18 |
 
 RIV-064 and RIV-066 touch different files and can run at the same time. ChimesERP starts after RIV-069.

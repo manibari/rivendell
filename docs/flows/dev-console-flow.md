@@ -51,6 +51,6 @@ flowchart TD
 
 - Each project has its own offices, people, rules and chat. The page shows one project at a time.
 - The console opens on the overview of all projects. Orange on a row means that the project needs the owner.
-- A decision for the owner comes from the 中書省 of that project only, one at a time, with a link to the ticket.
+- A decision for the owner stands on 中書省 of that project, 3 at most, with the question, the choices and a link to the ticket.
 - Orange means one thing: the owner must do something.
 - On a phone, one level is visible at a time. The input of the office is always at the bottom.
