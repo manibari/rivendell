@@ -167,6 +167,35 @@ Owner 2026-12-26: 「應該是要設定名稱，然後跟中書省討論完後�
    and the first issue. A talk that ends before this leaves nothing on GitHub.
 4. For a repository that exists, step 3 is one pull request with the missing files. It changes no other file.
 
+## The form of a ticket
+
+Owner 2026-12-26: 「你有沒有先定義清楚票的格式啊」. Counted on that day: all 876 open tickets of ChimesERP have the same sections;
+none of the 48 of rivendell has a section or a check box. One form for all projects, taken from ChimesERP, so its tickets
+need no change.
+
+Title: `<ID> [<area>] <one sentence: what is different after the work>`. The text is Traditional Chinese, because the owner
+reads the card.
+
+| Section | Content | Required |
+|---|---|---|
+| `### 目的分類` | Who gets what from it, in one sentence | Always |
+| `### 背景與目的` | The words of the owner, quoted. A bug also has 重現步驟, 預期, 實際 | Always |
+| `### 規格說明` | What changes. Three fixed lines: `資料流：碰到／沒碰（…）`, `權限：碰到／沒碰（…）`, `不做：…` | Always |
+| `### 相依性` | Tickets that must be merged first, or 「無」 | Always |
+| `### 驗收標準 (AC)` | 1 to 7 check boxes. Each one is a result that a person can see or a command can show | Always |
+
+Not in the text, because GitHub has a place for it: state, team and module (labels), type (Bug, Feature, Task), version
+(release), writer and reviewer (pull request).
+
+Three checks, each with its own subject:
+
+1. Form, by a program, before the issue exists. The console and `sk tickets new` refuse a ticket with a missing section, no
+   check box, or no answer for 資料流 and 權限. A person who writes an issue on GitHub gets the same form as a template.
+2. Sense, by 門下省: the questions of `.sk/court.json`.
+3. Result, by 監察御史 and 侍御史: each check box, with what they saw.
+
+A card that is too large (more than 7 check boxes, or two subjects) goes back to 中書省 to be split.
+
 ## GitHub is the truth
 
 Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你的票務的真實資訊」.
