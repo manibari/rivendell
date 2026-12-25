@@ -104,10 +104,9 @@ def run_next_batch(
                     stopped_early = True
                     break
                 continue
-            is_decide = ticket_gate_core.OWNER_DECIDE_LABEL in labels
-            if not ticket_gate_core.has_new_content(
-                issue, comments, ticket_id, state_records, require_gate_comment=is_decide
-            ):
+            if ticket_gate_core.rereview_block_message(
+                court, issue, labels, comments, ticket_id, state_records
+            ) is not None:
                 gh_read_streak = 0
                 continue
         try:

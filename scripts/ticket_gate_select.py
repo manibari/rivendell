@@ -11,6 +11,42 @@ MAX_OTHER_TICKETS = 60
 TICKET_PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+(?=$|[^A-Za-z0-9-])")
 ASCII_WORD_RE = re.compile(r"[a-z0-9]+")
 CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+OWNER_DECISION_RE = re.compile(r"^(?:老闆決定|Owner decision)[：:]\s*\S", re.IGNORECASE)
+OWNER_DECISION_HINT = "請回覆新留言，首行以「老闆決定：」或「Owner decision:」開頭並寫下決定內容。"
+OWNER_DECISION_REQUIRED_MSG = (
+    "需要老闆決定留言（首行以「老闆決定：」或「Owner decision:」開頭並附內容），不重審 / "
+    "Owner decision comment required (first line starting with '老闆決定：' or 'Owner decision:' with text); "
+    "not reviewed again"
+)
+
+
+def first_line(text: str | None) -> str:
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def is_owner_decision_comment(comment: dict) -> bool:
+    return bool(OWNER_DECISION_RE.match(first_line(comment.get("body"))))
+
+
+def has_owner_decision(
+    comments: list[dict],
+    is_trusted_fn: Callable[[dict], bool],
+    is_gate_comment_fn: Callable[[dict], bool],
+) -> bool:
+    gate_entries = [(idx, item) for idx, item in enumerate(comments) if is_gate_comment_fn(item)]
+    if not gate_entries:
+        return any(is_trusted_fn(comment) and is_owner_decision_comment(comment) for comment in comments)
+    last_idx, last_gate = gate_entries[-1]
+    last_gate_time = parse_iso(last_gate.get("created_at"))
+    for idx, comment in enumerate(comments):
+        if idx > last_idx and is_trusted_fn(comment) and is_owner_decision_comment(comment):
+            comment_time = parse_iso(comment.get("created_at"))
+            if last_gate_time is None or comment_time is None or comment_time >= last_gate_time:
+                return True
+    return False
 
 
 def parse_iso(value: str | None) -> datetime | None:

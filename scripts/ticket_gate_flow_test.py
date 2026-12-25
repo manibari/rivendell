@@ -200,7 +200,7 @@ class TicketGateFlowTests(unittest.TestCase):
 
     def test_pass_removes_owner_decide_and_returned_labels(self) -> None:
         gate_note = make_comment("OWNER", "2026-12-25T10:00:00Z", "門下省：退回（第 2 次）\n- asked（不通過）：缺理由")
-        owner_reply = make_comment("OWNER", "2026-12-25T10:30:00Z", "已補充需求")
+        owner_reply = make_comment("OWNER", "2026-12-25T10:30:00Z", "老闆決定：已補充需求，同意放行")
         self.set_gh(
             [make_issue(66, "RIV-066", labels=["gate:returned", "owner:decide"])],
             {"66": [gate_note, owner_reply]},
@@ -215,7 +215,7 @@ class TicketGateFlowTests(unittest.TestCase):
         self.assertTrue(any("gate%3Areturned" in ep for ep in deleted))
         self.assertTrue(any("owner%3Adecide" in ep for ep in deleted))
 
-    def test_next_owner_decide_skips_unchanged_and_rereviews_on_answer_or_body_change(self) -> None:
+    def test_next_owner_decide_skips_plain_or_body_change_and_rereviews_on_decision(self) -> None:
         gate_note = make_comment("OWNER", "2026-12-25T10:00:00Z", "門下省：退回（第 2 次）\n- asked（不通過）：缺理由")
         self.set_gh(
             [
@@ -224,13 +224,14 @@ class TicketGateFlowTests(unittest.TestCase):
                     updated_at="2026-12-25T10:00:00Z",
                 ),
                 make_issue(
-                    20, "RIV-020", labels=["gate:returned", "owner:decide"],
-                    updated_at="2026-12-25T10:15:00Z",
+                    20, "RIV-020", body="zh: 已由負責人改寫\nmodule: tickets\nversion: -",
+                    labels=["gate:returned", "owner:decide"],
+                    updated_at="2026-12-25T11:00:00Z",
                 ),
             ],
             {
-                "10": [gate_note],
-                "20": [gate_note, make_comment("NONE", "2026-12-25T10:15:00Z", "ping")],
+                "10": [gate_note, make_comment("OWNER", "2026-12-25T10:30:00Z", "同意照此實作")],
+                "20": [gate_note],
             },
         )
         proc_skip = self.run_gate("next", "--max", "5", "--json")
@@ -250,8 +251,8 @@ class TicketGateFlowTests(unittest.TestCase):
                 ),
             ],
             {
-                "10": [gate_note, make_comment("OWNER", "2026-12-25T10:30:00Z", "同意照此實作")],
-                "20": [gate_note],
+                "10": [gate_note, make_comment("OWNER", "2026-12-25T10:30:00Z", "老闆決定：同意照此實作")],
+                "20": [gate_note, make_comment("OWNER", "2026-12-25T11:10:00Z", "Owner decision: proceed with updated body")],
             },
         )
         self.set_claude([claude_ok(valid_items()), claude_ok(valid_items())])

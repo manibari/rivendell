@@ -84,13 +84,6 @@ def is_trusted(entry: dict) -> bool:
     return str(entry.get("author_association") or "").strip().upper() in TRUSTED_ASSOCS
 
 
-def first_line(text: str | None) -> str:
-    for line in (text or "").splitlines():
-        if line.strip():
-            return line.strip()
-    return ""
-
-
 def issue_labels(issue: dict) -> list[str]:
     names: list[str] = []
     for item in issue.get("labels") or []:
@@ -106,6 +99,7 @@ def ticket_id_for(issue: dict) -> str:
     return match.group(1) if match else f"#{issue.get('number')}"
 
 
+first_line = ticket_gate_select.first_line
 parse_iso = ticket_gate_select.parse_iso
 
 
@@ -117,15 +111,11 @@ def is_gate_comment(comment: dict) -> bool:
 
 
 def has_new_content(
-    issue: dict, comments: list[dict], ticket_id: str, state_records: list[dict],
-    *, require_gate_comment: bool = False,
+    issue: dict, comments: list[dict], ticket_id: str, state_records: list[dict]
 ) -> bool:
     gate_entries = [(idx, item) for idx, item in enumerate(comments) if is_gate_comment(item)]
     if not gate_entries:
-        return (
-            ticket_gate_io.has_body_changed(issue, ticket_id, state_records)
-            if require_gate_comment else True
-        )
+        return True
     last_idx, last_gate = gate_entries[-1]
     last_gate_time = parse_iso(last_gate.get("created_at"))
     for idx, comment in enumerate(comments):
@@ -142,6 +132,18 @@ def has_new_content(
         if not times or updated_at > max(times):
             return True
     return False
+
+
+def rereview_block_message(
+    court: ticket_gate_io.CourtConfig, issue: dict, labels: list[str] | set[str],
+    comments: list[dict], ticket_id: str, state_records: list[dict],
+) -> str | None:
+    if OWNER_DECIDE_LABEL in labels:
+        has_dec = ticket_gate_select.has_owner_decision(comments, is_trusted, is_gate_comment)
+        return None if has_dec else ticket_gate_select.OWNER_DECISION_REQUIRED_MSG
+    if court.returned_label in labels and not has_new_content(issue, comments, ticket_id, state_records):
+        return NOTHING_NEW_MSG
+    return None
 
 
 def sanitize_prompt_text(text: str) -> str:
@@ -292,6 +294,7 @@ def build_verdict(
         lines.append(
             f"已達退回上限（{return_count}/{court.max_returns}），中書省須請示專案負責人決定。"
         )
+        lines.append(ticket_gate_select.OWNER_DECISION_HINT)
     lines.append(f"Gate: {answer.model}, {answer.input_tokens} in / {answer.output_tokens} out")
     add_labels = (
         [court.passed_label]
@@ -356,13 +359,11 @@ def review_one(
         prefetched_comments if prefetched_comments is not None
         else ticket_gate_io.fetch_issue_comments(court.repo, int(issue["number"]))
     )
-    is_decide = OWNER_DECIDE_LABEL in labels
-    if (court.returned_label in labels or is_decide) and not has_new_content(
-        issue, comments, ticket_id, records, require_gate_comment=is_decide
-    ):
+    block_msg = rereview_block_message(court, issue, labels, comments, ticket_id, records)
+    if block_msg is not None:
         payload = {
             "ticket": ticket_id, "number": issue.get("number"),
-            "verdict": "unchanged", "message": NOTHING_NEW_MSG,
+            "verdict": "unchanged", "message": block_msg,
         }
         return ReviewOutcome(payload, 0)
     ready = ticket_gate_io.run_ready_check(ticket_id, court.repo, kind)
