@@ -44,12 +44,22 @@ def _playbook_chips(value: Any) -> list[dict[str, str]]:
     return []
 
 
+# The licence of these skills does not allow a copy in this repo (.gitignore, README). They exist on a
+# machine that installed them, so a clean clone must not report them as unknown.
+LICENSED_SKILLS = frozenset({"office-docx", "office-pdf", "office-pptx", "office-xlsx"})
+
+
+def local_skills() -> set[str]:
+    """Names of the skills in the library, plus the licensed ones that the repo cannot hold."""
+    skills_dir = Path(os.environ.get("RIVENDELL_SKILLS_DIR", str(ROOT / "skills")))
+    return {p.parent.name for p in skills_dir.glob("*/*/SKILL.md")} | LICENSED_SKILLS
+
+
 def validate() -> list[str]:
     """Return all definition errors so CI and the API can report the same drift."""
     errors: list[str] = []
     roles, jobs = load_definitions()
-    skills_dir = Path(os.environ.get("RIVENDELL_SKILLS_DIR", str(ROOT / "skills")))
-    local = {p.parent.name for p in skills_dir.glob("*/*/SKILL.md")}
+    local = local_skills()
     role_ids = [role["id"] for role in roles["roles"]]
     if len(role_ids) != len(set(role_ids)):
         errors.append("duplicate role id")

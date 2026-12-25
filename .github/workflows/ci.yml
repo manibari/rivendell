@@ -36,7 +36,7 @@ jobs:
       # Pinned: an unpinned ruff means the lint bar moves without a commit here.
       # Bump deliberately, and run `ruff check apps/dashboard-api/` locally at
       # the same version before you do. Rule set lives in apps/dashboard-api/ruff.toml.
-      - run: pip install -r apps/dashboard-api/requirements.txt ruff==0.16.6
+      - run: pip install -r apps/dashboard-api/requirements.txt -r apps/dashboard-api/requirements-dev.txt ruff==0.16.6
       - run: ruff check apps/dashboard-api/
       - name: Run backend tests
         working-directory: apps/dashboard-api
