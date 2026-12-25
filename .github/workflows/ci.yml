@@ -41,6 +41,9 @@ jobs:
       - name: Run backend tests
         working-directory: apps/dashboard-api
         run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Run backend tests that need pytest
+        working-directory: apps/dashboard-api
+        run: PYTHONPATH=../dashboard-legacy python -m pytest -q tests/test_e2e_overrides.py tests/test_project_name.py
       - name: Run shared library tests
         run: PYTHONPATH=apps/dashboard-legacy python -m unittest discover -s apps/dashboard-legacy/tests -p 'test_*.py'
       - name: Smoke test — verify server imports
