@@ -14,6 +14,19 @@
     {"id": "gemini-2", "name": "Gemini 2", "executor": "gemini"},
     {"id": "claude-2", "name": "Claude 2", "executor": "claude"}
   ],
+  "stations": {
+    "gate": "gate:waiting",
+    "returned-to-drafter": "gate:returned",
+    "assign": "gate:passed",
+    "queued": "status:queued",
+    "work": "status:in-progress",
+    "check": "status:qa",
+    "returned": "status:returned",
+    "merge": "status:merge",
+    "censor": "status:review",
+    "release": "status:release"
+  },
+  "limits": {"owner_decide": 3, "gate_sessions": 3, "work_per_team": 1, "check_waiting_per_team": 2, "merge_to_live": 15, "idle_minutes": 30},
   "gate": {
     "model": "opus",
     "max_returns": 2,
@@ -24,7 +37,7 @@
       {"id": "duplicate", "text": "Is it already done, or does another ticket cover it?"},
       {"id": "checkable", "text": "Can a person check when it is done?"},
       {"id": "one-subject", "text": "Is it one subject, small enough for one ticket?"},
-      {"id": "access-data", "text": "Does it say who may see the result and which data it changes, when it touches access or data?"}
+      {"id": "access-data", "text": "Does it say who may see the result and which data it changes?"}
     ]
   }
 }
