@@ -98,6 +98,8 @@ Deploy & Infrastructure:
   tickets <command>   管理 GitHub 票 / Manage GitHub tickets
   ready <ticket> [--repo owner/name] [--dir <path>] [--kind feature|fix] [--started] [--json]
                       檢查票是否可派工 / Check if a ticket is ready for dispatch
+  stall <check|watch|claim|owner> --project <name>
+                      主開發 session 是否卡住，以及誰負責合併與部署 / Find a stalled main session
   rule-audit [--repo owner/name] [--since ISO|Nh] [--json]  稽核合併與審查 / Audit merges and reviews
   pr <command>        建立 PR、交叉審查與張貼結果 / Open a PR, cross-review and post results
   live [--json]       顯示即時開發看板；--json 輸出 JSON
@@ -4817,6 +4819,7 @@ case "${1:-help}" in
   work-root)  shift; exec python3 "$REPO_DIR/scripts/work_roots.py" "$@" ;;
   deck-index) shift; exec python3 "$REPO_DIR/scripts/deck_index.py" "$@" ;;
   deck-preflight) shift; exec python3 "$REPO_DIR/scripts/deck_preflight.py" "$@" ;;
+  stall) shift; exec python3 "$REPO_DIR/scripts/stall_check.py" "$@" ;;
   suite) shift; exec python3 "$REPO_DIR/scripts/suite_lock.py" "$@" ;;
   help|--help|-h) usage ;;
   *)

@@ -13,7 +13,7 @@ description: >
   new CI workflow (ci-pipeline); watching a live site by hand after a deploy
   (gstack-canary); the version and changelog gate (spine-versioning).
 tags: [deploy, ci, gate, night-shift]
-version: 1.0.1
+version: 1.1.0
 ---
 
 # dev-deploy-gate
@@ -69,6 +69,26 @@ Owner 2026-11-30: 「調整，能在上面跑就跑，沒辦法就在本機」. 
 8. **The morning check reads the logs.** A macOS notice reaches only a person at the Mac,
    and this Mac has no phone channel for scripts yet (Telegram is not configured).
    `dev-night-review` reads the deploy log and the pass records each morning.
+
+9. **Freeze main from the full check to the deploy.** No merge from the start of the full check
+   until the deploy ends. The commit that passes is the commit that goes out. Later merges go
+   to the next batch. A deploy script that accepts only the tip of `origin/main` makes this
+   necessary: one merge after the check makes the pass record useless.
+   - The check fails: merge only the fix of that failure, then start again with a new freeze.
+   - The deploy is blocked from outside (firewall, login, network): keep the freeze, fix the
+     block, and deploy the same commit. Do not start a new check on a newer commit.
+   - A freeze that lasts more than 2 hours: tell the owner what blocks it.
+   (2026-12-25, ChimesERP: v0.781.105 passed at 14:49, the firewall stopped it at 14:53, and
+   merges went on. The new tip v0.781.107 then failed its check. Seven finished tickets waited
+   into the evening.)
+10. **Test the way to production before the full check starts**: SSH to the host from the
+   current IP, the cloud login, and the dry run of the deploy script. A block costs a minute
+   here and a full check later.
+11. **Small batches.** Start a deploy when a same-day ticket of the owner is merged, or when
+   about five pull requests wait. (On 2026-12-25, 17 releases waited for one deploy, so one
+   failed test stopped all of them. The number five is Claude's estimate.)
+12. **The first failed run names its tests.** The full check prints each failed test ID and its
+   first error line, so nobody runs the suite again only to find the name.
 
 Completion of a setup: a push to main without a record is refused; a deploy without a
 record is refused and logged; a failed check after a deploy without a migration rolls
