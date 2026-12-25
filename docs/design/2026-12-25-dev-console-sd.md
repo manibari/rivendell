@@ -122,8 +122,9 @@ Open, not decided by the owner:
 ## Pages of a project
 
 Owner 2026-12-26: 「一頁太多資訊了」「進入專案第一頁應該是看每張卡在哪」「如果我要看細節就是到對應的流程頁看」.
-Every project has the same pages: 每張卡在哪, then one page for each office. The first page has one line for each card and
-nothing else. A click on a card opens the page of its station with the card marked. There is no separate card page.
+Every project has the same pages: 每張卡在哪, then one page for each office. The first page is a board:
+one column for each station (中書省, 門下省, 尚書・地方, 中央合併, 御史台, 中央發版), with the cards in it. The overview shows the
+same columns for each project. A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click on a card opens the page of its station with the card marked. There is no separate card page.
 One input at the bottom of each page talks to the office of that page.
 
 ## Overview and skills
