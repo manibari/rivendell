@@ -19,7 +19,8 @@ EXIT_ACTIVE, EXIT_STALLED, EXIT_UNKNOWN = 0, 10, 11
 CPU_SAMPLE_SECONDS = 5.0
 CPU_ACTIVE_SECONDS = 0.5
 # These wait for work on another machine, in a VM, or in a queue, so they use no CPU here.
-QUIET_COMMANDS = ("ssh", "docker", "gcloud", "suite_lock.py")
+# gcloud starts as `python -S .../lib/gcloud.py`.
+QUIET_COMMANDS = ("ssh", "docker", "gcloud", "gcloud.py", "suite_lock.py")
 
 
 def seconds(value) -> float | None:
@@ -110,7 +111,8 @@ def judge(board: dict, project: str, session: str, minutes: float, now: float,
     result = {"project": project, "session": session, "state": "unknown", "reason": reason}
     if item is None:
         return result
-    times = [seconds(item.get("last_action_at")), agent_time(item["session_id"])]
+    own_time = seconds(item.get("last_action_at"))
+    times = [own_time, agent_time(item["session_id"])]
     times += [seconds(r.get("last_event_at")) for r in row["runs"]
               if r.get("session_id") and r["session_id"] == item["session_id"]]
     known = [t for t in times if t is not None]
@@ -128,6 +130,8 @@ def judge(board: dict, project: str, session: str, minutes: float, now: float,
     if waits_on:
         return {**result, "state": "unknown", "waits_on": waits_on,
                 "reason": f"a {waits_on} command runs and uses no CPU here"}
+    if own_time is None:  # an old run or subagent does not show when the session itself stopped
+        return {**result, "reason": "no action time in the transcript"}
     if item.get("status") == "waiting":
         why = "waits for an answer or a permission"
     elif tool:

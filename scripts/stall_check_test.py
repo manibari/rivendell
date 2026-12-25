@@ -73,9 +73,23 @@ class JudgeTest(unittest.TestCase):
     def test_no_match_or_no_time_is_unknown(self):
         self.assertEqual(judge(board(), session="gone")["state"], "unknown")
         self.assertEqual(judge(board(last_action_at=None))["state"], "unknown")
+        old = {"state": "done", "session_id": "184d2607", "last_event_at": at(90)}
+        no_time = board(last_action_at=None, runs=[old])
+        self.assertEqual(judge(no_time)["state"], "unknown")
+        self.assertEqual(judge(board(last_action_at=None), agent=NOW - 5400)["state"], "unknown")
+        self.assertEqual(judge(no_time, works=True)["state"], "active")
         data = board()
         data["projects"][0]["sessions"][1]["name"] = "main"
         self.assertEqual(judge(data)["state"], "unknown")
+
+    def test_quiet_command_names_the_real_process(self):
+        lines = {"/usr/bin/ssh host": "ssh", "/usr/bin/python3 -S /opt/sdk/lib/gcloud.py compute ssh vm": "gcloud.py",
+                 "python3 scripts/suite_lock.py run": "suite_lock.py", "node build.js": None}
+        for command, name in lines.items():
+            out = mock.Mock(stdout=f"  7 {command}\n  8 ssh other\n")
+            with mock.patch.object(sc, "child_cpu", return_value={7: 0.0}), \
+                    mock.patch.object(sc.subprocess, "run", return_value=out):
+                self.assertEqual(sc.quiet_command(7), name)
 
     def test_cpu_time_formats(self):
         self.assertEqual(sc.cpu_seconds("1:02.50"), 62.5)
