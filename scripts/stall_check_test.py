@@ -24,8 +24,9 @@ def board(action=45, runs=(), **extra):
     return {"projects": [{"name": "ERP", "sessions": [session, other], "runs": list(runs)}]}
 
 
-def judge(data, session="main", works=False, agent=None):
-    return sc.judge(data, "ERP", session, 30, NOW, works=lambda _pid: works, agent_time=lambda _sid: agent)
+def judge(data, session="main", works=False, agent=None, quiet=None):
+    return sc.judge(data, "ERP", session, 30, NOW, works=lambda _pid: works, agent_time=lambda _sid: agent,
+                    quiet=lambda _pid: quiet)
 
 
 class JudgeTest(unittest.TestCase):
@@ -44,6 +45,26 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(judge(board(), agent=NOW - 60)["state"], "active")
         run = {"state": "running", "session_id": "184d2607", "last_event_at": at(1)}
         self.assertEqual(judge(board(runs=[run]))["state"], "active")
+
+    def test_finished_run_counts_from_its_last_event(self):
+        run = {"state": "done", "session_id": "184d2607", "last_event_at": at(5)}
+        self.assertEqual(judge(board(runs=[run]))["state"], "active")
+
+    def test_remote_or_queued_command_is_unknown(self):
+        result = judge(board(), quiet="ssh")
+        self.assertEqual((result["state"], result["waits_on"]), ("unknown", "ssh"))
+
+    def test_full_session_id_matches(self):
+        self.assertEqual(judge(board(), session="184d2607-aaaa-bbbb")["state"], "stalled")
+        self.assertFalse(sc.same_id("", "184d2607"))
+
+    def test_empty_id_does_not_read_all_subagents(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "p/other/subagents/a.jsonl"
+            log.parent.mkdir(parents=True)
+            log.write_text("{}")
+            self.assertIsNone(sc.subagent_time("", Path(folder)))
+            self.assertIsNotNone(sc.subagent_time("other", Path(folder)))
 
     def test_run_of_another_session_does_not_count(self):
         run = {"state": "running", "session_id": "6a463dda", "last_event_at": at(1)}
@@ -91,7 +112,25 @@ class ClaimTest(unittest.TestCase):
                 sc.claim("ERP", "c", "a", "late", NOW)
             sc.claim("ERP", "a", "b", "back", NOW)
             self.assertEqual(json.loads((Path(folder) / "ERP.json").read_text())["session"], "a")
-            self.assertEqual([p.name for p in Path(folder).iterdir()], ["ERP.json"])
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["ERP.json", "ERP.lock"])
+
+    def test_claim_is_refused_while_the_owner_deploys(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"SK_STALL_DIR": folder}):
+            sc.claim("ERP", "a", "none", "start", NOW)
+            script = str(Path(sc.__file__))
+            take = [sys.executable, script, "claim", "--project", "ERP", "--session", "b", "--expect", "a", "--reason", "x"]
+            check = f"import subprocess,sys; sys.exit(subprocess.run({take!r}, capture_output=True).returncode + 40)"
+            self.assertEqual(sc.run_as_owner("ERP", "a", [sys.executable, "-c", check]), 41)
+            self.assertEqual(sc.read_owner("ERP")["session"], "a")
+            self.assertEqual(sc.claim("ERP", "b", "a", "stalled", NOW)["session"], "b")
+            with self.assertRaises(SystemExit):
+                sc.run_as_owner("ERP", "a", ["true"])
+
+    def test_damaged_record_is_named(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"SK_STALL_DIR": folder}):
+            (Path(folder) / "ERP.json").write_text("")
+            with self.assertRaisesRegex(SystemExit, "damaged"):
+                sc.read_owner("ERP")
 
     def test_bad_project_name(self):
         with self.assertRaises(SystemExit):

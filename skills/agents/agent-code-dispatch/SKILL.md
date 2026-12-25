@@ -489,8 +489,8 @@ of each item in your report.
 3. Language: user-facing strings are Traditional Chinese.
 4. Tests: run the test command and the "Claude runs after review" commands
    yourself, outside the sandbox. Do not trust the executor report for this.
-   Then run the cross-module tests of the repo on the branch with `origin/main` merged into it,
-   for every pull request, also a small one: the guards (one writer, rounding, registered jobs,
+   Then run the cross-module tests of the repo, for every pull request, also a small one. Run
+   them here, and again in step 6 after `origin/main` is merged into the branch: the guards (one writer, rounding, registered jobs,
    page inventory) and the recorded baselines that compare an API or a data flow with a stored
    text. Tests of the changed area do not include them. Put the command and its result in the
    review record. A repo keeps this list in one file with one command; until that exists, name
@@ -653,7 +653,8 @@ Claude's reading, not yet confirmed by the owner:
   6. After `Verdict: pass`, merge `origin/main` into
      the ticket branch first, so VERSION is current. A merge that changes the ticket's
      own files is pushed and goes back to step 4. Do this for any new commit
-     except subjects starting with `release: ` or `docs: ticket snapshot after `. Then record the commit
+     except subjects starting with `release: ` or `docs: ticket snapshot after `. Run the
+     cross-module tests of step 5b item 4 on this tree; a failure goes back to step 5. Then record the commit
      (`BASE=$(git rev-parse HEAD)`) and run the release on the branch
      (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
      snapshot are commits of the same pull request.

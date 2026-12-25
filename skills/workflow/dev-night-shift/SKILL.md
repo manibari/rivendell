@@ -85,8 +85,8 @@ that fixes it.
 
 10. Standby: name one other session as the standby. Record the main session as the owner:
     `sk stall claim --project <name> --session <main ID> --expect none --reason start`
-    (`--expect` is the ID in `sk stall owner` when a record exists). The standby starts the
-    watch below.
+    When a record names another session, do not claim. Ask that session first: it can be a
+    standby in the middle of a deploy. The standby starts the watch below.
 
 Completion: ten lines, each `ok` or the failure and its fix.
 
@@ -127,12 +127,14 @@ sent a push. Six finished tickets waited.)
 
 The standby starts this with `run_in_background`. It uses no tokens while the main session
 works. It ends at the first stalled check, or after two unknown checks, and the end wakes the
-standby. Start it again after each end:
+standby. Start it again after each end with `--again`, which waits 10 min before the first check:
 
-    sk stall watch --project <name> --session <main name or ID> --minutes 30 --every 10
+    sk stall watch --project <name> --session <main name or ID> --minutes 30 --every 10 [--again]
 
 `stalled` means: no action for 30 min, no executor run or subagent of that session moves, and
-no command of that session uses CPU. `unknown` is not `active`: find out why.
+no command of that session uses CPU. `unknown` is not `active`: find out why. When it names a command (`ssh`, `docker`,
+`suite_lock.py`), the session can wait for a deploy, a build or a queue: read that log, and do
+not take over while the command makes progress.
 
 Take over only when each line is true. Do them in this order:
 
@@ -158,13 +160,18 @@ The takeover does not include:
   settings. Each one still needs the owner's word.
 - stopping the process of the main session. Only the owner stops it.
 
-Each session that merges or deploys runs `sk stall owner --project <name>` immediately before
-each merge and each deploy, and stops when the ID is not its own. This also applies to a main
-session that wakes up: it must not finish its old command list. It reads the owner record,
-sends one message to the standby, and gets the role back with `sk stall claim` only after the
-standby agrees and has no merge or deploy in progress. The record is a rule for sessions, not
-a lock on git: a command that hung before the takeover can still run, so the standby compares
-`origin/main` with its frozen commit before it deploys.
+Each session runs each merge and each deploy through the owner check:
+
+    sk stall run --project <name> --session <your ID> -- <merge or deploy command>
+
+It refuses when the record names another session. While the command runs, a claim is refused,
+also when the session that started it stops. So two sessions cannot deploy at the same time.
+A command that hangs keeps the role: only the owner stops it. A merge or a deploy that does not
+use this command has no protection, so step 3 above stays necessary.
+
+This also applies to a main session that wakes up: it must not finish its old command list. It
+reads `sk stall owner --project <name>`, sends one message to the standby, and gets the role
+back with `sk stall claim` only after the standby agrees.
 
 ## In the morning
 
