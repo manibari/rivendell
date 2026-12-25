@@ -1,7 +1,8 @@
 # RIV-062 Development console: system design
 
 Date: 2026-12-25. The owner approved the structure: 「中書(擬稿) -> 門下(把關) -> 尚書(執行)」,
-「我基本上只跟中書講話，由中書主辦操事」, 「門下是在審 票本身是否合理」「而不是執行是否合理」, 「QA 規 尚書」.
+「我基本上只跟中書講話，由中書主辦操事」, 「門下是在審 票本身是否合理」「而不是執行是否合理」, 「QA 規 尚書」,
+「開發跟 QA 應該要是同一組的前後關係吧」「就像 太守 <-> 刺史 的關係」.
 Second decision of the same day: 「每個專案有自己的一套體制」「不要讓所有專案都共用一套體系」「這樣太亂」.
 Flow: `docs/flows/dev-console-flow.md`. Mockup: `apps/dashboard-web/mockups/dev-console/console.html`.
 
@@ -12,8 +13,9 @@ Flow: `docs/flows/dev-console-flow.md`. Mockup: `apps/dashboard-web/mockups/dev-
 | court | 一套三省 | The three offices, the people, the rules and the chat of one project. |
 | drafter | 中書省 | Talks with the owner. Writes tickets. Reports. |
 | gate | 門下省 | Decides if a ticket is reasonable. Can return it. |
-| executive | 尚書省 | Reads an approved ticket and assigns it. Holds 開發組 and QA 組 of its project. |
-| seat | 組員 | A named place, for example `Gemini 1`. It has a job: 開發, 審查 or 驗收. |
+| executive | 尚書省 | Reads an approved ticket and assigns it. Holds the teams of its project. |
+| team | 組 | One developer and one QA. The work goes forward from the developer to the QA and comes back when it does not pass. |
+| seat | 組員 | A named place, for example `Gemini 1`. It has a job: 開發 or QA. |
 | session | session | The memory behind a seat for one ticket. |
 | stack | 手上的票 | The tickets of a seat: in work and waiting. |
 
@@ -27,7 +29,8 @@ A seat stays. A session belongs to one ticket and ends with it.
 | Hand-off | Only a ticket (GitHub issue) goes from one office to the next. | No office needs the memory of another. |
 | Memory of drafter, gate, executive | None. Each wake starts a new session, reads a short status page and the last messages, and ends. | A long session reads itself again at each step. |
 | Memory of a seat | One session for each ticket. It stays until the ticket passes QA, then it is cleared. | The writer needs its context when QA returns the work. |
-| Gate and QA | The gate reads the ticket only. QA reads the work only, and belongs to 尚書省. The person who wrote does not review. | Owner decision. |
+| Gate and QA | The gate reads the ticket only. QA reads the work only. | Owner decision. |
+| Developer and QA | They are a fixed pair in one team. The QA uses another executor than the developer. The QA does the cross review before the merge and the acceptance after it, each in a new session. The first return goes to the developer. The second return goes to 尚書省, because the QA does not report to the person it checks. | Owner decision. A fixed pair needs no search for a reviewer, and no one reviews their own work. |
 | Work that needs no judgement | A program does it: the queue, the next ticket, the send to QA, the clearing. | It uses no tokens. |
 | First project | rivendell. ChimesERP comes after the trial. | Owner decision. |
 
@@ -45,7 +48,7 @@ The drafter thus gets its facts from the program, as text in the prompt, and not
 
 | Part | Place | Does | Does not |
 |---|---|---|---|
-| Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into offices, seats and stacks | write anything |
+| Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into offices, teams (developer and QA) and stacks | write anything |
 | Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`, `GET` and `POST .../chat/{thread}`. Each route has the project in its path | hold business rules |
 | Drafter | `platform/console/drafter.py` | One wake: classify the message, answer, or draft tickets for its own project | run commands, write code |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
@@ -78,6 +81,205 @@ Two returns of one ticket: the drafter asks the owner.
 Chat messages never go to GitHub by themselves. rivendell is a public repo: the drafter puts no customer name,
 key or amount of a customer in a ticket, and `scripts/tickets.py` checks the draft before the create.
 
+## Names
+
+Owner 2026-12-26: 「我的用詞朝代錯亂，請用隋唐標準」. The screen uses the names of Sui and Tang. The quotes of the owner in this
+file keep the words that they used: their 太守 is 刺史 here, and their 刺史 is 監察御史 here.
+
+| Office | Part | Person | Work |
+|---|---|---|---|
+| 中書省 | - | 中書舍人 | Talks with the owner, writes the cards |
+| 門下省 | - | 給事中 | Is the card itself reasonable? Sends it back or lets it go |
+| 尚書省 | 地方: 州 (one team) | 刺史 | Does the card |
+| 尚書省 | 中央: 都省 | - (program) | Merges the cards that come back, releases, deploys |
+| 御史臺 | 地方 | 監察御史 | QA of one card, one for each 州 |
+| 御史臺 | 中央 | 侍御史 | QA of the whole system after each merge |
+
+Owner: 「尚書下掌管地方與中央」「御史台有地方跟中央」. 御史臺 is not part of 尚書省, so nobody checks their own work.
+
+## A skin on Claude Code
+
+Owner 2026-12-26: 「不要自己寫一套 claude code, 而是單純的套皮」「相關設定用 .claude 或是什麼方式進行」
+「我在系統上的對話本質上是跟 claude code 對話」.
+
+- The console has no AI code of its own: no prompt loop, no memory, no tools. It starts the `claude` program and shows the stream.
+- Each office is one agent file in the repository of the project: `.claude/agents/<office>.md` (role, model, permitted tools).
+  A project changes its offices with a pull request. The same files work in the terminal: `claude --agent zhongshu`.
+- One message is one call: `claude -p --agent zhongshu --resume <session> --output-format stream-json --include-partial-messages`.
+  The session ID is the only thing that the console keeps. The owner can continue the same talk in the terminal.
+- Skills, hooks and CLAUDE.md of the project work as they are.
+- 刺史 with Codex or Gemini: the same rule, through `sk code exec`.
+- Measured 2026-12-26 with a test file of 5 lines (Claude Code 2.1.358, opus): 「登入很慢」 gave two questions and no ticket
+  (2.6 s). The answer in the same session gave one more question, because the system was not named (6.5 s). The second message
+  read 12,015 tokens from the cache and wrote 586 new ones.
+
+Where it runs:
+
+| Machine | Needs |
+|---|---|
+| The one that runs the work | Claude Code with a login, `gh` with a login, the repositories, `sk`; Codex CLI for Codex and Gemini |
+| A phone or another computer that only looks and talks | A browser |
+
+`sk doctor` checks the first row and names what is missing. The console does not install or log in to anything.
+
+### The talk shows everything
+
+Owner 2026-12-26: 「我的對話要完全跟 claude code 一致，現在很多系統的問題都是對話會卡在 ... 我完全看不到思考的過程跟脈絡，只知道你打了一個錯的答案」.
+
+| On the screen | Event of `claude --output-format stream-json --verbose --include-partial-messages` |
+|---|---|
+| Text, as it is written | `stream_event` with `text_delta` |
+| Thought | `thinking_delta`; needs `--settings '{"showThinkingSummaries":true}'` |
+| Command or file, before it runs | `assistant` with `tool_use` (name, input) |
+| Its result below it, with ⎿ | `user` with `tool_result` |
+| Status line: what it does now, seconds, tokens | The last event, a clock of the page, `system/thinking_tokens` and `usage` |
+| End, error, limit | `result`, `rate_limit_event` |
+
+- Measured 2026-12-26: the first event after 0.1 s, the first text after 1.3 s, each command before its result. Without the
+  setting the thought was empty (0 characters); with it, 495. It is a summary by Claude Code, not each word, and it can be in
+  English.
+- No spinner without words. The clock of the status line moves each second. With no event for 60 s it says 「N 秒沒有動靜」.
+- The owner can stop at any time (button or Esc). The steps before the stop stay. A message during a run waits for the step.
+- After the answer, the steps fold into one line (「讀 3 個檔案，跑 2 個指令 · 9 秒」). A click opens all of them. Nothing is
+  deleted: Claude Code keeps the session file, and a reload of the page reads it again.
+- An unknown event type shows as raw text. It is not dropped. The console tests the version of Claude Code at the start.
+- A result can hold a secret. The server masks it with the same rules as the logs before it sends it to the browser.
+- The same view shows the session of a 刺史, a 監察御史 and a 侍御史. Codex and Gemini give JSON events too; the page uses the
+  same rows for them.
+
+## 中書省 understands before it writes
+
+Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講一句就開一個 ticket, 要足夠聰明完整理解我的涵義後才開票」.
+
+1. It reads the code, the open and closed issues, and the data model first. It does not ask what it can find.
+2. It asks what is not clear, at most two questions at a time. A question of the owner gets an answer and no ticket.
+3. It writes 「我的理解」 and the cards that it plans to open. The owner corrects it in the talk, or agrees.
+4. One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
+   them after the button. Thus the rule does not depend on the model.
+
+## A new project
+
+Owner 2026-12-26: 「應該是要設定名稱，然後跟中書省討論完後，開第一張 ticket」.
+
+1. The owner gives a name, or the address of a repository that exists. A name that exists is refused.
+2. The talk with 中書省 starts: whose problem, how it is done today, the one thing of the first version, who may see the data.
+3. The owner agrees. Only then the console creates the private GitHub repository, the labels, `.sk/court.json`, the agent files
+   and the first issue. A talk that ends before this leaves nothing on GitHub.
+4. For a repository that exists, step 3 is one pull request with the missing files. It changes no other file.
+
+## GitHub is the truth
+
+Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你的票務的真實資訊」.
+
+- The console has no ticket table of its own. It reads GitHub and writes to GitHub. The short cache (45 s) is not a source.
+- A button or a program changes GitHub first. The screen changes only after GitHub accepted the change.
+- When GitHub cannot be read, the page says so and shows the time of the last read. It does not show "0 cards".
+- A change that a person makes on GitHub itself shows on the next read. There is no second place to repair.
+- Each card links to its issue, pull request and release.
+
+| Fact | Where it is on GitHub |
+|---|---|
+| Card, text, acceptance list | Issue |
+| Station | One label (table below); live = the issue is closed |
+| Team (州) | Label `team:1`, `team:2` |
+| Order in the queue | Label `priority:*`, then the issue number; a returned card goes first |
+| Result of 門下省, 監察御史, 侍御史; the reason of a return; the round | Comment on the issue with the model that wrote it |
+| Code and its review | Pull request, `refs #N` |
+| Waits for the owner | Label `owner:decide` |
+| Version and its cards | Release and tag; the notes list the issues |
+
+Only this is not on GitHub, because it is the state of a program on this Mac: session, minutes, memory, stalled or not.
+
+| Station | Label |
+|---|---|
+| 中書省 | `gate:returned` or `owner:decide` with no `status:*` |
+| 門下省 | no label yet |
+| 尚書省 地方: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
+| 御史臺 地方: in check, returned | `status:qa`, `status:returned` |
+| 尚書省 中央: merge | `status:merge` |
+| 御史臺 中央 | `status:review` (it exists and means "waits for acceptance") |
+| 尚書省 中央: release | `status:release` |
+
+A card has at most one `status:*` label. `sk loop check` reports a card with two.
+
+## The way of a card and its checks
+
+Owner 2026-12-25 and 2026-12-26: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」「部署完成後，卡片才算結案」
+「中書省擬玩卡，哪就往下派了，不應該還在中書省看到狀態」. A card is at one station only.
+
+| Station | Limit that a program enforces |
+|---|---|
+| 中書省 | At most 3 cards of a project wait for the owner |
+| 門下省 | One session for each card, 3 at the same time. A card with no pass does not go on |
+| 尚書省 地方 | 1 card in work for each 州; no next card while 2 cards wait for its 監察御史 |
+| 御史臺 地方 | 1 card in check for each 州; the model is not the model that wrote the card |
+| 尚書省 中央 merge | One card at a time: newest main, tests, merge. No card without the pass of the 監察御史 |
+| 御史臺 中央 | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code |
+| 尚書省 中央 release | Version, deployment, health check, close. No card without the pass of the 侍御史 |
+
+- A fault that 中央 finds goes back to the 州, and the 監察御史 checks the repair again. 中央 repairs nothing.
+- 15 cards at most from merge to live. At the limit 尚書省 assigns no new card.
+- `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
+  `.sk/court.json` changes a limit.
+- Session: a new card opens a new session. A card that returns to the same 州 continues its session. In another 州 it starts
+  a new session.
+- Return: the first return goes to the same 州, the second to a 州 with another model. The owner can choose differently.
+- No action for 30 min of awake time: the program starts the step again one time, then the card waits for the owner.
+- `sk loop check` lists each card that breaks a rule and exits 1. `sk check` calls it, and the overview shows it.
+
+Open, not decided by the owner:
+
+1. Branch. Owner: 「理論上一組是一個 branch」. Proposal: one work folder for each 州, with a short branch `team-1/<card>` for
+   each card. With one long branch, a returned card stops the cards after it and cannot go to another 州.
+2. Deployment. Proposal: one batch each night. A version holds all versions before it, so an urgent card takes the earlier
+   ones live too.
+3. The 侍御史 finds that main is broken after a merge. Proposal: the program stops all merges and reverts that one card by a
+   pull request; the card goes back to its 州.
+4. A fault after the deployment. Proposal: the health check fails, the program puts the version before back, and opens a card.
+5. A card that needs another card first. Proposal: GitHub "blocked by"; 尚書省 does not assign it before the other is merged.
+6. What always goes to the owner. Proposal: money amounts, who may see what, deleting data, a card with 3 returns.
+
+## Hundreds of cards
+
+Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合適，積壓幾百張 ticket」.
+
+- Flow and stock are two things. A card is in the flow when a session, a check or the owner has it now. All other open issues
+  are stock. The board shows the flow. One line above it shows the stock: the count, and how many say "in progress" with no
+  session.
+- 尚書省 takes a card from the stock only when a 州 has a free place. New stock does not make the flow longer.
+- The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
+- 中書省 checks the first three groups and gives one proposal for 20 cards. The owner agrees one time, then GitHub changes.
+  A card whose number is in a commit on main is not finished by that fact; 御史臺 checks it before it closes.
+- A column shows 4 cards, then 「還有 N 張」, which adds 20. The cards that wait for the owner are first. A title has two lines
+  at most.
+- Tested in the mockup with 300 cards in each of 8 places (2,400) at 4 widths: no sideways scroll, a page opens in less than
+  50 ms. Open `console.html?x=300`.
+- A project has its own label names, also in Chinese (`狀態：進行中`). `.sk/court.json` maps them to the stations.
+
+## Pages of a project
+
+Owner 2026-12-26: 「一頁太多資訊了」「進入專案第一頁應該是看每張卡在哪」「如果我要看細節就是到對應的流程頁看」
+「專案竟然沒有地方看版本號嗎」.
+
+- Every project has the same pages: 每張卡在哪, 中書省, 門下省, 尚書省, 御史臺. The last two have the parts 地方 and 中央.
+- 每張卡在哪 is a board with one column for each office. The overview shows the same columns for each project.
+- A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of its office with
+  the card marked and its issue, pull request, release and labels above. There is no separate card page.
+- The live version stands next to the project name, in the overview too. A click lists the versions: live, waiting, and the
+  cards of each one.
+- One input at the bottom of each page talks to the office of that page.
+
+## Overview and skills
+
+- The first page lists all projects, one row each: the station of each card, the queue, the passed
+  tickets of today, and what waits for the owner. A row opens the project. The overview only reads; it assigns no work.
+- The skills page shows which project uses which skill at which step (擬票, 審票, 開發, QA, 上線), and the skills that no
+  project uses. Measured 2026-12-25 from 30 days of Claude sessions: 148 skills, 27 called, 121 not called.
+  The count does not see Codex and Gemini runs, hooks, or a skill file that a session only reads.
+  Thus "not called" is a reason to check, not a reason to delete.
+- `.sk/court.json` gets a list of skills for each step. A skill stays in the library when a project uses it at a step,
+  or when a person gives a reason to keep it.
+
 ## What the projects share
 
 Only the program: one page and one runner that read the file of each project. A change of the rules of one project
@@ -109,10 +311,12 @@ A message that arrives while a run is in progress waits until the run ends. The 
 | 4 | RIV-066 gate | An unreasonable ticket goes back before work starts |
 | 5 | RIV-067 drafter chat | The owner says a need, a ticket appears |
 | 6 | RIV-068 talk to a person | A click on a face opens that session |
-| 7 | RIV-069 trial | Three small rivendell tickets go through the full line; tokens for each ticket against the week of 2026-12-18 |
+| 6 | RIV-070 loop gate | One ticket for each team; a program refuses the next one |
+| 7 | RIV-071 overview and RIV-072 skills page | All projects on one page; skills by project and step |
+| 8 | RIV-069 trial | Three small rivendell tickets go through the full line; tokens for each ticket against the week of 2026-12-18 |
 
 RIV-064 and RIV-066 touch different files and can run at the same time. ChimesERP starts after RIV-069.
 
 ## Not in this design
 
-Drag and drop of tickets, a view of all projects in one chart, a chat history on GitHub, ChimesERP.
+Drag and drop of tickets, a chat history on GitHub, ChimesERP.

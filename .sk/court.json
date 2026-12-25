@@ -3,12 +3,16 @@
   "project": "rivendell",
   "repo": "manibari/rivendell",
   "teams": [
-    {"id": "team-1", "name": "第一組",
+    {"id": "team-1", "name": "第一州",
      "dev": {"id": "codex-1", "name": "Codex 1", "executor": "codex"},
      "qa": {"id": "claude-1", "name": "Claude 1", "executor": "claude"}},
-    {"id": "team-2", "name": "第二組",
+    {"id": "team-2", "name": "第二州",
      "dev": {"id": "gemini-1", "name": "Gemini 1", "executor": "gemini"},
      "qa": {"id": "codex-2", "name": "Codex 2", "executor": "codex"}}
+  ],
+  "censors": [
+    {"id": "gemini-2", "name": "Gemini 2", "executor": "gemini"},
+    {"id": "claude-2", "name": "Claude 2", "executor": "claude"}
   ],
   "gate": {
     "model": "opus",
