@@ -1,0 +1,22 @@
+{
+  "Chimes-AI-Projects/Chimes-ERP": {
+    "mode": "warn",
+    "limit": 15,
+    "waiting_label": "狀態：等驗收",
+    "criteria_heading": "驗收標準",
+    "require_flow_answer": true,
+    "kind_from_type": {
+      "Feature": "feature",
+      "Bug": "fix",
+      "Task": "fix"
+    }
+  },
+  "manibari/rivendell": {
+    "mode": "enforce",
+    "limit": 15,
+    "waiting_label": "status:review",
+    "criteria_heading": null,
+    "require_flow_answer": false,
+    "kind_from_type": null
+  }
+}

@@ -306,6 +306,24 @@ and three port briefs allowed only new files. Four rounds stopped and went out a
   field. Do not change existing CLI output lines, because other programs parse them. Add
   a new field or a new line. (2026-10-28: mops_dbs; and ChimesERP ERP-317, where new
   values in two existing fields broke existing tests.)
+- Run `sk ready <TICKET> [--kind feature|fix]` before dispatch (`scripts/ready_check.py`,
+  profiles in `data/ready-check.json`). No new feature starts when more than 15 tickets
+  wait for acceptance (owner 2026-12-24: 「可以，五項都開票派工，上限 15 張」). A fix
+  (`--kind fix` where issues have no type, or issue type `Bug` or `Task` where
+  `kind_from_type` is set) can still start; in repos with `kind_from_type`, a missing or
+  unknown type is a feature and a disagreeing `--kind` is ignored. A later round of a
+  ticket that already has an exit-0 `summary.json` in the same repo is not a start
+  (`code-run` passes `--started`, skipping `waiting-limit` while other checks still run).
+  Every Chimes-ERP issue needs at least one task box (`- [ ]` or `- [x]`) with text under
+  `驗收標準`, and both lines below with one side chosen (delete the other side; a list
+  mark before and a note after are fine):
+  ```
+  資料流：碰到 / 沒碰
+  權限：碰到 / 沒碰
+  ```
+  `manibari/rivendell` is in mode `enforce` and requires `--kind feature|fix`.
+  `Chimes-AI-Projects/Chimes-ERP` is in mode `warn` until its sessions write the two
+  lines.
 
 #### A ticket that edits documents
 
@@ -325,8 +343,20 @@ rate-limit facts of subtitle-file. Only the review found them, and Claude put th
 qwen, codex, or gemini:
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/code-run" exec --executor <qwen|codex|gemini> -C <worktree> --brief-file <brief> [--size S|M|L] [--network]
+python3 "${CLAUDE_SKILL_DIR}/scripts/code-run" exec --executor <qwen|codex|gemini> -C <worktree> --brief-file <brief> (--ticket <ID> [--kind feature|fix] | --no-ticket <reason>) [--size S|M|L] [--network]
 ```
+
+Ready check (RIV-058). `code-run exec` calls `scripts/ready_check.py --dir <C>` before
+it creates the run directory. Pass `--ticket <ID>` for ticket work (`manibari/rivendell`
+requires `--kind feature|fix`; in repos with `kind_from_type`, the issue type decides
+and a disagreeing `--kind` is ignored). Do not pass `--kind fix` for a later round of a
+ticket that already finished a run with exit 0 in the same repo: `code-run` finds that
+`summary.json` and passes `--started` so `waiting-limit` does not apply while other
+checks still run (a failed run with non-zero exit is not a start). Pass `--no-ticket
+<reason>` with a non-empty reason for non-ticket work such as a scout or an acceptance
+run. In mode `enforce`, missing both options or a check failure stops the run. In mode
+`warn`, `code-run` prints the warning on stderr and continues. The summary JSON records
+`ticket`, `no_ticket_reason`, `repo`, and `kind`.
 
 Cost record (ERP-3318, 2026-12-17). `--size` sets the recorded token budget: S 3M, M 6M (default),
 L 12M; `--budget-tokens N` overrides it. The budget never stops a run. code-run appends a short
@@ -695,12 +725,15 @@ pass stay.)
 
 ```bash
 CR="${CLAUDE_SKILL_DIR}/scripts/code-run"
-python3 "$CR" exec --executor <qwen|codex|gemini> -C <dir> --brief-file <file> [-m <model>] [--network]
-                  [--idle-min 1 (gemini 3)] [--retries 1] [--timeout-min 90] [--all-skills]
+python3 "$CR" exec --executor <qwen|codex|gemini> -C <dir> --brief-file <file>
+                  [--ticket <ID> [--kind feature|fix] | --no-ticket <reason>]
+                  [-m <model>] [--network] [--idle-min 1 (gemini 3)] [--retries 1]
+                  [--timeout-min 90] [--all-skills]
 # Skills not in scripts/executor-skills-keep.txt are off for the run (about 1.6K tokens
 # less per request, 2026-11-23). --all-skills keeps every skill for one run.
 python3 "$CR" proxy start|stop|status     # GMI proxy for qwen
 python3 "$CR" key-check                   # GMI key for qwen
+sk ready <TICKET> [--repo owner/name] [--dir <path>] [--kind feature|fix] [--started] [--json]
 ```
 
 Where rivendell's `sk` is installed, `sk code <args>` runs the same script.
