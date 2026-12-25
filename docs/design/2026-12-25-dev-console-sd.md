@@ -81,6 +81,38 @@ Two returns of one ticket: the drafter asks the owner.
 Chat messages never go to GitHub by themselves. rivendell is a public repo: the drafter puts no customer name,
 key or amount of a customer in a ticket, and `scripts/tickets.py` checks the draft before the create.
 
+## The loop and its checks
+
+Owner 2026-12-25: 「我要看到 ticket 在這個 loop」「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」.
+ChimesERP collected finished tickets with no acceptance because a developer could always start the next one.
+A program enforces these rules. A text in a skill is not enough.
+
+1. One team has one ticket in its loop. The loop is: developer, QA, back to the developer when it does not pass.
+2. The next ticket enters only when the present ticket leaves. It leaves in three ways only: merged and accepted
+   (the issue is closed by `sk tickets accept`), sent back to 中書省, or waiting for the owner (`owner:decide`).
+3. At most 3 tickets of a project wait for the owner. At the limit no new ticket enters.
+4. `sk code exec` refuses a writer run for a second ticket of the team. There is no option to skip the check.
+   Only an edit of `.sk/court.json` in a pull request changes a limit.
+5. The program starts the QA when the writer run ends, and the developer again when the QA returns the ticket.
+   No person and no model has to remember it.
+6. A loop with no action for 30 min of awake time: the program starts the step again one time. The second time
+   the ticket gets `owner:decide`.
+7. `sk loop check` lists each ticket that breaks a rule: in progress with no run, in review with no QA, two tickets
+   in one loop, a merged ticket with no acceptance. It exits 1. `sk check` calls it, and the overview shows it.
+
+GitHub and the run records are the only facts. The program computes the loop from them; it keeps no second list.
+
+## Overview and skills
+
+- The first page lists all projects, one row each: the place of each ticket on its loop, the queue, the passed
+  tickets of today, and what waits for the owner. A row opens the project. The overview only reads; it assigns no work.
+- The skills page shows which project uses which skill at which step (擬票, 審票, 開發, QA, 上線), and the skills that no
+  project uses. Measured 2026-12-25 from 30 days of Claude sessions: 148 skills, 27 called, 121 not called.
+  The count does not see Codex and Gemini runs, hooks, or a skill file that a session only reads.
+  Thus "not called" is a reason to check, not a reason to delete.
+- `.sk/court.json` gets a list of skills for each step. A skill stays in the library when a project uses it at a step,
+  or when a person gives a reason to keep it.
+
 ## What the projects share
 
 Only the program: one page and one runner that read the file of each project. A change of the rules of one project
@@ -112,10 +144,12 @@ A message that arrives while a run is in progress waits until the run ends. The 
 | 4 | RIV-066 gate | An unreasonable ticket goes back before work starts |
 | 5 | RIV-067 drafter chat | The owner says a need, a ticket appears |
 | 6 | RIV-068 talk to a person | A click on a face opens that session |
-| 7 | RIV-069 trial | Three small rivendell tickets go through the full line; tokens for each ticket against the week of 2026-12-18 |
+| 6 | RIV-070 loop gate | One ticket for each team; a program refuses the next one |
+| 7 | RIV-071 overview and RIV-072 skills page | All projects on one page; skills by project and step |
+| 8 | RIV-069 trial | Three small rivendell tickets go through the full line; tokens for each ticket against the week of 2026-12-18 |
 
 RIV-064 and RIV-066 touch different files and can run at the same time. ChimesERP starts after RIV-069.
 
 ## Not in this design
 
-Drag and drop of tickets, a view of all projects in one chart, a chat history on GitHub, ChimesERP.
+Drag and drop of tickets, a chat history on GitHub, ChimesERP.

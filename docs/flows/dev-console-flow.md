@@ -3,6 +3,11 @@
 The owner approved this flow on 2026-12-25: 「照三省架構開始做」「UX flow 要這樣處理」.
 Mockup: `apps/dashboard-web/mockups/dev-console/console.html`. Design: `docs/design/2026-12-25-dev-console-sd.md`.
 
+## The first page
+
+The owner opens the console on the overview: one row for each project. A click on a row opens the loops and the chat
+of that project. A ticket sits on the ring at the place where it is now.
+
 ## Main path
 
 ```mermaid
