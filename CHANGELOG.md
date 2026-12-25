@@ -33,6 +33,26 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+
+
+
+## 0.17.0 — 列點審查格式成為所有專案共用的一份範本 — 2026-12-25
+
+- RIV-057 REVIEW-FORM-ALL-REPOS: the itemized review form and the review of each writer's part are one section for every repo (9d63b8c)
+
+## 0.16.0 — 合併把關工具支援各專案，擋法依專案和動作設定 — 2026-12-25
+
+- RIV-056 GATES-ANY-REPO: sk pr merge works for each repo with a profile, and the hook gates by repo and by action (f92d647)
+
+## 0.15.0 — sk suite run：全機一次只跑一套重測試 — 2026-12-25
+
+- RIV-059 NIGHT-TEST-QUEUE: the night shift checklist has one heavy test suite at a time on the machine (b4a0839)
+
+## 0.14.0 — dev-test-speed：碰 SQL 行為的測試要在正式環境的資料庫引擎上跑 — 2026-12-25
+
+- RIV-060 TEST-ON-POSTGRES: dev-test-speed says that a test of SQL behavior runs on PostgreSQL (c5b5fdd)
+
 ## 0.13.0 — 合併與驗收走列點審查並由工具檢查；驗收通過由 AI 關票 — 2026-12-24
 
 - RIV-055 ITEMIZED-GATES: merge and acceptance go through an itemized review that a tool checks; the AI closes the issue when acceptance passes (f31d4b1)

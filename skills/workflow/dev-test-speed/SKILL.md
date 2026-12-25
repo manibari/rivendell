@@ -4,8 +4,8 @@ loop: dev
 pdca: act
 description: >
   Make a slow test suite fast before you drop tests or add machines: measure setup time
-  against call time, fix the usual setup costs, and run one full suite at a time on a
-  shared Mac.
+  against call time, fix the usual setup costs, run one full suite at a time on a shared
+  Mac, and keep SQL behavior tests on the real database engine.
   TRIGGER when: "測試很慢", "卡在測試", "全套要跑很久", "test suite is slow", a full suite
   or an area run takes minutes in a dispatch review, or several sessions run suites at
   the same time.
@@ -96,3 +96,23 @@ Completion: the time of the same file before and after each fix that you tried.
 Give the fix to an executor with `agent-code-dispatch`. Review item 2 rejects a change to
 conftest or fixtures, so the brief says that the ticket changes them on purpose.
 Acceptance: the full suite passes, and the report gives the time before and after.
+
+## A fast database that is not the real one
+
+A suite that runs on SQLite while production is PostgreSQL does not test SQL behavior:
+JSON and array operators, LIKE on a JSON column, case rules, locks, constraints, schemas,
+and time zones.
+
+Rule: a test of SQL behavior runs on the real database engine.
+
+1. Mark SQL-behavior tests with a marker or a file suffix such as `_pg`. Run them in CI
+   and in the full check, and keep the rest on the fast database.
+2. Run each migration up, down, and up on the real engine.
+3. When a defect comes from an engine difference, add a test on the real engine for it,
+   and search for the same pattern in other queries.
+
+Chimes-ERP, 2026-12-24 study: the backend tests use `sqlite+aiosqlite:///:memory:` by
+default (`backend/tests/conftest.py`), and 3 test files run on PostgreSQL in the backend CI
+(`test_audit_append_only_pg.py`, `test_approval_append_only_pg.py`,
+`test_reference_data_pg.py`), after the Alembic up, check, down, up steps. ERP-2041: a
+LIKE on a JSON column passed on SQLite and gave a 500 on the real site.

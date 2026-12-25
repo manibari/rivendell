@@ -69,12 +69,18 @@ that fixes it.
 
 9. Capacity: `sk check disk` is below the warning level (90 %), and the 系統監控 page
    shows RAM 可用率 with 壓力正常. Count the sessions that will run tests or builds at the
-   same time: each one starts its own workers, and no layer limits the total for the Mac.
-   A full disk leaves no room for swap, so full memory stops the Mac. (2026-12-23 04:33:
-   five sessions ran pytest, npm test, docker build and cargo build together; 22 pytest
-   workers and 31 node processes used 30 GB, fseventsd had grown to 20 GB in 20 hours, and
-   the disk had 2 GB free of 926 GB. The Mac stopped and the owner reset it by the power
-   button. ChimesERP had 159 worktrees, 118 GB.)
+   same time: each one starts its own workers. Queue full suites and builds across
+   sessions and repos with `sk suite run [--name TEXT] [--wait-min N] -- <command...>`
+   (a full pytest, a full frontend test run, `docker build`, or `cargo build`). A test of
+   one file does not need it. A repo's full-check script must call `sk suite run`, and
+   until it does, start the script through `sk suite run -- <script>`. A nested run is
+   safe. Use
+   `sk suite status` to see who holds the lock. A full disk leaves no room for swap, so
+   full memory stops the Mac. (2026-12-23 04:33: five sessions ran pytest, npm test,
+   docker build and cargo build together; 22 pytest workers and 31 node processes used
+   30 GB, fseventsd had grown to 20 GB in 20 hours, and the disk had 2 GB free of
+   926 GB. The Mac stopped and the owner reset it by the power button. ChimesERP had
+   159 worktrees, 118 GB.)
 
 Completion: nine lines, each `ok` or the failure and its fix.
 
@@ -91,7 +97,12 @@ Completion: nine lines, each `ok` or the failure and its fix.
 - At most three sessions run tests or builds at the same time on this Mac (48 GB). The
   other sessions wait or do read-only work. (2026-12-23, see check 9. The number is
   Claude's estimate from that night. Owner 2026-12-23: 「三個 session 先留著」.)
-- Full suites run one at a time (`dev-test-speed`). A push to main and a deploy need a pass
+- Full suites run one at a time through `sk suite run [--name TEXT] [--wait-min N] -- <command...>`
+  (`dev-test-speed`). Use it for full suites and builds (a full pytest, a full frontend
+  test run, `docker build`, `cargo build`). A test of one file does not need it. A
+  repo's full-check script must call `sk suite run`, and until it does, start the script
+  through `sk suite run -- <script>`. A nested run is safe. A push to main and a deploy
+  need a pass
   record (`dev-deploy-gate`). Owner 2026-11-29: 「開發到哪裡就部署到哪裡」.
 - Before a session restarts, it writes the handoff note: production commit, main commit,
   the next tickets, the held tickets, the owner list (`context-journal`).

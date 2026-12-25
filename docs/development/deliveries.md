@@ -431,3 +431,91 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-060-1225",
+  "title": "dev-test-speed：碰 SQL 行為的測試要在正式環境的資料庫引擎上跑",
+  "version": "0.14.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-060"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/75"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.13.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/75"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-059-1225",
+  "title": "sk suite run：全機一次只跑一套重測試",
+  "version": "0.15.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-059"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/74"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.14.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/74"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-056-1225",
+  "title": "合併把關工具支援各專案，擋法依專案和動作設定",
+  "version": "0.16.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-056"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/71"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.15.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/71"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-057-1225",
+  "title": "列點審查格式成為所有專案共用的一份範本",
+  "version": "0.17.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-057"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/72"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.16.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/72"
+  }
+}
+```
