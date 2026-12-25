@@ -122,6 +122,31 @@ Where it runs:
 
 `sk doctor` checks the first row and names what is missing. The console does not install or log in to anything.
 
+### The talk shows everything
+
+Owner 2026-12-26: 「我的對話要完全跟 claude code 一致，現在很多系統的問題都是對話會卡在 ... 我完全看不到思考的過程跟脈絡，只知道你打了一個錯的答案」.
+
+| On the screen | Event of `claude --output-format stream-json --verbose --include-partial-messages` |
+|---|---|
+| Text, as it is written | `stream_event` with `text_delta` |
+| Thought | `thinking_delta`; needs `--settings '{"showThinkingSummaries":true}'` |
+| Command or file, before it runs | `assistant` with `tool_use` (name, input) |
+| Its result below it, with ⎿ | `user` with `tool_result` |
+| Status line: what it does now, seconds, tokens | The last event, a clock of the page, `system/thinking_tokens` and `usage` |
+| End, error, limit | `result`, `rate_limit_event` |
+
+- Measured 2026-12-26: the first event after 0.1 s, the first text after 1.3 s, each command before its result. Without the
+  setting the thought was empty (0 characters); with it, 495. It is a summary by Claude Code, not each word, and it can be in
+  English.
+- No spinner without words. The clock of the status line moves each second. With no event for 60 s it says 「N 秒沒有動靜」.
+- The owner can stop at any time (button or Esc). The steps before the stop stay. A message during a run waits for the step.
+- After the answer, the steps fold into one line (「讀 3 個檔案，跑 2 個指令 · 9 秒」). A click opens all of them. Nothing is
+  deleted: Claude Code keeps the session file, and a reload of the page reads it again.
+- An unknown event type shows as raw text. It is not dropped. The console tests the version of Claude Code at the start.
+- A result can hold a secret. The server masks it with the same rules as the logs before it sends it to the browser.
+- The same view shows the session of a 刺史, a 監察御史 and a 侍御史. Codex and Gemini give JSON events too; the page uses the
+  same rows for them.
+
 ## 中書省 understands before it writes
 
 Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講一句就開一個 ticket, 要足夠聰明完整理解我的涵義後才開票」.
@@ -213,6 +238,23 @@ Open, not decided by the owner:
 4. A fault after the deployment. Proposal: the health check fails, the program puts the version before back, and opens a card.
 5. A card that needs another card first. Proposal: GitHub "blocked by"; 尚書省 does not assign it before the other is merged.
 6. What always goes to the owner. Proposal: money amounts, who may see what, deleting data, a card with 3 returns.
+
+## Hundreds of cards
+
+Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合適，積壓幾百張 ticket」.
+
+- Flow and stock are two things. A card is in the flow when a session, a check or the owner has it now. All other open issues
+  are stock. The board shows the flow. One line above it shows the stock: the count, and how many say "in progress" with no
+  session.
+- 尚書省 takes a card from the stock only when a 州 has a free place. New stock does not make the flow longer.
+- The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
+- 中書省 checks the first three groups and gives one proposal for 20 cards. The owner agrees one time, then GitHub changes.
+  A card whose number is in a commit on main is not finished by that fact; 御史臺 checks it before it closes.
+- A column shows 4 cards, then 「還有 N 張」, which adds 20. The cards that wait for the owner are first. A title has two lines
+  at most.
+- Tested in the mockup with 300 cards in each of 8 places (2,400) at 4 widths: no sideways scroll, a page opens in less than
+  50 ms. Open `console.html?x=300`.
+- A project has its own label names, also in Chinese (`狀態：進行中`). `.sk/court.json` maps them to the stations.
 
 ## Pages of a project
 
