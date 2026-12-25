@@ -108,6 +108,7 @@ Deploy & Infrastructure:
                       List finished decks in presentations/ folders; --write writes 簡報索引.md
   deck-preflight <dir>
                       Before a deck becomes final: storyline signed off, review.md passed
+  suite run|status    全機完整測試與建置佇列（單檔測試免用） / Machine-wide queue for full suites and builds (one-file tests do not need it)
   help                Show this help message
 
 Categories: platform, workflow, quality, git, frontend, backend, docs
@@ -4813,6 +4814,7 @@ case "${1:-help}" in
   work-root)  shift; exec python3 "$REPO_DIR/scripts/work_roots.py" "$@" ;;
   deck-index) shift; exec python3 "$REPO_DIR/scripts/deck_index.py" "$@" ;;
   deck-preflight) shift; exec python3 "$REPO_DIR/scripts/deck_preflight.py" "$@" ;;
+  suite) shift; exec python3 "$REPO_DIR/scripts/suite_lock.py" "$@" ;;
   help|--help|-h) usage ;;
   *)
     echo -e "${RED}Unknown command:${NC} $1"
