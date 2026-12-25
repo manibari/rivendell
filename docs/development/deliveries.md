@@ -431,3 +431,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-060-1225",
+  "title": "dev-test-speed：碰 SQL 行為的測試要在正式環境的資料庫引擎上跑",
+  "version": "0.14.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-060"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/75"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.13.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/75"
+  }
+}
+```
