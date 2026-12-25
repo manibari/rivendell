@@ -585,3 +585,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-062-1226",
+  "title": "開發主控台的設計：三省一臺、票的格式、GitHub 對照",
+  "version": "0.21.0",
+  "delivered_on": "2026-12-26",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-062"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/82"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.20.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/82"
+  }
+}
+```
