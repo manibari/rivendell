@@ -2,12 +2,13 @@
   "version": 1,
   "project": "rivendell",
   "repo": "manibari/rivendell",
-  "seats": [
-    {"id": "codex-1", "name": "Codex 1", "executor": "codex", "job": "dev"},
-    {"id": "gemini-1", "name": "Gemini 1", "executor": "gemini", "job": "dev"},
-    {"id": "claude-1", "name": "Claude 1", "executor": "claude", "job": "review"},
-    {"id": "codex-2", "name": "Codex 2", "executor": "codex", "job": "review"},
-    {"id": "gemini-2", "name": "Gemini 2", "executor": "gemini", "job": "accept"}
+  "teams": [
+    {"id": "team-1", "name": "第一組",
+     "dev": {"id": "codex-1", "name": "Codex 1", "executor": "codex"},
+     "qa": {"id": "claude-1", "name": "Claude 1", "executor": "claude"}},
+    {"id": "team-2", "name": "第二組",
+     "dev": {"id": "gemini-1", "name": "Gemini 1", "executor": "gemini"},
+     "qa": {"id": "codex-2", "name": "Codex 2", "executor": "codex"}}
   ],
   "gate": {
     "model": "opus",

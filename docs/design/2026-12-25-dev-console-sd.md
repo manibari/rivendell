@@ -1,7 +1,8 @@
 # RIV-062 Development console: system design
 
 Date: 2026-12-25. The owner approved the structure: 「中書(擬稿) -> 門下(把關) -> 尚書(執行)」,
-「我基本上只跟中書講話，由中書主辦操事」, 「門下是在審 票本身是否合理」「而不是執行是否合理」, 「QA 規 尚書」.
+「我基本上只跟中書講話，由中書主辦操事」, 「門下是在審 票本身是否合理」「而不是執行是否合理」, 「QA 規 尚書」,
+「開發跟 QA 應該要是同一組的前後關係吧」「就像 太守 <-> 刺史 的關係」.
 Second decision of the same day: 「每個專案有自己的一套體制」「不要讓所有專案都共用一套體系」「這樣太亂」.
 Flow: `docs/flows/dev-console-flow.md`. Mockup: `apps/dashboard-web/mockups/dev-console/console.html`.
 
@@ -12,8 +13,9 @@ Flow: `docs/flows/dev-console-flow.md`. Mockup: `apps/dashboard-web/mockups/dev-
 | court | 一套三省 | The three offices, the people, the rules and the chat of one project. |
 | drafter | 中書省 | Talks with the owner. Writes tickets. Reports. |
 | gate | 門下省 | Decides if a ticket is reasonable. Can return it. |
-| executive | 尚書省 | Reads an approved ticket and assigns it. Holds 開發組 and QA 組 of its project. |
-| seat | 組員 | A named place, for example `Gemini 1`. It has a job: 開發, 審查 or 驗收. |
+| executive | 尚書省 | Reads an approved ticket and assigns it. Holds the teams of its project. |
+| team | 組 | One developer and one QA. The work goes forward from the developer to the QA and comes back when it does not pass. |
+| seat | 組員 | A named place, for example `Gemini 1`. It has a job: 開發 or QA. |
 | session | session | The memory behind a seat for one ticket. |
 | stack | 手上的票 | The tickets of a seat: in work and waiting. |
 
@@ -27,7 +29,8 @@ A seat stays. A session belongs to one ticket and ends with it.
 | Hand-off | Only a ticket (GitHub issue) goes from one office to the next. | No office needs the memory of another. |
 | Memory of drafter, gate, executive | None. Each wake starts a new session, reads a short status page and the last messages, and ends. | A long session reads itself again at each step. |
 | Memory of a seat | One session for each ticket. It stays until the ticket passes QA, then it is cleared. | The writer needs its context when QA returns the work. |
-| Gate and QA | The gate reads the ticket only. QA reads the work only, and belongs to 尚書省. The person who wrote does not review. | Owner decision. |
+| Gate and QA | The gate reads the ticket only. QA reads the work only. | Owner decision. |
+| Developer and QA | They are a fixed pair in one team. The QA uses another executor than the developer. The QA does the cross review before the merge and the acceptance after it, each in a new session. The first return goes to the developer. The second return goes to 尚書省, because the QA does not report to the person it checks. | Owner decision. A fixed pair needs no search for a reviewer, and no one reviews their own work. |
 | Work that needs no judgement | A program does it: the queue, the next ticket, the send to QA, the clearing. | It uses no tokens. |
 | First project | rivendell. ChimesERP comes after the trial. | Owner decision. |
 
@@ -45,7 +48,7 @@ The drafter thus gets its facts from the program, as text in the prompt, and not
 
 | Part | Place | Does | Does not |
 |---|---|---|---|
-| Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into offices, seats and stacks | write anything |
+| Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into offices, teams (developer and QA) and stacks | write anything |
 | Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`, `GET` and `POST .../chat/{thread}`. Each route has the project in its path | hold business rules |
 | Drafter | `platform/console/drafter.py` | One wake: classify the message, answer, or draft tickets for its own project | run commands, write code |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
