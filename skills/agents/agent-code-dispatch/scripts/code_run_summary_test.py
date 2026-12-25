@@ -93,6 +93,44 @@ class BudgetTest(unittest.TestCase):
                          "no waste found: scope or rounds")
         self.assertFalse(self.dispatch("--budget-tokens", "12")["over_budget"])
 
+    def test_run_json_records_ticket_kind_and_model_at_start(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+
+        captured_run: dict = {}
+
+        def launch(cmd, stdout, **kwargs):
+            usage = {"input_tokens": 5, "cached_input_tokens": 0, "output_tokens": 2}
+            print(json.dumps({"type": "turn.completed", "usage": usage}), file=stdout)
+            return mock.Mock(pid=456, returncode=0)
+
+        def capture_watch(proc, events, idle, timeout):
+            run_json = json.loads((events.parent / "run.json").read_text())
+            captured_run.update(run_json)
+            return ""
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            root = Path(directory)
+            argv = ["code-run", "exec", "--executor", "codex", "-C", directory,
+                    "--brief", "original", "--all-skills", "--ticket", "RIV-064",
+                    "--kind", "feature", "--model", "gpt-5.3-codex"]
+            stack.enter_context(mock.patch.object(code_run.sys, "argv", argv))
+            stack.enter_context(mock.patch.object(code_run, "RUNS", root))
+            stack.enter_context(mock.patch.object(code_run, "git_changes", return_value=[]))
+            stack.enter_context(mock.patch.object(code_run.subprocess, "Popen", side_effect=launch))
+            stack.enter_context(mock.patch.object(code_run, "watch", side_effect=capture_watch))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(code_run.main(), 0)
+
+        self.assertEqual(captured_run["ticket"], "RIV-064")
+        self.assertEqual(captured_run["kind"], "feature")
+        self.assertEqual(captured_run["model"], "gpt-5.3-codex")
+        for field in ("pid", "executor", "worktree", "session_id", "started_at", "brief_file"):
+            self.assertIn(field, captured_run)
+
 
 if __name__ == "__main__":
     unittest.main()

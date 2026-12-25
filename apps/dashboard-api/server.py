@@ -90,6 +90,7 @@ from routes.overview import router as overview_router  # noqa: E402
 from routes.collaboration import router as collaboration_router  # noqa: E402
 from routes.harvest import router as harvest_router  # noqa: E402
 from routes.monitoring.issues import router as issues_router  # noqa: E402
+from routes.console import router as console_router  # noqa: E402
 app.include_router(workflow_router)
 app.include_router(skills_router)
 app.include_router(projects_router)
@@ -97,6 +98,7 @@ app.include_router(agents_router)
 app.include_router(overview_router)
 app.include_router(collaboration_router)
 app.include_router(harvest_router)
+app.include_router(console_router)
 
 
 from routes.monitoring.overview import router as health_router  # noqa: E402

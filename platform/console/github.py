@@ -1,0 +1,151 @@
+"""Read the open issues and the latest release of one repository with the gh program."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import re
+import subprocess
+from typing import Any
+
+from .sources import OK, extract_module, extract_zh, make_err
+
+# "RIV-064 CONSOLE-ORG: text" or "ERP-3930 [FE] text"; the part between the ID and the text is optional.
+TICKET_TITLE_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d+)[\s:：]+(?:([A-Z0-9-]+):\s*|\[([^\]]+)\]\s*)?(.+)$", re.DOTALL)
+GH_TIMEOUT_S = 15
+PAGE_SIZE = 100
+PAGES_AT_A_TIME = 5
+
+
+def _run_gh(args: list[str], label: str) -> tuple[subprocess.CompletedProcess[str] | None, dict[str, Any]]:
+    gh_bin = os.environ.get("SK_GH_BIN", "gh")
+    try:
+        return subprocess.run(
+            [gh_bin, *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_S,
+            check=False,
+        ), dict(OK)
+    except FileNotFoundError:
+        return None, make_err("找不到 gh 執行檔")
+    except subprocess.TimeoutExpired:
+        return None, make_err(f"gh 讀取 {label} 逾時")
+    except OSError:
+        return None, make_err("無法執行 gh")
+
+
+def _read_issue_page(repo: str, page: int) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+    query = f"state=open&per_page={PAGE_SIZE}&sort=created&direction=asc&page={page}"
+    proc, status = _run_gh(["api", f"repos/{repo}/issues?{query}"], "issues")
+    if proc is None:
+        return None, status
+    if proc.returncode != 0:
+        return None, make_err(f"gh 讀取 issues 失敗（exit {proc.returncode}）")
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None, make_err("gh 回傳不是有效的 JSON")
+    if not isinstance(payload, list):
+        return None, make_err("gh 回傳的 issues 格式錯誤")
+    if not all(isinstance(item, dict) for item in payload):
+        return None, make_err("gh 回傳的 issue 項目格式錯誤")
+    return payload, status
+
+
+def _read_issue_pages(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+    """Read page 1, then the other pages five at a time (878 issues: 12 s one by one, 3 to 4 s like this).
+
+    One page that fails makes the whole read fail: a part of the list must not look like all of it.
+    """
+    first, status = _read_issue_page(repo, 1)
+    if first is None:
+        return None, status
+    items, last, page = list(first), len(first) < PAGE_SIZE, 2
+    with ThreadPoolExecutor(max_workers=PAGES_AT_A_TIME) as pool:
+        while not last:
+            batch = list(pool.map(lambda number: _read_issue_page(repo, number), range(page, page + PAGES_AT_A_TIME)))
+            for entries, page_status in batch:
+                if entries is None:
+                    return None, page_status
+                items.extend(entries)
+                last = last or len(entries) < PAGE_SIZE
+            page += PAGES_AT_A_TIME
+    # An issue that closes during the read can move another one to a page that was read before.
+    unique = {item.get("number"): item for item in items}
+    return list(unique.values()), status
+
+
+def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not repo:
+        return [], make_err("沒有設定 repo，無法讀取 issues")
+    items, status = _read_issue_pages(repo)
+    if items is None:
+        return [], status
+
+    tickets: list[dict[str, Any]] = []
+    for item in items:
+        if "pull_request" in item or str(item.get("state") or "open").lower() != "open":
+            continue
+        title_raw = item.get("title")
+        title_text = title_raw.strip() if isinstance(title_raw, str) else ""
+        # An issue with no ticket ID stays in the list as "#12". A dropped issue would look like no work.
+        matched = TICKET_TITLE_RE.fullmatch(title_text)
+        labels = sorted({
+            lbl["name"].strip() if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
+            else str(lbl).strip()
+            for lbl in (item.get("labels") or [])
+            if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
+            or (isinstance(lbl, str) and lbl.strip())
+        })
+        tickets.append({
+            "id": matched.group(1).upper() if matched else f"#{item.get('number')}",
+            "slug": (matched.group(2) or matched.group(3) or "") if matched else "",
+            "number": item.get("number"),
+            "title": matched.group(4).strip() if matched else title_text,
+            "zh": extract_zh(item.get("body")),
+            "module": extract_module(labels, item.get("body")),
+            "labels": labels,
+            "url": str(item.get("html_url") or item.get("url") or ""),
+        })
+    return tickets, dict(OK)
+
+
+def _is_release_not_found(stdout: str, stderr: str) -> bool:
+    if "404" in (stderr or ""):
+        return True
+    try:
+        data = json.loads(stdout)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(data, dict) and (
+        str(data.get("status", "")) == "404" or str(data.get("message", "")).strip().lower() == "not found"
+    )
+
+
+def load_latest_release(repo: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    if not repo:
+        return None, make_err("沒有設定 repo，無法讀取 release")
+    proc, status = _run_gh(["api", f"repos/{repo}/releases/latest"], "release")
+    if proc is None:
+        return None, status
+    if proc.returncode != 0:
+        if _is_release_not_found(proc.stdout, proc.stderr):
+            return None, dict(OK)
+        return None, make_err(f"gh 讀取 release 失敗（exit {proc.returncode}）")
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None, make_err("gh 回傳的 release 不是有效的 JSON")
+    if not isinstance(payload, dict):
+        return None, make_err("gh 回傳的 release 格式錯誤")
+    if "tag_name" not in payload and _is_release_not_found(proc.stdout, ""):
+        return None, dict(OK)
+    tag = payload.get("tag_name")
+    if not isinstance(tag, str) or not tag.strip():
+        return None, make_err("gh 回傳的 release 缺少 tag_name")
+    published_raw = payload.get("published_at")
+    published_at = published_raw.strip() if isinstance(published_raw, str) and published_raw.strip() else None
+    url = str(payload.get("html_url") or payload.get("url") or "").strip()
+    return {"tag": tag.strip(), "published_at": published_at, "url": url}, dict(OK)
