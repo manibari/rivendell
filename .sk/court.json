@@ -22,6 +22,7 @@
     "work": "status:in-progress",
     "check": "status:qa",
     "returned": "status:returned",
+    "passed": "status:passed",
     "merge": "status:merge",
     "censor": "status:review",
     "release": "status:release"

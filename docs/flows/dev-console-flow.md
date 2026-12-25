@@ -26,7 +26,9 @@ flowchart TD
     K --> L{地方 2, 監察御史 of 御史臺:<br/>is this card correct?}
     L -->|No, first time| K
     L -->|No, second time| J
-    L -->|Yes| M[中央 1, 都省 of 尚書省:<br/>merges into main]
+    L -->|Yes| V{Did all cards of<br/>this branch pass?}
+    V -->|No| K
+    V -->|Yes, the whole branch| M[中央 1, 都省 of 尚書省:<br/>merges into main]
     M --> Q{中央 2, 侍御史 of 御史臺:<br/>is the whole system correct?}
     Q -->|No: revert the merge| K
     Q -->|Yes| R[中央 3, 都省 of 尚書省:<br/>release, live, card closed]

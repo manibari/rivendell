@@ -228,7 +228,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | The person who is responsible | Assignee | A real person only, never a model |
 | Waits for the owner | Label `owner:decide` | A flag, not a station: the card keeps its station. With a comment that says the question and the choices |
 | A date that was promised | Milestone | Not a version |
-| Work on a card | Branch (open proposal 1), pull request, draft while the 刺史 works | `refs #N` in the text. No "closes", and no link in the box "Development": both can close the issue at the merge, before the deployment |
+| Work on a card | Branch `team-1/<subject>` for several cards, one pull request that lists them, draft while the 刺史 works | `refs #N` in the text. No "closes", and no link in the box "Development": both can close the issue at the merge, before the deployment |
 | Result of a check | The commit status decides. The comment holds the reasons. Status on the last commit: `sk/tests`, `sk/qa` (監察御史) | A new commit has no status, so an old pass is never used for new code |
 | Merge | Merge commit of the pull request | The program of 尚書省 中央, one at a time |
 | Big QA of 侍御史 | Commit status `sk/censor` on the merge commit, and a comment on the issue | |
@@ -243,6 +243,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | 門下省 | `gate:waiting` |
 | 尚書省 地方: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
 | 御史臺 地方: waiting or in check, returned | `status:qa`, `status:returned` |
+| 御史臺 地方: passed, waits for the other cards of its branch | `status:passed` |
 | 尚書省 中央: merge | `status:merge` |
 | 御史臺 中央 | `status:review` (it exists and means "waits for acceptance") |
 | 尚書省 中央: release | `status:release` |
@@ -292,6 +293,30 @@ So the screen shows the way, not the offices. Two places hold the five steps, an
 | 中央 | 2 查整個系統 | 侍御史 | 御史臺 | Passed. Else the merge is reverted and the card goes back to 地方 |
 | 中央 | 3 上線、結案 | 都省 | 尚書省 | The deployment succeeded |
 
+### Card, branch, main, version
+
+Owner 2026-12-25 and 2026-12-26: 「理論上一組是一個 branch」「通常是多個 ticket 對到一個 branch」「如果是一對一，那我就不用 branch 了啊」
+「上線最後要上哪個版本，應該也是看版本號吧」. Several cards share one branch. A branch that is merged gives main one version.
+Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket, and each one made a version (v0.781.118).
+
+| Step | Unit | Why |
+|---|---|---|
+| 刺史 | One card, in the branch of the 州. Its commits name the card | The work of one card can be taken out again |
+| 監察御史 | One card | Is this card correct? A passed card waits in the branch (`status:passed`) |
+| 都省, merge | The whole branch, one at a time, when all its cards passed | One pull request that lists its cards. The version number is given here |
+| 侍御史 | main after that merge | It finds what is correct alone and wrong together |
+| 都省, live | One version | The newest version that the 侍御史 passed. It holds each version below it |
+
+- 尚書省 puts cards of one subject in one branch, for example one plan of 中書省. Proposal: 5 cards at most, and one day at most.
+- A card that does not pass after two rounds leaves the branch (its commits are reverted) and goes to the next one. It does not
+  stop the others.
+- A schema change or a hotfix has a branch of its own.
+- After the merge the branch is deleted. The next one starts from the newest main.
+- 「先上到這版」 takes a lower version live now. A version cannot be left out.
+- Which version is live comes from the GitHub deployment. Today both repositories have tags, and no record of what is live.
+- This changes the rule of 2026-12-23 「每張票走一個 PR」 to one pull request for each branch, with one itemized review for each
+  card. The rule stays as it is until the owner confirms the change.
+
 | Station | Limit that a program enforces |
 |---|---|
 | 中書省 | While 3 cards of a project wait for the owner, 中書省 opens no new card. A card in work can still get `owner:decide` |
@@ -314,8 +339,7 @@ So the screen shows the way, not the offices. Two places hold the five steps, an
 
 Open, not decided by the owner:
 
-1. Branch. Owner: 「理論上一組是一個 branch」. Proposal: one work folder for each 州, with a short branch `team-1/<card>` for
-   each card. With one long branch, a returned card stops the cards after it and cannot go to another 州.
+1. The change of the rule 「每張票走一個 PR」, and the size of a branch (5 cards, one day).
 2. Deployment. Proposal: one batch each night. A version holds all versions before it, so an urgent card takes the earlier
    ones live too.
 3. The next merge waits until the 侍御史 checked the last one. Then a fault belongs to one card only, and the program reverts
@@ -347,14 +371,28 @@ Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合�
 Owner 2026-12-26: 「一頁太多資訊了」「進入專案第一頁應該是看每張卡在哪」「如果我要看細節就是到對應的流程頁看」
 「專案竟然沒有地方看版本號嗎」.
 
-- Every project has the same pages: 每張卡在哪, 中書省, 門下省, 地方, 中央.
-- 地方 has one row for each 州, 刺史 on the left and 監察御史 on the right. 中央 has the three steps from left to right.
-- 每張卡在哪 is a board with one column for each step. The overview shows the same columns for each project.
+- Every project has the same pages: 總覽, 中書省, 門下省, 地方, 中央.
+- 總覽 answers four questions of the owner (「我現在開發到哪，還有幾張票，整體路徑有沒有一個簡單的說明」「每日開發重點是什麼」
+  「版本號到哪裡了」), then shows the board of cards:
+
+  | Question | Shown as | Source on GitHub |
+  |---|---|---|
+  | How far, how many are left | One sentence, and a line of the open cards of 14 days with the same speed until zero and the date of the goal | Closed dates of the issues; due date of the milestone |
+  | The path | One bar for each stage, as wide as its cards | One milestone for each stage: title, one sentence, number of cards |
+  | The focus of today | One sentence and its cards | A pinned issue 「每日重點」: 中書省 writes one comment each morning |
+  | Versions | Bars: cards of each version, the live one marked | Release and deployment |
+
+  ChimesERP has one milestone for the whole goal (698 cards on 2026-12-26), so it has no path until it is split into stages.
+- 地方 is a list, one row for each 州 (owner: 「應該也要是專案列表的概念，我點進去才會看細節」): its branch with the state of each card,
+  the card of the 刺史 and of the 監察御史, the queue, and the results of today. A click opens the 州.
+- 中央 has the three steps from left to right. The cards are in groups: by branch, then by version.
 - A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of its office with
   the card marked and its issue, pull request, release and labels above. There is no separate card page.
 - The live version stands next to the project name, in the overview too. A click lists the versions: live, waiting, and the
   cards of each one.
-- One input at the bottom of each page talks to the office of that page.
+- A talk is with one session, never with an office (owner: 「我不會跟地方說，而是針對某個 session 對話」). 總覽 and 中書省 have the
+  input of 中書省. In a 州, at a 給事中 and at the 侍御史, 「跟他說」 selects the session, shows what it did, and opens the input.
+  都省 is a program and has no input.
 
 ## Overview and skills
 
