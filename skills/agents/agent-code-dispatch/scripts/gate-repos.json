@@ -1,1 +1,10 @@
-["manibari/rivendell"]
+{
+  "manibari/rivendell": {
+    "ticket": "RIV-\\d+",
+    "actions": [
+      "merge",
+      "close",
+      "approve"
+    ]
+  }
+}

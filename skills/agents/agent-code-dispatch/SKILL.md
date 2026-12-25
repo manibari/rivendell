@@ -619,7 +619,9 @@ Claude's reading, not yet confirmed by the owner:
      deliveries ledger and TODOS.md). Any other file stops the merge.
   8. Push the branch and the tag, then immediately run
      `sk pr merge --ticket "$ticket" --pr "$pr"` (formerly `gh pr merge --merge`).
-     Use `--dry-run` to inspect the checks (exit 0 on pass, 1 on failure). Each writer needs a different executor
+     Use `--dry-run` to inspect the checks (exit 0 on pass, 1 on failure). It works in any repo from the current
+     directory, using that repo's ticket pattern in `scripts/gate-repos.json` (or `[A-Z][A-Z0-9]*-\d+` when unlisted).
+     The PR body must have a `Ticket: <ID>` line, or a `refs #<n>` line with the ticket ID in the first 10 lines. Each writer needs a different executor
      to review their part. Two writers need two distinct reviewers. Each reviewer's
      latest comment must pass after the last non-exempt commit. Then update the local main from origin. If main moved
      between the release and the merge and GitHub reports a conflict, stop and tell the
@@ -709,10 +711,13 @@ proxy starts on the first qwen run and keeps running; stop it with `proxy stop`.
 ## Files
 
 - `scripts/pr_rule_hook.py`: blocks direct pushes to the default branch in all repos.
-  Only repos in `scripts/gate-repos.json` require the itemized commands for
-  GitHub merges, approvals and issue completion. Both merge and acceptance
-  with `--pr` require a PR body line like `Ticket: RIV-055, refs #68.`.
-- Repo-level `scripts/pr_flow.py`: runs `sk pr open`, `sk pr review` and `sk pr post`.
+  Each entry in `scripts/gate-repos.json` sets a repo's `ticket` pattern and gated `actions`
+  (`merge`, `close`, `approve`); the legacy list form gates all three. For `close` outside
+  rivendell, the hook directs the user to that repo's own acceptance tool (`sk tickets accept`
+  is rivendell only). Both merge and acceptance with `--pr` require a PR body line like
+  `Ticket: RIV-055, refs #68.`, or a `refs #<n>` line with the ticket ID in the first 10 lines.
+- Repo-level `scripts/pr_flow.py`: runs `sk pr open` (rivendell only), `sk pr review`,
+  `sk pr post`, and `sk pr merge` in the current repo.
 
 - `scripts/code-run`: launcher (executor choice, proxy lifecycle, run directory).
 - `scripts/qwen_codex_proxy.py`: Responses-stream shim for GMI. Tests:

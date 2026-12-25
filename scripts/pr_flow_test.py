@@ -300,3 +300,171 @@ class MergeTests(unittest.TestCase):
         pr_flow.merge(self.args)
         self.merge.assert_called_once_with("pr", "merge", "71", "--merge", "--match-head-commit", "abc")
         self.output.assert_called_once_with("合併提交 / Merge commit", "merged")
+
+
+ANY_REPO_GH = """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+db = Path("repo.json")
+data = json.loads(db.read_text())
+if args[:2] == ["pr", "view"]:
+    if args[-1] == "mergeCommit":
+        print(json.dumps({"mergeCommit": {"oid": "merged-oid"}}))
+    else:
+        print(json.dumps(data["pr"]))
+elif args[0] == "api" and args[1].endswith("/commits"):
+    print(json.dumps([data["commits"]]))
+elif args[0] == "api" and args[1].endswith("/comments"):
+    number = args[1].split("/")[-2]
+    print(json.dumps([[item for item in data["comments"] if str(item["number"]) == number]]))
+elif args[:2] == ["pr", "merge"]:
+    data["merged"].append(args)
+    db.write_text(json.dumps(data))
+elif args[:2] == ["issue", "comment"]:
+    number = args[2]
+    data["posted"].append(number)
+    data["comments"].append({"number": number, "body": Path(args[4]).read_text(),
+                             "created_at": "2026-12-24T00:00:00Z"})
+    db.write_text(json.dumps(data))
+else:
+    raise AssertionError(args)
+"""
+
+
+class AnyRepoTests(unittest.TestCase):
+    def program(self, name, source):
+        path = self.root / name
+        path.write_text(source)
+        path.chmod(0o755)
+        return str(path)
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Tests", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgSign=false", *args], cwd=self.root, check=True,
+                       capture_output=True)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.git("init", "-b", "main")
+        self.git("remote", "add", "origin", "https://github.com/Chimes-AI-Projects/Chimes-ERP.git")
+        self.summary = self.root / "summary"
+        self.summary.write_text("Summary")
+        self.git("add", "summary")
+        self.git("commit", "-m", "base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+        self.gate_file = self.root / "gate-repos.json"
+        self.gate_file.write_text(json.dumps({
+            "manibari/rivendell": {"ticket": r"RIV-\d+", "actions": ["merge", "close", "approve"]},
+            "Chimes-AI-Projects/Chimes-ERP": {"ticket": r"ERP-\d+", "actions": ["merge"]},
+        }))
+
+        self.review_form = "Reviewer: codex (m-1)\n" + "".join(
+            f"- [pass] {key} — app/erp.py:1\n" for key in sorted(pr_flow.REQUIRED)) + "Verdict: pass"
+        self.db = self.root / "repo.json"
+        self.reset_db()
+
+        self.env = dict(
+            os.environ,
+            SK_GH_BIN=self.program("repo-gh", ANY_REPO_GH),
+            SK_CODEX_BIN=self.program("fake-codex", CODEX),
+            SK_GATE_REPOS=str(self.gate_file),
+            SK_PR_PAUSE="0",
+        )
+
+    def reset_db(self, *, body=None, review=None):
+        data = {
+            "pr": {
+                "state": "OPEN",
+                "body": body if body is not None else "ERP-3736: Fix tax calculation\nrefs #72\n\n## Who wrote it\nclaude (m-1)",
+                "headRefOid": "sha-1",
+            },
+            "commits": [{
+                "sha": "sha-1",
+                "commit": {
+                    "message": "fix\nWritten by: claude (m-1)",
+                    "committer": {"date": "2026-12-23T00:00:00Z"},
+                },
+            }],
+            "comments": [{
+                "number": "101",
+                "body": review if review is not None else self.review_form,
+                "created_at": "2026-12-24T00:00:00Z",
+            }],
+            "merged": [],
+            "posted": [],
+        }
+        self.db.write_text(json.dumps(data))
+
+    def data(self):
+        return json.loads(self.db.read_text())
+
+    def run_pr(self, *args, code=0, **env):
+        result = subprocess.run([sys.executable, pr_flow.__file__, *args],
+                                cwd=self.root, env={**self.env, **env}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout + result.stderr
+
+    def test_chimes_erp_merge(self):
+        output = self.run_pr("merge", "--ticket", "ERP-3736", "--pr", "101")
+        self.assertIn("merged-oid", output)
+        self.assertEqual(self.data()["merged"], [["pr", "merge", "101", "--merge", "--match-head-commit", "sha-1"]])
+
+    def test_chimes_erp_refuses_other_review_layout_and_wrong_ticket(self):
+        self.reset_db(review="Reviewer: codex (m-1)\nLooks good to me.\n- scope: ok\nVerdict: pass")
+        self.run_pr("merge", "--ticket", "ERP-3736", "--pr", "101", code=1)
+        self.assertEqual(self.data()["merged"], [])
+
+        self.reset_db()
+        wrong = self.run_pr("merge", "--ticket", "ERP-1", "--pr", "101", code=1)
+        self.assertIn("first 10 lines", wrong)
+        self.assertEqual(self.data()["merged"], [])
+
+        pattern_err = self.run_pr("merge", "--ticket", "RIV-001", "--pr", "101", code=1)
+        self.assertIn(r"ERP-\d+", pattern_err)
+        self.assertEqual(self.data()["merged"], [])
+
+    def test_ticket_rule_reports_which_part_failed(self):
+        self.reset_db(body="ERP-3736: Fix tax\n\n## Who wrote it\nclaude (m-1)")
+        missing_refs = self.run_pr("merge", "--ticket", "ERP-3736", "--pr", "101", code=1)
+        self.assertIn("refs #<n>", missing_refs)
+
+        late_ticket = "refs #72\n" + ("line\n" * 10) + "ERP-3736\n## Who wrote it\nclaude (m-1)"
+        self.reset_db(body=late_ticket)
+        missing_top = self.run_pr("merge", "--ticket", "ERP-3736", "--pr", "101", code=1)
+        self.assertIn("first 10 lines", missing_top)
+
+    def test_unlisted_repo_uses_default_ticket_pattern(self):
+        self.git("remote", "set-url", "origin", "https://github.com/other/tool.git")
+        self.reset_db(body="TOOL2-9: Update\nrefs #12\n\n## Who wrote it\nclaude (m-1)")
+        self.run_pr("merge", "--ticket", "TOOL2-9", "--pr", "101")
+        self.assertEqual(len(self.data()["merged"]), 1)
+
+        self.reset_db(body="bad_1: Update\nrefs #12\n\n## Who wrote it\nclaude (m-1)")
+        err = self.run_pr("merge", "--ticket", "bad_1", "--pr", "101", code=1)
+        self.assertIn(pr_flow.DEFAULT_TICKET, err)
+
+    def test_post_non_rivendell_with_and_without_refs(self):
+        review_file = self.root / "review.md"
+        review_file.write_text(self.review_form)
+        self.reset_db(review="")
+        self.run_pr("post", "--ticket", "ERP-3736", "--pr", "101", "--file", str(review_file))
+        self.assertEqual(self.data()["posted"], ["101", "72"])
+
+        self.reset_db(body="Ticket: ERP-3736\n\n## Who wrote it\nclaude (m-1)", review="")
+        self.run_pr("post", "--ticket", "ERP-3736", "--pr", "101", "--file", str(review_file))
+        self.assertEqual(self.data()["posted"], ["101"])
+
+    def test_open_refused_outside_rivendell_and_review_works(self):
+        err = self.run_pr("open", "--ticket", "ERP-3736", "--writer", "claude (m-1)",
+                          "--summary-file", "summary", "--tests", "ok", code=1)
+        self.assertIn("manibari/rivendell", err)
+
+        out = self.root / "out.md"
+        self.run_pr("review", "--ticket", "ERP-3736", "--writer", "claude (m-1)", "--out", str(out))
+        self.assertIn("Verdict: pass", out.read_text())
+        self.run_pr("review", "--ticket", "RIV-001", "--writer", "claude (m-1)", "--out", str(out), code=1)
