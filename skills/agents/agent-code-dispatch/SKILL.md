@@ -489,6 +489,11 @@ for example a registry import. Keep such an import with `# noqa: F401`.
 
 #### 5c. Cross review: the writer never reviews its own code, and each one says who it is
 
+This section applies to every repo. Copy the exact comment, pull request, and commit layouts
+from [references/review-form.md](references/review-form.md). Both the merge tool and the
+nightly audit read those layouts. (2026-12-24: the audit read 19 Chimes-ERP pull requests;
+16 had a review in another layout, so no tool could read it.)
+
 Owner 2026-12-24 (RIV-055) 「我不可能自己合併驗收，這樣完全無法動作」
 「所以後來才會走列點審查制」「驗收也走列點審查，通過就由 AI 關票」.
 The owner reads the nightly audit and samples reviews and acceptances.
@@ -497,9 +502,12 @@ Neither merge nor close needs the owner's OK.
 Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，並說明自己是誰(模型版本)」
 「審查結果以留言貼在 issue 上」「未來如果別人寫的時候，也要確認對方是誰」.
 
-- The reviewer is a different executor from the writer. When two wrote parts of one
-  change (an executor wrote it, Claude changed it in the review), each part gets a
-  reviewer that did not write it.
+- Who reviews whom (every repo): the reviewer is a different executor from the writer.
+  When two executors write parts of one change (an executor wrote it, Claude changed it in
+  the review), each writer's part needs a reviewer that did not write it. Two writers need
+  two reviewers, each with its own comment. (2026-12-24, rivendell pull requests 62 and 64:
+  codex and claude each wrote a part; only codex reviewed, and the part of codex had no
+  review. The nightly audit found it after the merge.)
 
   | Written by | Reviewed by (default) |
   |---|---|
@@ -511,7 +519,7 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   Another pairing is correct when the reviewer is not the writer. The evidence pass of
   step 5a by a second `codex exec` collects facts; it is not the cross review of code
   that codex wrote.
-- The writer is named with its model: in the commit message (`Written by: codex
+- Writer identity: name the writer with its model in the commit message (`Written by: codex
   (gpt-6.3-astra, reasoning medium)`) and in the pull request ("Who wrote it"). Take the
   model from what the run printed, not from memory and not from a rule file. A config
   file and a `-m` option say which model was asked for; the run log says which model
@@ -522,34 +530,32 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   the writer and say which record was missing. (2026-12-23, rivendell RIV-049: Claude wrote "codex (gpt-6-sol)" in
   a commit, a pull request and three reports, from the rule in the global CLAUDE.md. The
   run log and `~/.codex/config.toml` said `gpt-6.3-astra`.)
-- The reviewer starts its review with one line: `Reviewer: <executor> (<model>,
-  <reasoning level if it has one>)`. It states the model it runs on. If it cannot tell,
-  it writes `model unknown`; it does not copy a name from this table.
-- Before the review, the reviewer confirms who wrote the code: it reads the commit
+- Reviewer identity: the reviewer states the model it runs on in the `Reviewer:` line
+  ([references/review-form.md](references/review-form.md)). If it cannot tell, it writes
+  `model unknown`; it does not copy a name from the table above.
+- Confirmation of the writer: before the review, the reviewer confirms who wrote the code. It reads the commit
   message and the run record and repeats the writer and the model. When a person or an
   agent outside these four wrote the code, the reviewer names the git author and the
   GitHub login, and says that it could not confirm a model. An author that nobody can
   name stops the review: ask the owner.
-- Use one line per distinct item between the identity and the verdict. Write
-  `- [pass] <item> — <evidence>` or `- [fail] <item> — <evidence>`.
-  Include scope, guards, tests, claims and possible bugs. Give a path:line,
-  text in backticks or a filename with an extension for each. Put required
-  changes on the failed lines. Only a full pass permits a merge.
-- The review ends with `Verdict: pass` or `Verdict: changes needed` and the list of
-  required changes. Claude confirms or rejects each one, as in step 5a.
-- The main session posts the review; a read-only reviewer cannot. Post the full text,
+- Form and verdict: follow [references/review-form.md](references/review-form.md) for the
+  exact review comment, acceptance comment, pull request body, and commit lines. Only a
+  full pass permits a merge. When a review requests changes, Claude confirms or rejects
+  each required change on the failed lines, as in step 5a.
+- Where to post: the main session posts the review; a read-only reviewer cannot. Post the full text,
   with the reviewer line and the verdict, as a comment on the pull request
   (`gh pr comment <n> --body-file <file>`) and as a comment on the ticket's issue
   (`gh issue comment <n> --body-file <file>`; where the tickets are not GitHub issues, on
   the ticket's record in the repo's tracker). Add the model from the run log when the
   reviewer wrote `model unknown`. Wait a few seconds between two comments: GitHub
   refuses comments that come too fast. Under the 2026-12-23 rule the owner read the review
-  when closing the issue. Use `sk pr post` for GitHub tickets. A legacy review
+  when closing the issue. A legacy review
   without items posts with a warning and cannot authorize a merge.
 
-For a Codex review, include the writer's run record path in the focus file.
-Read the log beside the output at `review.md.log`. For a Claude review, write
-`review.md` directly. For GitHub tickets, post either review with the second command.
+Repos with the `sk pr` helper (such as rivendell) can run and post GitHub reviews with
+these commands. For a Codex review, include the writer's run record path in the focus file,
+and read the log beside the output at `review.md.log`. For a Claude review, write
+`review.md` directly. Use `sk pr post` for GitHub tickets to post either review:
 
     sk pr review --ticket "$ticket" --writer "$writer" --base origin/main --focus-file focus.md --out review.md
     sk pr post --ticket "$ticket" --pr "$number" --file review.md

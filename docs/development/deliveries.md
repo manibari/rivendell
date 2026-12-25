@@ -497,3 +497,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-057-1225",
+  "title": "列點審查格式成為所有專案共用的一份範本",
+  "version": "0.17.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-057"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/72"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.16.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/72"
+  }
+}
+```

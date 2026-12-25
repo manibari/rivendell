@@ -36,6 +36,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.17.0 — 列點審查格式成為所有專案共用的一份範本 — 2026-12-25
+
+- RIV-057 REVIEW-FORM-ALL-REPOS: the itemized review form and the review of each writer's part are one section for every repo (9d63b8c)
+
 ## 0.16.0 — 合併把關工具支援各專案，擋法依專案和動作設定 — 2026-12-25
 
 - RIV-056 GATES-ANY-REPO: sk pr merge works for each repo with a profile, and the hook gates by repo and by action (f92d647)
