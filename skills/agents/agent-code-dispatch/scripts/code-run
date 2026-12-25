@@ -3,6 +3,7 @@
 
 Usage:
   code-run exec --executor qwen|codex|gemini -C <dir> (--brief-file <file> | --brief <text>)
+                [--ticket <ID> [--kind feature|fix] | --no-ticket <reason>]
                 [-m <model>] [--network] [--all-skills]
   code-run proxy start|stop|status      (the GMI proxy that the qwen executor uses)
   code-run key-check [--executor qwen|gemini]   (the GMI key or the Chimes Gateway key)
@@ -68,6 +69,9 @@ COST_RULES = """
 
 PROXY = HERE / "qwen_codex_proxy.py"
 SKILLS_KEEP = HERE / "executor-skills-keep.txt"
+_PARENTS = Path(__file__).resolve().parents
+REPO_ROOT = _PARENTS[4] if len(_PARENTS) > 4 else None
+READY_CHECK = (REPO_ROOT / "scripts" / "ready_check.py") if REPO_ROOT else None
 HOME = Path.home() / ".codex-qwen"
 PID_FILE = HOME / "proxy.pid"
 RUNS = Path.home() / ".local" / "state" / "sk" / "code-runs"
@@ -181,6 +185,144 @@ def git_changes(cwd: Path) -> list[str]:
     out = subprocess.run(["git", "-C", str(cwd), "status", "--short"],
                          capture_output=True, text=True, check=False)
     return [line for line in out.stdout.splitlines() if line.strip()]
+
+
+def has_git_dir(cwd: Path) -> bool:
+    return any((directory / ".git").exists() for directory in (cwd, *cwd.parents))
+
+
+def find_started_repos(runs_dir: Path, ticket: str) -> set[str]:
+    repos: set[str] = set()
+    if not ticket or not runs_dir.is_dir():
+        return repos
+    for summary_path in runs_dir.glob("*/summary.json"):
+        try:
+            data = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        exit_code = data.get("exit")
+        if isinstance(exit_code, bool) or exit_code != 0:
+            continue
+        saved_ticket = data.get("ticket")
+        saved_repo = data.get("repo")
+        if not isinstance(saved_ticket, str) or not isinstance(saved_repo, str):
+            continue
+        if saved_ticket.strip() == ticket and saved_repo.strip():
+            repos.add(saved_repo.strip().lower())
+    return repos
+
+
+def parse_ready_json(stdout_text: str) -> dict | None:
+    if not stdout_text.strip():
+        return None
+    try:
+        parsed = json.loads(stdout_text)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def check_ready(cwd: Path, ticket: str | None, kind: str | None, no_ticket: str | None) -> tuple[int, str, str]:
+    fallback_kind = "" if no_ticket else (kind or "")
+    if READY_CHECK is None or not READY_CHECK.is_file():
+        print("找不到 ready_check.py，略過派工前檢查 / ready_check.py not found; skipping ready check", file=sys.stderr)
+        return 0, "", fallback_kind
+    if not has_git_dir(cwd):
+        return 0, "", fallback_kind
+
+    started = False
+    if ticket:
+        started_repos = find_started_repos(RUNS, ticket)
+        if started_repos:
+            probe = subprocess.run(
+                [sys.executable, str(READY_CHECK), "--dir", str(cwd), "--resolve", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            probe_payload = parse_ready_json(probe.stdout)
+            probe_repo = (probe_payload.get("repo") or "") if probe_payload else ""
+            if probe_repo and probe_repo.lower() in started_repos:
+                started = True
+
+    cmd = [sys.executable, str(READY_CHECK)]
+    if ticket:
+        cmd.append(ticket)
+    cmd += ["--dir", str(cwd), "--json"]
+    if no_ticket:
+        cmd += ["--no-ticket", no_ticket]
+    if kind:
+        cmd += ["--kind", kind]
+    if started:
+        cmd.append("--started")
+
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    payload = parse_ready_json(result.stdout)
+    repo = (payload.get("repo") or "") if payload else ""
+    mode = payload.get("mode") if payload else None
+    resolved_kind = "" if no_ticket else ((payload.get("kind") or kind or "") if payload else (kind or ""))
+    stderr_text = result.stderr.strip()
+
+    if result.returncode == 0 and payload is not None:
+        if stderr_text:
+            print(stderr_text, file=sys.stderr)
+        if payload.get("skipped") or payload.get("ready"):
+            return 0, repo, resolved_kind
+        failed = payload.get("failed") or []
+        if any(item.get("code") == "ticket-required" for item in failed):
+            print(
+                f"警告：略過派工前檢查（{repo}，mode=warn）：請指定 --ticket <ID> 或 --no-ticket <REASON> / "
+                f"WARNING: ready-check skipped ({repo}, mode=warn): pass --ticket <ID> or --no-ticket <REASON>",
+                file=sys.stderr,
+            )
+        else:
+            ticket_label = ticket or "(no ticket)"
+            print(
+                f"警告：{repo} 的 {ticket_label} 未通過派工前檢查（mode=warn） / "
+                f"WARNING: ready-check failed for {ticket_label} in {repo} (mode=warn).",
+                file=sys.stderr,
+            )
+            for item in failed:
+                print(f"- {item['code']}: {item['message']}", file=sys.stderr)
+        return 0, repo, resolved_kind
+
+    if mode == "warn":
+        print(
+            f"警告：派工前檢查退出碼 {result.returncode}（{repo}，mode=warn），繼續執行 / "
+            f"WARNING: ready-check exited {result.returncode} ({repo}, mode=warn); continuing.",
+            file=sys.stderr,
+        )
+        if stderr_text:
+            print(stderr_text, file=sys.stderr)
+        return 0, repo, resolved_kind
+
+    if stderr_text:
+        print(stderr_text, file=sys.stderr)
+    failed = (payload.get("failed") or []) if payload else []
+    if failed:
+        if any(item.get("code") == "ticket-required" for item in failed):
+            print(
+                f"派工前檢查拒絕（{repo}，mode={mode or 'enforce'}）：請指定 --ticket <ID> 或 --no-ticket <REASON> / "
+                f"ready-check refused ({repo}, mode={mode or 'enforce'}): pass --ticket <ID> or --no-ticket <REASON>",
+                file=sys.stderr,
+            )
+        else:
+            ticket_label = ticket or "(no ticket)"
+            print(
+                f"不可派工：{ticket_label}（{repo}，mode={mode or 'enforce'}） / "
+                f"Not ready: {ticket_label} in {repo} (mode={mode or 'enforce'})",
+                file=sys.stderr,
+            )
+            for item in failed:
+                print(f"- {item['code']}: {item['message']}", file=sys.stderr)
+    elif not stderr_text:
+        print(
+            f"派工前檢查失敗（退出碼 {result.returncode}） / ready-check failed with exit {result.returncode}",
+            file=sys.stderr,
+        )
+    return result.returncode, repo, resolved_kind
 
 
 def read_events(events: Path) -> tuple[dict, str]:
@@ -303,6 +445,22 @@ def cmd_exec(args) -> int:
     brief = Path(args.brief_file).read_text() if args.brief_file else args.brief
     if not brief or not brief.strip():
         sys.exit("empty brief")
+    ticket = getattr(args, "ticket", None)
+    if ticket is not None:
+        ticket = ticket.strip()
+        if not ticket:
+            sys.exit("--ticket 需要非空票號 / --ticket requires a non-empty ticket ID")
+    no_ticket = getattr(args, "no_ticket", None)
+    if no_ticket is not None:
+        no_ticket = no_ticket.strip()
+        if not no_ticket:
+            sys.exit("--no-ticket 需要非空原因 / --no-ticket requires a non-empty reason")
+    if ticket and no_ticket:
+        sys.exit("--ticket 與 --no-ticket 不可同時使用 / --ticket and --no-ticket cannot be used together")
+    kind = getattr(args, "kind", None)
+    ready_exit, ready_repo, ready_kind = check_ready(cwd, ticket, kind, no_ticket)
+    if ready_exit:
+        return ready_exit
     run_dir = RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{args.executor}-{cwd.name}"
     run_dir.mkdir(parents=True)
     (run_dir / "brief.md").write_text(brief)
@@ -403,6 +561,10 @@ def cmd_exec(args) -> int:
         "skills_off": skills_off,
         "changed": [c for c in git_changes(cwd) if c not in before],
         "run_dir": str(run_dir),
+        "ticket": ticket or "",
+        "no_ticket_reason": no_ticket or "",
+        "repo": ready_repo,
+        "kind": ready_kind,
     }
     used = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
     counts = waste.scan(event_paths)
@@ -440,6 +602,12 @@ def main() -> int:
                     help="allow network in the sandbox (needed for a local DB or a dev server)")
     ex.add_argument("--all-skills", action="store_true",
                     help="keep every installed skill for this run")
+    ticket_group = ex.add_mutually_exclusive_group()
+    ticket_group.add_argument("--ticket", help="派工前檢查票號（如 RIV-058、ERP-123） / ticket ID for ready-check (e.g. RIV-058, ERP-123)")
+    ticket_group.add_argument("--no-ticket", metavar="REASON",
+                              help="非票工作原因（探勘、驗收） / non-empty reason for a non-ticket run (scout, acceptance)")
+    ex.add_argument("--kind", choices=("feature", "fix"),
+                    help="票的種類（無 issue type 的倉庫必填） / ticket kind for ready-check (required in repos with no issue type)")
     px = sub.add_parser("proxy")
     px.add_argument("action", choices=["start", "stop", "status"])
     kc = sub.add_parser("key-check")

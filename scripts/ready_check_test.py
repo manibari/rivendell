@@ -1,0 +1,426 @@
+"""Tests for scripts/ready_check.py."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/ready_check.py"
+TICKETS_SCRIPT = ROOT / "scripts/tickets.py"
+ERP = "Chimes-AI-Projects/Chimes-ERP"
+RIV = "manibari/rivendell"
+
+FAKE_GH = """#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+root = Path(__file__).resolve().parent
+data = json.loads((root / "issues.json").read_text(encoding="utf-8"))
+if args and args[0] == "api":
+    path = args[1]
+    repo = "/".join(path.split("/")[1:3])
+    payload = data.get(repo)
+    if payload is None:
+        sys.exit(7)
+    if payload == "bad-json":
+        print("{not json")
+        sys.exit(0)
+    print(json.dumps(payload, ensure_ascii=False))
+    sys.exit(0)
+sys.exit(9)
+"""
+
+
+def erp_issue(
+    number: int,
+    title: str | None = None,
+    *,
+    issue_type: str | None = "Feature",
+    labels: list[str] | None = None,
+    body: str | None = None,
+    state: str = "open",
+) -> dict:
+    default_body = (
+        "## 背景與目的\n"
+        "- 資料流：沒碰（只改介面）\n"
+        "- 權限：碰到（新增檢視權限）\n\n"
+        "## 驗收標準\n"
+        "- [ ] User can view the report\n"
+    )
+    return {
+        "number": number,
+        "title": title or f"ERP-{number} [FE] Sample issue",
+        "state": state,
+        "type": {"name": issue_type} if issue_type else None,
+        "labels": [{"name": name} for name in (labels if labels is not None else ["狀態：待做"])],
+        "body": default_body if body is None else body,
+    }
+
+
+def riv_issue(
+    number: int,
+    ticket: str | None = None,
+    *,
+    labels: list[str] | None = None,
+    body: str = "zh: 測試\nmodule: tickets\nversion: -",
+    state: str = "open",
+) -> dict:
+    key = ticket or f"RIV-{number:03d}"
+    return {
+        "number": number,
+        "title": f"{key} TEST: Sample ticket",
+        "state": state,
+        "type": None,
+        "labels": [{"name": name} for name in (labels if labels is not None else ["module:tickets"])],
+        "body": body,
+    }
+
+
+class ReadyCheckTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.fake_gh = self.root / "fake-gh"
+        self.fake_gh.write_text(FAKE_GH, encoding="utf-8")
+        self.fake_gh.chmod(0o755)
+        self.tree_index = 0
+
+    def make_profile_tree(self, profiles: dict) -> Path:
+        self.tree_index += 1
+        tree = self.root / f"tree-{self.tree_index}"
+        scripts_dir = tree / "scripts"
+        data_dir = tree / "data"
+        scripts_dir.mkdir(parents=True)
+        data_dir.mkdir(parents=True)
+        script_copy = scripts_dir / "ready_check.py"
+        shutil.copy2(SCRIPT, script_copy)
+        shutil.copy2(TICKETS_SCRIPT, scripts_dir / "tickets.py")
+        (data_dir / "ready-check.json").write_text(json.dumps(profiles, ensure_ascii=False), encoding="utf-8")
+        return script_copy
+
+    def run_ready(
+        self,
+        data: dict,
+        *args: str,
+        cwd: Path | None = None,
+        profiles: dict | None = None,
+        extra_env: dict[str, str] | None = None,
+        expected_code: int = 0,
+    ) -> subprocess.CompletedProcess:
+        (self.root / "issues.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        env = {**os.environ, "SK_GH_BIN": str(self.fake_gh)}
+        env.pop("SK_READY_PROFILES", None)
+        if extra_env:
+            env.update(extra_env)
+        script_path = self.make_profile_tree(profiles) if profiles is not None else SCRIPT
+        result = subprocess.run(
+            [sys.executable, str(script_path), *args],
+            cwd=cwd or self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, expected_code, f"stdout={result.stdout!r} stderr={result.stderr!r}")
+        return result
+
+    def enforce_profiles(self) -> dict:
+        real = json.loads((ROOT / "data/ready-check.json").read_text(encoding="utf-8"))
+        real[ERP]["mode"] = "enforce"
+        return real
+
+    def assert_bilingual(self, text: str) -> None:
+        self.assertIn(" / ", text)
+        zh_part, _, en_part = text.partition(" / ")
+        self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in zh_part), text)
+        self.assertTrue(any("a" <= ch.lower() <= "z" for ch in en_part), text)
+
+    def test_waiting_limit_boundary_and_fix_exemption(self):
+        waiting_15 = [riv_issue(idx, labels=["status:review"]) for idx in range(1, 16)]
+        target = riv_issue(58, ticket="RIV-058")
+        # 15 waiting passes for feature.
+        ok = self.run_ready({RIV: [*waiting_15, target]}, "RIV-058", "--repo", RIV,
+                            "--kind", "feature", "--json", expected_code=0)
+        payload = json.loads(ok.stdout)
+        self.assertTrue(payload["ready"])
+        self.assertEqual(payload["waiting"], 15)
+        self.assertEqual(payload["limit"], 15)
+
+        # Text output is bilingual (Traditional Chinese / English).
+        ok_text = self.run_ready({RIV: [*waiting_15, target]}, "RIV-058", "--repo", RIV,
+                                 "--kind", "feature", expected_code=0)
+        self.assert_bilingual(ok_text.stdout.strip())
+
+        # Pull requests with waiting_label are ignored.
+        pr_item = {"number": 999, "title": "PR", "state": "open", "pull_request": {},
+                   "labels": [{"name": "status:review"}]}
+        self.run_ready({RIV: [*waiting_15, pr_item, target]}, "RIV-058", "--repo", RIV,
+                       "--kind", "feature", expected_code=0)
+
+        # 16 waiting fails for feature in enforce mode and reports both numbers bilingually.
+        waiting_16 = [*waiting_15, riv_issue(16, labels=["status:review"])]
+        fail = self.run_ready({RIV: [*waiting_16, target]}, "RIV-058", "--repo", RIV,
+                              "--kind", "feature", expected_code=1)
+        self.assertIn("waiting-limit", fail.stdout)
+        self.assertIn("16", fail.stdout)
+        self.assertIn("15", fail.stdout)
+        for line in fail.stdout.splitlines():
+            self.assert_bilingual(line)
+
+        # A fix passes with 16 waiting in a repo without kind_from_type.
+        fix_ok = self.run_ready({RIV: [*waiting_16, target]}, "RIV-058", "--repo", RIV,
+                                "--kind", "fix", "--json", expected_code=0)
+        self.assertTrue(json.loads(fix_ok.stdout)["ready"])
+
+    def test_erp_kind_from_issue_type_ignores_disagreeing_kind(self):
+        waiting_16 = [erp_issue(idx, labels=["狀態：等驗收"]) for idx in range(1, 17)]
+        feat = erp_issue(100, issue_type="Feature")
+        bug = erp_issue(101, issue_type="Bug")
+        task = erp_issue(102, issue_type="Task")
+        no_type = erp_issue(103, issue_type=None)
+        unknown_type = erp_issue(104, issue_type="Epic")
+        profiles = self.enforce_profiles()
+
+        fail = self.run_ready({ERP: [*waiting_16, feat]}, "ERP-100", "--repo", ERP,
+                              profiles=profiles, expected_code=1)
+        self.assertIn("waiting-limit", fail.stdout)
+
+        # Bug and Task map to fix and pass with 16 waiting.
+        self.run_ready({ERP: [*waiting_16, bug]}, "ERP-101", "--repo", ERP,
+                       profiles=profiles, expected_code=0)
+        self.run_ready({ERP: [*waiting_16, task]}, "ERP-102", "--repo", ERP,
+                       profiles=profiles, expected_code=0)
+
+        # Feature with --kind fix is STILL refused and prints one bilingual notice line.
+        disagree = self.run_ready({ERP: [*waiting_16, feat]}, "ERP-100", "--repo", ERP,
+                                  "--kind", "fix", profiles=profiles, expected_code=1)
+        self.assertIn("waiting-limit", disagree.stdout)
+        notice_lines = [line for line in disagree.stdout.splitlines() if "Ignoring --kind fix" in line]
+        self.assertEqual(len(notice_lines), 1, disagree.stdout)
+        self.assert_bilingual(notice_lines[0])
+
+        # In --json mode, stdout stays pure JSON and stderr has the one disagreement line.
+        disagree_json = self.run_ready({ERP: [*waiting_16, feat]}, "ERP-100", "--repo", ERP,
+                                       "--kind", "fix", "--json", profiles=profiles, expected_code=1)
+        payload = json.loads(disagree_json.stdout)
+        self.assertEqual(payload["kind"], "feature")
+        self.assertEqual([item["code"] for item in payload["failed"]], ["waiting-limit"])
+        self.assertEqual(len(payload["notices"]), 1)
+        self.assertEqual(len(disagree_json.stderr.strip().splitlines()), 1)
+        self.assert_bilingual(disagree_json.stderr.strip())
+
+        # Missing or unknown issue type is treated as feature even with --kind fix.
+        missing_res = self.run_ready({ERP: [*waiting_16, no_type]}, "ERP-103", "--repo", ERP,
+                                     "--kind", "fix", "--json", profiles=profiles, expected_code=1)
+        self.assertEqual(json.loads(missing_res.stdout)["kind"], "feature")
+        self.assert_bilingual(missing_res.stderr.strip())
+
+        unknown_res = self.run_ready({ERP: [*waiting_16, unknown_type]}, "ERP-104", "--repo", ERP,
+                                     "--kind", "fix", "--json", profiles=profiles, expected_code=1)
+        self.assertEqual(json.loads(unknown_res.stdout)["kind"], "feature")
+        self.assert_bilingual(unknown_res.stderr.strip())
+
+        # Bug with --kind feature stays fix, passes, and prints one disagreement line.
+        bug_disagree = self.run_ready({ERP: [*waiting_16, bug]}, "ERP-101", "--repo", ERP,
+                                      "--kind", "feature", profiles=profiles, expected_code=0)
+        self.assertIn("Ignoring --kind feature", bug_disagree.stdout)
+
+        # Agreeing --kind prints no disagreement notice.
+        bug_agree = self.run_ready({ERP: [*waiting_16, bug]}, "ERP-101", "--repo", ERP,
+                                   "--kind", "fix", "--json", profiles=profiles, expected_code=0)
+        self.assertEqual(json.loads(bug_agree.stdout)["notices"], [])
+        self.assertEqual(bug_agree.stderr, "")
+
+    def test_started_skips_waiting_limit_only(self):
+        profiles = self.enforce_profiles()
+        waiting_16 = [erp_issue(idx, labels=["狀態：等驗收"]) for idx in range(1, 17)]
+        good_feat = erp_issue(100, issue_type="Feature")
+        bad_feat = erp_issue(105, issue_type="Feature", body="Empty body")
+
+        # Valid feature with 16 waiting passes when --started is set.
+        ok = self.run_ready({ERP: [*waiting_16, good_feat]}, "ERP-100", "--repo", ERP,
+                            "--started", "--json", profiles=profiles, expected_code=0)
+        payload = json.loads(ok.stdout)
+        self.assertTrue(payload["ready"])
+        self.assertTrue(payload["started"])
+
+        # Other checks still run when --started is set.
+        still_bad = self.run_ready({ERP: [*waiting_16, bad_feat]}, "ERP-105", "--repo", ERP,
+                                   "--started", "--json", profiles=profiles, expected_code=1)
+        codes = [item["code"] for item in json.loads(still_bad.stdout)["failed"]]
+        self.assertEqual(codes, ["no-criteria", "no-flow-answer"])
+
+        # not-found still applies when --started is set.
+        missing = self.run_ready({ERP: waiting_16}, "ERP-999", "--repo", ERP,
+                                 "--started", "--json", profiles=profiles, expected_code=1)
+        self.assertEqual([item["code"] for item in json.loads(missing.stdout)["failed"]], ["not-found"])
+
+        # rivendell still requires --kind even when --started is set.
+        riv_no_kind = self.run_ready({RIV: [riv_issue(58, ticket="RIV-058")]}, "RIV-058",
+                                     "--repo", RIV, "--started", "--json", expected_code=1)
+        self.assertEqual([item["code"] for item in json.loads(riv_no_kind.stdout)["failed"]], ["kind-required"])
+
+    def test_sk_ready_profiles_env_is_ignored(self):
+        empty_profiles = self.root / "empty.json"
+        empty_profiles.write_text("{}", encoding="utf-8")
+        waiting_16 = [riv_issue(idx, labels=["status:review"]) for idx in range(1, 17)]
+        target = riv_issue(58, ticket="RIV-058")
+        fail = self.run_ready(
+            {RIV: [*waiting_16, target]},
+            "RIV-058",
+            "--repo",
+            RIV,
+            "--kind",
+            "feature",
+            extra_env={"SK_READY_PROFILES": str(empty_profiles)},
+            expected_code=1,
+        )
+        self.assertIn("waiting-limit", fail.stdout)
+
+    def test_no_criteria_code(self):
+        profiles = self.enforce_profiles()
+        base_flow = "資料流：沒碰\n權限：沒碰\n"
+
+        # Empty checkbox and plain bullets fail.
+        empty_box = erp_issue(10, body=base_flow + "\n## 驗收標準\n- [ ]\n- [x]   \n- plain bullet\n")
+        res = self.run_ready({ERP: [empty_box]}, "ERP-10", "--repo", ERP,
+                             "--json", profiles=profiles, expected_code=1)
+        failed = json.loads(res.stdout)["failed"]
+        self.assertEqual([item["code"] for item in failed], ["no-criteria"])
+        self.assert_bilingual(failed[0]["message"])
+
+        # Checkbox outside criteria section still fails.
+        other_sec = erp_issue(11, body=base_flow + "\n## 規格說明\n- [ ] outside\n## 驗收標準\nNone yet\n")
+        res2 = self.run_ready({ERP: [other_sec]}, "ERP-11", "--repo", ERP,
+                              "--json", profiles=profiles, expected_code=1)
+        self.assertEqual([item["code"] for item in json.loads(res2.stdout)["failed"]], ["no-criteria"])
+
+        # Checked task box under subheading passes.
+        checked = erp_issue(12, body=base_flow + "\n## 驗收標準\n### 後端\n  - [x] API returns 200\n")
+        self.run_ready({ERP: [checked]}, "ERP-12", "--repo", ERP,
+                       profiles=profiles, expected_code=0)
+
+    def test_no_flow_answer_code(self):
+        profiles = self.enforce_profiles()
+        criteria = "\n## 驗收標準\n- [ ] Works\n"
+
+        # Unchosen "碰到 / 沒碰" fails.
+        unchosen = erp_issue(20, body="資料流：碰到 / 沒碰\n權限：沒碰 / 碰到\n" + criteria)
+        res = self.run_ready({ERP: [unchosen]}, "ERP-20", "--repo", ERP,
+                             "--json", profiles=profiles, expected_code=1)
+        failed = json.loads(res.stdout)["failed"]
+        self.assertEqual([item["code"] for item in failed], ["no-flow-answer"])
+        self.assert_bilingual(failed[0]["message"])
+
+        # Missing one of the two lines fails.
+        only_one = erp_issue(21, body="- 資料流：碰到（新增欄位）\n" + criteria)
+        res2 = self.run_ready({ERP: [only_one]}, "ERP-21", "--repo", ERP,
+                              "--json", profiles=profiles, expected_code=1)
+        self.assertEqual([item["code"] for item in json.loads(res2.stdout)["failed"]], ["no-flow-answer"])
+
+        # Both lines answered with list mark and notes pass.
+        answered = erp_issue(22, body="* 資料流：碰到（更新 orders 表）\n- 權限：沒碰 - UI copy only\n" + criteria)
+        self.run_ready({ERP: [answered]}, "ERP-22", "--repo", ERP,
+                       profiles=profiles, expected_code=0)
+
+    def test_not_found_code_and_boundary(self):
+        # RIV-12 must not match RIV-120; closed issues are ignored.
+        issues = [
+            riv_issue(120, ticket="RIV-120"),
+            riv_issue(12, ticket="RIV-12", state="closed"),
+        ]
+        res = self.run_ready({RIV: issues}, "RIV-12", "--repo", RIV,
+                             "--kind", "feature", "--json", expected_code=1)
+        failed = json.loads(res.stdout)["failed"]
+        self.assertEqual([item["code"] for item in failed], ["not-found"])
+        self.assert_bilingual(failed[0]["message"])
+
+    def test_warn_mode_prints_warning_and_exits_zero(self):
+        bad = erp_issue(30, body="Empty body")
+        res = self.run_ready({ERP: [bad]}, "ERP-30", "--repo", ERP, expected_code=0)
+        lines = res.stdout.splitlines()
+        self.assertIn(" / WARNING:", lines[0], lines[0])
+        self.assert_bilingual(lines[0])
+        self.assertIn("no-criteria", res.stdout)
+        self.assertIn("no-flow-answer", res.stdout)
+
+    def test_unreadable_github_exits_two(self):
+        res = self.run_ready({RIV: None}, "RIV-058", "--repo", RIV, "--kind", "feature", expected_code=2)
+        self.assertIn("Cannot read GitHub issues", res.stderr)
+        self.assert_bilingual(res.stderr.strip())
+
+        bad_json = self.run_ready({RIV: "bad-json"}, "RIV-058", "--repo", RIV, "--kind", "feature", expected_code=2)
+        self.assertIn("Cannot read GitHub issues", bad_json.stderr)
+        self.assert_bilingual(bad_json.stderr.strip())
+
+        # In --json mode, exit 2 still emits JSON with repo and mode so callers know enforce vs warn.
+        warn_err = self.run_ready({ERP: None}, "ERP-1", "--repo", ERP, "--json", expected_code=2)
+        payload = json.loads(warn_err.stdout)
+        self.assertEqual(payload["repo"], ERP)
+        self.assertEqual(payload["mode"], "warn")
+
+    def test_unknown_repo_prints_no_profile_and_exits_zero(self):
+        res = self.run_ready({}, "FOO-1", "--repo", "other/project", expected_code=0)
+        self.assertIn("No ready-check profile", res.stdout)
+        self.assert_bilingual(res.stdout.strip())
+
+    def test_rivendell_requires_kind(self):
+        res = self.run_ready({RIV: [riv_issue(58, ticket="RIV-058")]}, "RIV-058", "--repo", RIV, expected_code=1)
+        self.assertIn("--kind", res.stdout)
+        self.assert_bilingual(res.stdout.strip())
+
+    def test_missing_ticket_and_no_ticket_in_ready_check(self):
+        enforce_res = self.run_ready({}, "--repo", RIV, expected_code=1)
+        self.assertIn("--ticket", enforce_res.stdout)
+        self.assertIn("--no-ticket", enforce_res.stdout)
+        self.assert_bilingual(enforce_res.stdout.strip())
+
+        warn_res = self.run_ready({}, "--repo", ERP, expected_code=0)
+        self.assertIn("WARNING:", warn_res.stdout)
+        self.assertIn("--ticket", warn_res.stdout)
+        self.assert_bilingual(warn_res.stdout.strip())
+
+        skipped = self.run_ready({}, "--repo", RIV, "--no-ticket", "scout", "--json", expected_code=0)
+        payload = json.loads(skipped.stdout)
+        self.assertTrue(payload["ready"])
+        self.assertTrue(payload["skipped"])
+        self.assertEqual(payload["repo"], RIV)
+
+    def test_repo_from_dir_worktree_and_paginated_slurp(self):
+        repo_dir = self.root / "checkout"
+        repo_dir.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:manibari/rivendell.git"],
+                       cwd=repo_dir, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=repo_dir, check=True)
+        (repo_dir / "README.md").write_text("hi\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo_dir, check=True)
+        wt_dir = self.root / "wt"
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "wt-branch", str(wt_dir)], cwd=repo_dir, check=True)
+
+        pages = [[riv_issue(1, labels=["status:review"])], [riv_issue(58, ticket="RIV-058")]]
+        # Run from non-git self.root using --dir <worktree>.
+        res = self.run_ready({RIV: pages}, "RIV-058", "--dir", str(wt_dir), "--kind", "feature",
+                             "--json", cwd=self.root, expected_code=0)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["repo"], RIV)
+        self.assertTrue(payload["ready"])
+        self.assertEqual(payload["waiting"], 1)
+
+        # --resolve --json returns repo, mode and has_profile without calling gh.
+        resolved = self.run_ready({}, "--dir", str(wt_dir), "--resolve", "--json", cwd=self.root, expected_code=0)
+        self.assertEqual(json.loads(resolved.stdout), {"repo": RIV, "mode": "enforce", "has_profile": True})
+
+
+if __name__ == "__main__":
+    unittest.main()

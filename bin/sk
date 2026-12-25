@@ -96,6 +96,8 @@ Deploy & Infrastructure:
                       Remove worktrees under .worktrees/ or .claude/worktrees/ with no
                       confirmation; keeps one in use or with tracked changes.
   tickets <command>   管理 GitHub 票 / Manage GitHub tickets
+  ready <ticket> [--repo owner/name] [--dir <path>] [--kind feature|fix] [--started] [--json]
+                      檢查票是否可派工 / Check if a ticket is ready for dispatch
   rule-audit [--repo owner/name] [--since ISO|Nh] [--json]  稽核合併與審查 / Audit merges and reviews
   pr <command>        建立 PR、交叉審查與張貼結果 / Open a PR, cross-review and post results
   live [--json]       顯示即時開發看板；--json 輸出 JSON
@@ -4807,6 +4809,7 @@ case "${1:-help}" in
               PYTHONPATH="$REPO_DIR/platform/monitoring${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import json, sys; from live import build_board, format_board; board = build_board(); print(json.dumps(board, ensure_ascii=False) if "--json" in sys.argv else format_board(board))' "$@" ;;
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
   tickets) shift; exec python3 "$REPO_DIR/scripts/tickets.py" "$@" ;;
+  ready) shift; exec python3 "$REPO_DIR/scripts/ready_check.py" "$@" ;;
   rule-audit) shift; exec python3 "$REPO_DIR/scripts/rule_audit.py" "$@" ;;
   pr) shift; exec python3 "$REPO_DIR/scripts/pr_flow.py" "$@" ;;
   worktree)   shift; [ "${1:-}" = rm ] && shift || { echo "Usage: sk worktree rm [--branch] [--discard] <path>..."; exit 2; }
