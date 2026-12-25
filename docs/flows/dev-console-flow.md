@@ -39,18 +39,18 @@ flowchart TD
 
 | The owner clicks | The panel shows | A message there goes to |
 |---|---|---|
-| 門下省 | Tickets in review, tickets returned with the reason | 門下省 |
-| 地方 | One row for each 州: 刺史 and 監察御史 with their cards | 尚書省, for example "do this one first" |
-| 中央 | Three steps: merge, check of the whole system, live | 尚書省 中央 |
+| 門下省 | Three 給事中 with their cards | the 給事中 that the owner selects |
+| 地方 | One row for each 州: 刺史 and 監察御史 with their cards | nobody; a click opens one 州, and there the owner selects its 刺史 or its 監察御史 |
+| 中央 | Three steps: merge, check of the whole system, live | the 侍御史, when the owner selects it. 都省 is a program |
 | A person | The session: model, job, tickets | that session |
-| A card | The page of its step, with the card marked, its issue, pull request, version and labels | the office of that page |
+| A card | The page of its step, with the card marked, its issue, pull request, version and labels | the session that holds the card |
 
-「每張卡在哪」 goes back to the board in one click.
+「總覽」 goes back to the board in one click.
 
 ## Rules for the screen
 
 - Each project has its own offices, people, rules and chat. The page shows one project at a time.
 - The console opens on the overview of all projects. Orange on a row means that the project needs the owner.
-- A decision for the owner stands on 中書省 of that project, 3 at most, with the question, the choices and a link to the ticket.
+- A card that waits for the owner stays at its station with the flag `owner:decide`. 中書省 lists all of them, with the question, the choices and a link to the ticket.
 - Orange means one thing: the owner must do something.
-- On a phone, one level is visible at a time. The input of the office is always at the bottom.
+- On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 中書省 it is the one of 中書省.

@@ -71,7 +71,7 @@ These are the first set, for rivendell. Each project keeps its own list in its `
 
 A program checks that the text for 3 and 5 is there (`sk ready`). The gate judges the content.
 Result: label `gate:passed`, or label `gate:returned` and one comment with the reason.
-Two returns of one card: 中書省 asks the owner. The waiting time shows as label `gate:waiting`.
+Two returns of one card: it keeps `gate:returned` and gets the flag `owner:decide`; 中書省 asks the owner.
 
 ## Data
 
@@ -221,7 +221,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | One plan of 中書省 with 2 or more cards | Parent issue with sub-issues | The parent has no station. It closes when all its cards are closed |
 | Feature, bug, other | Issue type `Feature`, `Bug`, `Task` | Decides the full line or the short line together with 資料流 and 權限 |
 | A card that needs another one first | "Blocked by" link | 尚書省 does not assign a card with an open blocker |
-| Station | Label, one `status:*` at most | Table below |
+| Station | Label, one station label (`gate:*` or `status:*`) at most | Table below |
 | Team (州) | Label `team:1`, `team:2` | Models have no GitHub account, so not the assignee |
 | Module | Label `module:*` | From the blueprint |
 | Order | Label `priority:high`, else none; then the issue number | A returned card goes first |
@@ -238,7 +238,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 
 | Station | Label |
 |---|---|
-| Stock | none of the labels below, or `status:in-progress` with no session (a fault that the stock line counts) |
+| Stock | none of the labels below, or `status:in-progress` with no session and no `owner:decide` (a fault that the stock line counts) |
 | 中書省 | `gate:returned`. A plan that is not agreed is not an issue yet |
 | 門下省 | `gate:waiting` |
 | 尚書省 地方: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
@@ -290,7 +290,7 @@ So the screen shows the way, not the offices. Two places hold the five steps, an
 |---|---|---|---|---|
 | 地方 | 1 做票 | 刺史 | 尚書省 | The work is ready |
 | 地方 | 2 查這張票 | 監察御史 | 御史臺 | Passed. Else back to step 1 |
-| 中央 | 1 合併進 main | 都省 | 尚書省 | Merged. One card at a time |
+| 中央 | 1 合併進 main | 都省 | 尚書省 | Merged. One branch at a time |
 | 中央 | 2 查整個系統 | 侍御史 | 御史臺 | Passed. Else the merge is reverted and the card goes back to 地方 |
 | 中央 | 3 上線、結案 | 都省 | 尚書省 | The deployment succeeded |
 
@@ -343,8 +343,8 @@ Open, not decided by the owner:
 1. The change of the rule 「每張票走一個 PR」, and the size of a branch (5 cards, one day).
 2. Deployment. Proposal: one batch each night. A version holds all versions before it, so an urgent card takes the earlier
    ones live too.
-3. The next merge waits until the 侍御史 checked the last one. Then a fault belongs to one card only, and the program reverts
-   that card by a pull request. It is slower: the checks of the 侍御史 set the number of merges in a day.
+3. The next merge waits until the 侍御史 checked the last one. Then a fault belongs to one branch only, and the program
+   reverts that branch by a pull request. The card with the fault goes back to the 州; the others go into the next branch. It is slower: the checks of the 侍御史 set the number of merges in a day.
 4. A fault after the deployment. Proposal: the health check fails, the program puts the version before back, and opens a card.
 5. How the owner gets a message for `owner:decide`: GitHub sends none for an action of the same account.
 6. What always goes to the owner. Proposal: money amounts, who may see what, deleting data, a card with 3 returns.
@@ -355,7 +355,8 @@ Open, not decided by the owner:
 Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合適，積壓幾百張 ticket」.
 
 - Flow and stock are two things. A card is in the flow when it has a station label or `owner:decide`, except `status:in-progress`
-  with no session. All other open issues are stock. The board shows the flow. One line above it shows the stock: the count, and how many say "in progress" with no
+  with no session and no `owner:decide`. A plan (an issue with sub-issues) and the pinned issue 「每日重點」 are neither. All other
+  open issues are stock. The board shows the flow. One line above it shows the stock: the count, and how many say "in progress" with no
   session.
 - 尚書省 takes a card from the stock only when a 州 has a free place. New stock does not make the flow longer.
 - The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
@@ -420,7 +421,7 @@ RIV-064 moves the rivendell part to `.sk/court.json`. ChimesERP keeps its entry 
 - The dashboard is open on the local network. Every route of `/api/console` needs a login (`get_current_user`). `POST` also checks the origin.
 - 門下省 runs with no tools. 中書省 runs with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
   `gh issue list`, `git log`, `git show`); all others are refused. The console opens the cards after the owner agreed.
-  The 刺史 of each card works only in the folder of that card.
+  The 刺史 works only in the folder of the branch of its 州.
 - A ticket by a person who is not a collaborator is never run (RIV-061).
 - The page starts no command with text from the browser as a shell string.
 
