@@ -83,38 +83,48 @@ key or amount of a customer in a ticket, and `scripts/tickets.py` checks the dra
 
 ## The way of a card and its checks
 
-Owner 2026-12-25: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」, and the way of a card from plan to deployment:
-中書省 splits one plan into cards; at 門下省 one session reviews each card; 尚書省 assigns; 太守 (developer) and
-刺史 (QA) work; then 合併, 驗收, 發版, 上線. 「部署完成後，卡片才算結案」「理論上一組是一個 branch」.
+Owner 2026-12-25 and 2026-12-26: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」「部署完成後，卡片才算結案」
+「尚書省分兩塊，一個管地方(branch)，一個館中央(merge 到 main)」「部署應該要回到尚書台，這是後，大 QA 是充當御史台的角色」
+「中書省擬玩卡，哪就往下派了，不應該還在中書省看到狀態」.
 
-| Station | What the owner sees | Limit that a program enforces |
-|---|---|---|
-| 中書省 | The plan and where each of its cards is now | At most 3 cards of a project wait for the owner |
-| 門下省 | One session for each card, 3 at the same time | A card with no pass does not go on |
-| 尚書省 | Cards that wait for a team | It assigns only to a team with a free place |
-| 太守 | The card in work, the queue, the session and its memory, and if the next card opens a new session | 1 card in work. No next card while 2 cards wait for the 刺史 |
-| 刺史 | The card in check, and the returned cards | 1 card in check. It starts with no person when the 太守 ends |
-| 部署 | 合併, 驗收, 發版, 上線 | A card is closed only after 上線 and the health check. 15 cards at most between 合併 and 上線 |
+A card is at one station only. When it goes on, it leaves the page of the station before.
 
+| Page | Station | Who | What happens | Limit that a program enforces |
+|---|---|---|---|---|
+| 中書省 | draft | drafter model | Splits one plan into cards, asks the owner | At most 3 cards of a project wait for the owner |
+| 門下省 | gate | one session for each card, 3 at the same time | Is the card itself reasonable? | A card with no pass does not go on |
+| 尚書・地方 | assign | program | Gives the card to a team, decides who repairs a returned card | Only to a team with a free place |
+| 尚書・地方 | 太守 | developer of the team | Writes on the branch of the team | 1 card in work; no next card while 2 cards wait for the 刺史 |
+| 尚書・地方 | 刺史 | QA of the team, another model | Checks this one card | 1 card in check |
+| 尚書・中央 | merge | program | One card at a time: newest main, tests, merge | No card without the pass of the 刺史 |
+| 御史台 | big QA | a model that did not write the card | Acceptance of the card and a check of the whole product after the merge: old functions, access, data, speed | It changes no code |
+| 尚書・中央 | release, live | program | Version, deployment, health check, close | No card without the pass of 御史台 |
+
+- 御史台 does not belong to 尚書省. 尚書 does not judge its own result.
+- A fault that 尚書・中央 or 御史台 finds goes back to 尚書・地方, and the 刺史 checks the repair again. The centre repairs nothing.
+- 15 cards at most from merge to live. At the limit 尚書・地方 assigns no new card.
 - `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
   `.sk/court.json` changes a limit.
-- Session: a new card opens a new session. A card that returns to the same team continues its old session. A card that
-  goes to another team starts a new session there.
-- Return: the first return goes to the same team. The second return goes to a team with another model. The owner can
-  choose differently on the card. A returned card goes to the front of the queue.
+- Session: a new card opens a new session. A card that returns to the same team continues its session. A card that goes to
+  another team starts a new session there.
+- Return: the first return goes to the same team, the second to a team with another model. The owner can choose differently.
 - No action for 30 min of awake time: the program starts the step again one time, then the card waits for the owner.
 - `sk loop check` lists each card that breaks a rule and exits 1. `sk check` calls it, and the overview shows it.
 - GitHub and the run records are the only facts. The program computes the place of a card; it keeps no second list.
 
 Open, not decided by the owner:
 
-1. Merge. Owner: 「合併這件事要回到中央，只是我還在想要怎麼處理」. Proposal: a merge queue of 尚書省, run by a program, one card at
-   a time: take the newest main, run the tests, merge. A conflict or a failed test sends the card back to its team.
-2. Branch. One branch for each team is the owner's idea. Proposal: the team keeps one work folder, and the branch in it is
-   `team-1/<card>`, cut from the newest main for each card. With one long branch, a card could not merge before the card
-   below it, and a returned card could not go to another team.
-3. Deployment. Proposal: 合併, 驗收 and 發版 for each card; 上線 in one batch each night. A small fix, and a card that changes
-   the tables, goes live alone.
+1. Branch. Owner: 「理論上一組是一個 branch」. Proposal: one work folder for each team, with a short branch `team-1/<card>` for
+   each card. With one long branch, a returned card stops the cards after it and cannot go to another team.
+2. Deployment. Proposal: merge, 御史台 and release for each card; live in one batch each night. A small fix, and a card that
+   changes the tables, goes live alone.
+
+## Pages of a project
+
+Owner 2026-12-26: 「一頁太多資訊了」「進入專案第一頁應該是看每張卡在哪」「如果我要看細節就是到對應的流程頁看」.
+Every project has the same pages: 每張卡在哪, then one page for each office. The first page has one line for each card and
+nothing else. A click on a card opens the page of its station with the card marked. There is no separate card page.
+One input at the bottom of each page talks to the office of that page.
 
 ## Overview and skills
 
