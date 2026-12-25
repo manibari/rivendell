@@ -11,7 +11,7 @@ description: >
   DO NOT TRIGGER when: one ticket while the owner is present (agent-code-dispatch); the
   morning check of a night that already ran (dev-night-review).
 tags: [workflow, night-shift, unattended]
-version: 1.2.0
+version: 1.3.0
 ---
 
 # dev-night-shift
@@ -32,6 +32,7 @@ skills 合集？」, then 「先這樣開」.
 | Slow tests | `dev-test-speed` | measure setup against call time, fix setup costs, one full suite at a time |
 | Push and deploy | `dev-deploy-gate` | checks on GitHub or on this Mac, pass record, checks after a deploy, safe rollback |
 | Morning check | `dev-night-review` | what ran, what waited, what broke, what the owner must decide |
+| Stalled main session | `sk stall` (`scripts/stall_check.py`) | finds a main session with no action for 30 min, and records which session owns merge and deploy |
 | Live status | `sk live`, dashboard 管理中心 › 即時開發 (`GET /api/live`) | sessions, executor runs, merges and the owner's waiting items, built from files with no LLM call |
 
 The loop rules (`/loop` with nothing to do) and the night rules of the session guard are in
@@ -82,13 +83,24 @@ that fixes it.
    926 GB. The Mac stopped and the owner reset it by the power button. ChimesERP had
    159 worktrees, 118 GB.)
 
-Completion: nine lines, each `ok` or the failure and its fix.
+10. Standby: name one other session as the standby. Record the main session as the owner:
+    `sk stall claim --project <name> --session <main ID> --expect none --reason start`
+    When a record names another session, do not claim. Ask that session first: it can be a
+    standby in the middle of a deploy. The standby starts the watch below.
+
+Completion: ten lines, each `ok` or the failure and its fix.
 
 ## While the sessions run
 
 - One main development session owns main: merge, version, push, deploy. Other sessions
   (bugs, QA) write tickets and send them to it. (2026-11-29, ChimesERP: the bug session
   sent its hotfix tickets to the main session.)
+- **Hourly check of the outside conditions**, in the standby session, not only before the owner
+  leaves: `pmset -g batt` says `AC Power`; SSH to the deploy host works (the dry run of the
+  deploy script); the cloud login is valid. A failure: one PushNotification with the command
+  that fixes it. Do not wait for the deploy to find it. No rule here can keep a Mac awake
+  that is closed on battery. (2026-12-25, ChimesERP: a changed IP stopped a green deploy at
+  14:53, and the Mac slept from 17:01 to 20:50 on battery.)
 - Tickets that share files run one after another (`agent-code-dispatch`, parallel lanes).
 - Status questions go to `sk live` or the 即時開發 page, not to a long session: one question to a
   session with 840k tokens of context re-reads all of it (owner 2026-11-30: 「在不吃長 session 的前提下做即時回報」).
@@ -123,6 +135,60 @@ session. Short sessions keep context small and cut per-call token cost.
   Telegram alert.
 - The runner stops on two non-`finished` results in a row, disk at 95 % or more, or three
   consecutive GitHub/Claude read errors. Repo profiles live in `data/ticket-runner.json`.
+
+## When the main session stalls
+
+Owner 2026-12-25: 「可以，三個 skill 都改，備援 session 可以接手部署」. (That day the main ChimesERP
+session hung on one tool call from 01:51 to 11:20. The other session saw it at 06:25 and only
+sent a push. Six finished tickets waited.)
+
+The standby starts this with `run_in_background`. It uses no tokens while the main session
+works. It ends at the first stalled check, or after two unknown checks, and the end wakes the
+standby. Start it again after each end with `--again`, which waits 10 min before the first check:
+
+    sk stall watch --project <name> --session <main name or ID> --minutes 30 --every 10 [--again]
+
+`stalled` means: no action for 30 min, no executor run or subagent of that session moves, and
+no command of that session uses CPU. `unknown` is not `active`: find out why. When it names a command (`ssh`, `docker`,
+`suite_lock.py`), the session can wait for a deploy, a build or a queue: read that log, and do
+not take over while the command makes progress.
+
+Take over only when each line is true. Do them in this order:
+
+1. Work is left: a ticket, a merge or a deploy waits for the main session. If not, an idle
+   session is correct; do nothing.
+2. You sent the main session a message that says you will take over, and 10 min later the next
+   check still says `stalled` and no answer came. (After a sleep of the Mac, each session
+   looks stalled. The 10 min let the main session come back.)
+3. No merge, release or deploy process runs (`pgrep -fl` with the names of the repo's scripts),
+   and the deploy log shows no started deploy without an end.
+4. `sk stall claim --project <name> --session <your ID> --expect <main ID> --reason "<why>"`
+   succeeds. When it refuses, stop.
+
+The standby then does the steps of the main session, with all gates: cross review, the QA
+record, the freeze and the pass record (`dev-deploy-gate`). It merges passed pull requests and
+deploys the commit that passed. It tells the owner in one line what it took over and why.
+
+The takeover does not include:
+
+- the action on which the main session waits, when that is a permission prompt or a denied
+  command. Leave it for the owner. Another session must not do it in its place.
+- a write to production data, a production switch, a credential, or a change of the deploy
+  settings. Each one still needs the owner's word.
+- stopping the process of the main session. Only the owner stops it.
+
+Each session runs each merge and each deploy through the owner check:
+
+    sk stall run --project <name> --session <your ID> -- <merge or deploy command>
+
+It refuses when the record names another session. While the command runs, a claim is refused,
+also when the session that started it stops. So two sessions cannot deploy at the same time.
+A command that hangs keeps the role: only the owner stops it. A merge or a deploy that does not
+use this command has no protection, so step 3 above stays necessary.
+
+This also applies to a main session that wakes up: it must not finish its old command list. It
+reads `sk stall owner --project <name>`, sends one message to the standby, and gets the role
+back with `sk stall claim` only after the standby agrees.
 
 ## In the morning
 

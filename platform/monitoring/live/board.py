@@ -101,6 +101,7 @@ def transcript(path: Path, errors: list[dict]) -> dict:
         return {}
     pending: dict[str, dict] = {}
     latest_text = None
+    last_action_at = None
     context = None
     rows = []
     for raw in data.splitlines():
@@ -134,8 +135,10 @@ def transcript(path: Path, errors: list[dict]) -> dict:
                 continue
             kind = block.get("type")
             if kind == "tool_result":
+                last_action_at = at
                 pending.pop(str(block.get("tool_use_id")), None)
             elif kind == "tool_use":
+                last_action_at = at
                 detail = block.get("input") or {}
                 if not isinstance(detail, dict):
                     detail = {}
@@ -144,9 +147,10 @@ def transcript(path: Path, errors: list[dict]) -> dict:
                                                    "detail": mask(str(command)[:160]),
                                                    "started_at": block.get("timestamp") or at}
             elif kind == "text" and message.get("role") == "assistant":
+                last_action_at = at
                 latest_text = {"text": mask(str(block.get("text") or "")[:200]), "at": at}
     return {"running_tool": next(reversed(pending.values())) if pending else None,
-            "last_assistant": latest_text, "context_tokens": context}
+            "last_assistant": latest_text, "last_action_at": last_action_at, "context_tokens": context}
 
 
 def safe_int(value: Any) -> int:
@@ -253,7 +257,7 @@ def build_board() -> dict:
             errors.append({"path": str(path), "reason": f"時間欄位無效：{exc}"})
             continue
         item = {"name": row.get("name"), "session_id": str(row.get("sessionId") or "")[:8],
-                "kind": row.get("kind"), "status": row.get("status"),
+                "kind": row.get("kind"), "status": row.get("status"), "pid": row.get("pid"),
                 "status_since": status_since, "updated_at": updated_at}
         if row.get("sessionId"):
             item.update(session_transcript(projects_dir, str(row["cwd"]),

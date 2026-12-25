@@ -348,6 +348,7 @@ class LiveBoardTest(unittest.TestCase):
         session = board.build_board()["projects"][0]["sessions"][0]
         self.assertEqual(session["running_tool"]["started_at"], at)
         self.assertEqual(session["last_assistant"]["at"], at)
+        self.assertEqual(session["last_action_at"], at)
         previous = datetime.fromtimestamp(time.time() - 60, timezone.utc).isoformat()
         rows = [{"timestamp": previous, "type": "api-request"}, rows[0]]
         (folder / f"{sid}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
