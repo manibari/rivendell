@@ -173,10 +173,11 @@ The takeover does not include:
 
 - the action on which the main session waits, when that is a permission prompt or a denied
   command. Leave it for the owner. Another session must not do it in its place.
-- a change of the production schema (a version that contains a new migration), a script that
+- a change of the production schema (a migration that is not yet on production), a script that
   runs on production, a write to production data, a production switch, a credential, or a change
   of the deploy settings. Each one still needs the owner's word. Without that word, the standby
-  does not deploy a version that contains such a change: it waits and tells the owner.
+  does not merge a pull request with such a change, and does not deploy a version that contains
+  one: it waits and tells the owner.
 - stopping the process of the main session. Only the owner stops it.
 
 Each session runs each merge and each deploy through the owner check:
