@@ -39,6 +39,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.20.0 — 排程程式：一張票開一個 session，做完自動關，再接下一張 — 2026-12-25
+
+- RIV-061 TICKET-RUNNER: a runner opens one background session for each ticket, closes it when the ticket is done, and takes the next ticket (ba8c1e9)
+
 ## 0.19.0 — standby session takes over a stalled night run — 2026-12-25
 
 - RIV-063 STALL-TAKEOVER: a stalled main session is found in 30 minutes and a standby session takes over; the main branch freezes from the full check to the deploy; owner tickets have one status table (9f004c5)
