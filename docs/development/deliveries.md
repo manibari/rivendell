@@ -453,3 +453,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-059-1225",
+  "title": "sk suite run：全機一次只跑一套重測試",
+  "version": "0.15.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-059"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/74"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.14.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/74"
+  }
+}
+```
