@@ -1,0 +1,20 @@
+{
+  "manibari/rivendell": {
+    "path": "~/Code/Personal/rivendell",
+    "enabled": true,
+    "model": "opus",
+    "autocompact": "200k",
+    "max_minutes": 180,
+    "blocked_minutes": 10,
+    "review_label": "status:review"
+  },
+  "Chimes-AI-Projects/Chimes-ERP": {
+    "path": "~/Code/Chimes/ChimesERP",
+    "enabled": false,
+    "model": "opus",
+    "autocompact": "200k",
+    "max_minutes": 180,
+    "blocked_minutes": 10,
+    "review_label": "狀態：等驗收"
+  }
+}

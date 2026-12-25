@@ -99,6 +99,8 @@ Deploy & Infrastructure:
   ready <ticket> [--repo owner/name] [--dir <path>] [--kind feature|fix] [--started] [--json]
                       檢查票是否可派工 / Check if a ticket is ready for dispatch
   gate review|next|status  門下省審票 / Review tickets at the gate
+  stall <check|watch|claim|owner|run> --project <name>
+                      主開發 session 是否卡住，以及誰負責合併與部署 / Find a stalled main session
   rule-audit [--repo owner/name] [--since ISO|Nh] [--json]  稽核合併與審查 / Audit merges and reviews
   pr <command>        建立 PR、交叉審查與張貼結果 / Open a PR, cross-review and post results
   live [--json]       顯示即時開發看板；--json 輸出 JSON
@@ -112,6 +114,7 @@ Deploy & Infrastructure:
   deck-preflight <dir>
                       Before a deck becomes final: storyline signed off, review.md passed
   suite run|status    全機完整測試與建置佇列（單檔測試免用） / Machine-wide queue for full suites and builds (one-file tests do not need it)
+  runner <command>    單票排程執行器（start/stop/status/queue） / Background Claude ticket runner (start/stop/status/queue)
   help                Show this help message
 
 Categories: platform, workflow, quality, git, frontend, backend, docs
@@ -4819,7 +4822,9 @@ case "${1:-help}" in
   work-root)  shift; exec python3 "$REPO_DIR/scripts/work_roots.py" "$@" ;;
   deck-index) shift; exec python3 "$REPO_DIR/scripts/deck_index.py" "$@" ;;
   deck-preflight) shift; exec python3 "$REPO_DIR/scripts/deck_preflight.py" "$@" ;;
+  stall) shift; exec python3 "$REPO_DIR/scripts/stall_check.py" "$@" ;;
   suite) shift; exec python3 "$REPO_DIR/scripts/suite_lock.py" "$@" ;;
+  runner) shift; exec python3 "$REPO_DIR/scripts/ticket_runner.py" "$@" ;;
   help|--help|-h) usage ;;
   *)
     echo -e "${RED}Unknown command:${NC} $1"

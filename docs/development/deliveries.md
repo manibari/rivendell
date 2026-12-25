@@ -541,3 +541,47 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-063-1225",
+  "title": "standby session takes over a stalled night run",
+  "version": "0.19.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-063"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/83"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.18.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/83"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-061-1225",
+  "title": "排程程式：一張票開一個 session，做完自動關，再接下一張",
+  "version": "0.20.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-061"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/81"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.19.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/81"
+  }
+}
+```
