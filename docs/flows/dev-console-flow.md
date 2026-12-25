@@ -3,6 +3,11 @@
 The owner approved this flow on 2026-12-25: 「照三省架構開始做」「UX flow 要這樣處理」.
 Mockup: `apps/dashboard-web/mockups/dev-console/console.html`. Design: `docs/design/2026-12-25-dev-console-sd.md`.
 
+## The first page
+
+The owner opens the console on the overview: one row for each project. A click on a row opens the stations and the chat
+of that project. A card stands at the station where it is now: 中書省, 門下省, 尚書省 (地方, 中央), 御史臺 (地方, 中央). GitHub holds the station.
+
 ## Main path
 
 ```mermaid
@@ -17,10 +22,10 @@ flowchart TD
     H -->|No, second time| I[中書省 asks the owner]
     I --> G
     H -->|Yes| J[尚書省: reads the ticket<br/>and assigns it]
-    J --> K[開發組 writes]
-    K --> L{QA 組: is the work correct?}
+    J --> K[The developer of one team writes]
+    K --> L{The QA of the same team:<br/>is the work correct?}
     L -->|No, first time| K
-    L -->|No, second time| I
+    L -->|No, second time| J
     L -->|Yes| M[Merge, release, acceptance]
     M --> N[Sessions of the ticket are cleared]
     N --> O[中書省 reports to the owner]
@@ -31,7 +36,7 @@ flowchart TD
 | The owner clicks | The panel shows | A message there goes to |
 |---|---|---|
 | 門下省 | Tickets in review, tickets returned with the reason | 門下省 |
-| 尚書省 | Tickets in work, by 開發 and QA | 尚書省, for example "do this one first" |
+| 尚書省 | Tickets in work, by team | 尚書省, for example "do this one first" |
 | A person | The session: model, job, tickets | that session |
 | A ticket | Who did which step, for how long | the ticket, as a comment |
 

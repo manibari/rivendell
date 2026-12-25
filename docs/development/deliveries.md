@@ -284,7 +284,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "票改由 GitHub issues 管理",
   "version": "0.8.0",
   "delivered_on": "2026-12-23",
-  "verified_on": null,
+  "verified_on": "2026-12-25",
   "work_ids": [
     "RIV-049"
   ],
@@ -306,7 +306,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "每張票一個 PR、互審並報上身分；全套線與快線",
   "version": "0.9.0",
   "delivered_on": "2026-12-23",
-  "verified_on": null,
+  "verified_on": "2026-12-25",
   "work_ids": [
     "RIV-050"
   ],
@@ -328,7 +328,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "直接推 main 會被擋下；sk pr 開 PR、跑互審、貼留言",
   "version": "0.10.0",
   "delivered_on": "2026-12-24",
-  "verified_on": null,
+  "verified_on": "2026-12-25",
   "work_ids": [
     "RIV-051"
   ],
@@ -350,7 +350,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "sk tickets check：列出資料不齊的 issue；issue 資料齊全的規則",
   "version": "0.11.0",
   "delivered_on": "2026-12-24",
-  "verified_on": null,
+  "verified_on": "2026-12-25",
   "work_ids": [
     "RIV-052"
   ],
@@ -372,7 +372,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "擋推送的檢查會跟著指令裡的 cd 判斷",
   "version": "0.11.1",
   "delivered_on": "2026-12-24",
-  "verified_on": null,
+  "verified_on": "2026-12-25",
   "work_ids": [
     "RIV-053"
   ],
@@ -394,7 +394,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "每晚稽核：列出沒照 PR 與互審規則走的合併",
   "version": "0.12.0",
   "delivered_on": "2026-12-24",
-  "verified_on": null,
+  "verified_on": "2026-12-25",
   "work_ids": [
     "RIV-054"
   ],
@@ -416,7 +416,7 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   "title": "合併與驗收走列點審查並由工具檢查；驗收通過由 AI 關票",
   "version": "0.13.0",
   "delivered_on": "2026-12-24",
-  "verified_on": null,
+  "verified_on": "2026-12-24",
   "work_ids": [
     "RIV-055"
   ],
@@ -538,6 +538,50 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
     "previous_version": "0.17.0",
     "kind": "minor",
     "requirement_source": "https://github.com/manibari/rivendell/issues/73"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-063-1225",
+  "title": "standby session takes over a stalled night run",
+  "version": "0.19.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-063"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/83"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.18.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/83"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-061-1225",
+  "title": "排程程式：一張票開一個 session，做完自動關，再接下一張",
+  "version": "0.20.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-061"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/81"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.19.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/81"
   }
 }
 ```
