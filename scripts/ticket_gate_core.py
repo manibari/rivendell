@@ -11,6 +11,7 @@ import sys
 import time
 
 import ticket_gate_io
+import ticket_gate_select
 
 TRUSTED_ASSOCS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 SKIP_STATUS_LABELS = ("status:in-progress", "status:review")
@@ -75,7 +76,7 @@ class VerdictInfo:
     return_count: int
     owner_decide: bool
     add_labels: list[str]
-    remove_label: str
+    remove_labels: list[str]
     comment_body: str
 
 
@@ -105,14 +106,7 @@ def ticket_id_for(issue: dict) -> str:
     return match.group(1) if match else f"#{issue.get('number')}"
 
 
-def parse_iso(value: str | None) -> datetime | None:
-    if not value or not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+parse_iso = ticket_gate_select.parse_iso
 
 
 def is_gate_comment(comment: dict) -> bool:
@@ -123,11 +117,15 @@ def is_gate_comment(comment: dict) -> bool:
 
 
 def has_new_content(
-    issue: dict, comments: list[dict], ticket_id: str, state_records: list[dict]
+    issue: dict, comments: list[dict], ticket_id: str, state_records: list[dict],
+    *, require_gate_comment: bool = False,
 ) -> bool:
     gate_entries = [(idx, item) for idx, item in enumerate(comments) if is_gate_comment(item)]
     if not gate_entries:
-        return True
+        return (
+            ticket_gate_io.has_body_changed(issue, ticket_id, state_records)
+            if require_gate_comment else True
+        )
     last_idx, last_gate = gate_entries[-1]
     last_gate_time = parse_iso(last_gate.get("created_at"))
     for idx, comment in enumerate(comments):
@@ -165,21 +163,19 @@ def build_prompts(
         for comment in comments
         if is_trusted(comment)
     ]
-    other_lines = [
-        f"- {ticket_id_for(other)}: {other.get('title') or ''}"
-        for other in open_issues
-        if other.get("number") != issue.get("number")
-    ]
+    other_note, others_text = ticket_gate_select.format_other_tickets_section(
+        issue, open_issues, ticket_id_for
+    )
     comments_text = "\n---\n".join(trusted_blocks) if trusted_blocks else "(none)"
     ticket_block = (
         f"Ticket ID: {ticket_id_for(issue)}\nTitle: {issue.get('title') or ''}\n\n"
         f"Body:\n{issue.get('body') or ''}\n\nTrusted Comments:\n{comments_text}"
     )
-    others_text = "\n".join(other_lines) if other_lines else "(none)"
+    other_header = f"{other_note}\n" if other_note else ""
     user_prompt = (
         "Questions:\n" + "\n".join(q_lines)
         + f"\n\n{DATA_START}\n{sanitize_prompt_text(ticket_block)}\n{DATA_END}\n\n"
-        + f"{OTHER_START}\n{sanitize_prompt_text(others_text)}\n{OTHER_END}\n"
+        + f"{other_header}{OTHER_START}\n{sanitize_prompt_text(others_text)}\n{OTHER_END}\n"
     )
     return PromptPair(system=SYSTEM_PROMPT, user=user_prompt)
 
@@ -302,9 +298,11 @@ def build_verdict(
         if verdict == "passed"
         else [court.returned_label] + ([OWNER_DECIDE_LABEL] if owner_decide else [])
     )
-    remove_label = court.returned_label if verdict == "passed" else court.passed_label
+    remove_labels = (
+        [court.returned_label, OWNER_DECIDE_LABEL] if verdict == "passed" else [court.passed_label]
+    )
     return VerdictInfo(
-        verdict, failed_ids, return_count, owner_decide, add_labels, remove_label, "\n".join(lines)
+        verdict, failed_ids, return_count, owner_decide, add_labels, remove_labels, "\n".join(lines)
     )
 
 
@@ -355,16 +353,18 @@ def review_one(
     if early is not None:
         return early
     comments = (
-        prefetched_comments
-        if prefetched_comments is not None
+        prefetched_comments if prefetched_comments is not None
         else ticket_gate_io.fetch_issue_comments(court.repo, int(issue["number"]))
     )
-    if court.returned_label in labels and not has_new_content(issue, comments, ticket_id, records):
-        return ReviewOutcome(
-            {"ticket": ticket_id, "number": issue.get("number"), "verdict": "unchanged",
-             "message": NOTHING_NEW_MSG},
-            0,
-        )
+    is_decide = OWNER_DECIDE_LABEL in labels
+    if (court.returned_label in labels or is_decide) and not has_new_content(
+        issue, comments, ticket_id, records, require_gate_comment=is_decide
+    ):
+        payload = {
+            "ticket": ticket_id, "number": issue.get("number"),
+            "verdict": "unchanged", "message": NOTHING_NEW_MSG,
+        }
+        return ReviewOutcome(payload, 0)
     ready = ticket_gate_io.run_ready_check(ticket_id, court.repo, kind)
     notices: list[str] = []
     if ready.waiting_limit:
@@ -378,7 +378,7 @@ def review_one(
     elapsed = round(time.monotonic() - started, 2)
     if not dry_run:
         ticket_gate_io.apply_gate_write(
-            court.repo, int(issue["number"]), labels, info.add_labels, info.remove_label, info.comment_body
+            court.repo, int(issue["number"]), labels, info.add_labels, info.remove_labels, info.comment_body
         )
         record = {
             "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),

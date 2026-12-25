@@ -347,12 +347,12 @@ class TicketGateTests(unittest.TestCase):
         comments = {
             "10": [gate_note, make_comment("NONE", "2026-12-25T10:10:00Z", "ping")],
             "20": [gate_note, make_comment("MEMBER", "2026-12-25T10:20:00Z", "補充說明")],
-            "30": [gate_note, make_comment("OWNER", "2026-12-25T10:30:00Z", "補充說明")],
+            "30": [gate_note],
         }
         self.set_gh([
             make_issue(10, "RIV-010", labels=["gate:returned"], updated_at="2026-12-25T10:10:00Z"),
             make_issue(20, "RIV-020", labels=["gate:returned"], updated_at="2026-12-25T10:20:00Z"),
-            make_issue(30, "RIV-030", labels=["gate:returned", "owner:decide"], updated_at="2026-12-25T10:30:00Z"),
+            make_issue(30, "RIV-030", labels=["gate:returned", "owner:decide"], updated_at="2026-12-25T10:00:00Z"),
             make_issue(40, "RIV-040"),
         ], comments)
         proc = self.run_gate("next", "--max", "5", "--dry-run", "--json")

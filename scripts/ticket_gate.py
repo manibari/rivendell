@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -13,10 +12,11 @@ import ticket_gate_core
 import ticket_gate_io
 
 
-@dataclass(frozen=True)
-class NextCandidate:
-    issue: dict
-    comments: list[dict] | None
+CONSECUTIVE_GH_READ_STOP = 2
+GH_STOP_MSG = (
+    "連續 2 張票無法讀取 GitHub，停止繼續審查 / "
+    "Stopped: GitHub could not be read for 2 tickets in a row"
+)
 
 
 def find_issue(ticket: str, issues: list[dict]) -> dict | None:
@@ -58,32 +58,81 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def select_next_issues(
+def _error_result(issue: dict, ticket_id: str, exc: ticket_gate_io.GateError) -> dict:
+    return {
+        "ticket": ticket_id,
+        "number": issue.get("number"),
+        "verdict": "error",
+        "message": str(exc),
+    }
+
+
+def run_next_batch(
     court: ticket_gate_io.CourtConfig,
     open_issues: list[dict],
     max_count: int,
     state_records: list[dict],
-) -> list[NextCandidate]:
-    selected: list[NextCandidate] = []
+    *,
+    kind: str,
+    dry_run: bool,
+    json_mode: bool,
+) -> tuple[list[dict], int, bool]:
+    results: list[dict] = []
+    highest_code = 0
+    gh_read_streak = 0
+    stopped_early = False
     skip_set = set(ticket_gate_core.SKIP_STATUS_LABELS)
     for issue in open_issues:
-        if len(selected) >= max_count:
+        if len(results) >= max_count:
             break
         labels = set(ticket_gate_core.issue_labels(issue))
-        if skip_set & labels or ticket_gate_core.OWNER_DECIDE_LABEL in labels:
+        if skip_set & labels:
             continue
         ticket_id = ticket_gate_core.ticket_id_for(issue)
+        comments: list[dict] | None = None
         if court.passed_label in labels:
-            if ticket_gate_io.has_body_changed(issue, ticket_id, state_records):
-                selected.append(NextCandidate(issue=issue, comments=None))
+            if not ticket_gate_io.has_body_changed(issue, ticket_id, state_records):
+                continue
+        elif court.returned_label in labels or ticket_gate_core.OWNER_DECIDE_LABEL in labels:
+            try:
+                comments = ticket_gate_io.fetch_issue_comments(court.repo, int(issue["number"]))
+            except ticket_gate_io.GateError as exc:
+                results.append(_error_result(issue, ticket_id, exc))
+                highest_code = max(highest_code, exc.exit_code)
+                gh_read_streak = gh_read_streak + 1 if exc.github_read else 0
+                if gh_read_streak >= CONSECUTIVE_GH_READ_STOP:
+                    stopped_early = True
+                    break
+                continue
+            is_decide = ticket_gate_core.OWNER_DECIDE_LABEL in labels
+            if not ticket_gate_core.has_new_content(
+                issue, comments, ticket_id, state_records, require_gate_comment=is_decide
+            ):
+                gh_read_streak = 0
+                continue
+        try:
+            outcome = ticket_gate_core.review_one(
+                court,
+                issue,
+                open_issues,
+                kind=kind,
+                dry_run=dry_run,
+                json_mode=json_mode,
+                state_records=state_records,
+                prefetched_comments=comments,
+            )
+        except ticket_gate_io.GateError as exc:
+            results.append(_error_result(issue, ticket_id, exc))
+            highest_code = max(highest_code, exc.exit_code)
+            gh_read_streak = gh_read_streak + 1 if exc.github_read else 0
+            if gh_read_streak >= CONSECUTIVE_GH_READ_STOP:
+                stopped_early = True
+                break
             continue
-        if court.returned_label in labels:
-            comments = ticket_gate_io.fetch_issue_comments(court.repo, int(issue["number"]))
-            if ticket_gate_core.has_new_content(issue, comments, ticket_id, state_records):
-                selected.append(NextCandidate(issue=issue, comments=comments))
-            continue
-        selected.append(NextCandidate(issue=issue, comments=None))
-    return selected
+        results.append(outcome.result)
+        highest_code = max(highest_code, outcome.exit_code)
+        gh_read_streak = 0
+    return results, highest_code, stopped_early
 
 
 def build_status_payload(
@@ -117,6 +166,8 @@ def build_status_payload(
             returned.append({**entry, "owner_decide": is_decide})
             if is_decide:
                 owner_decide.append(entry)
+        elif ticket_gate_core.OWNER_DECIDE_LABEL in labels:
+            owner_decide.append(entry)
         elif not (skip_set & labels):
             pending.append(entry)
     return {
@@ -139,6 +190,8 @@ def build_status_payload(
 
 
 def format_result_text(result: dict) -> str:
+    if result["verdict"] == "error":
+        return f"錯誤 / error {result['ticket']}：{result['message']}"
     if result["verdict"] in ("skipped", "refused", "unchanged"):
         return result["message"]
     prefix = "[試跑 / DRY-RUN] " if result.get("dry_run") else ""
@@ -198,20 +251,15 @@ def cmd_next(
     if args.max < 1:
         raise ticket_gate_io.GateError("--max 必須至少為 1 / --max must be at least 1", 1)
     state_records = ticket_gate_io.read_state(court.project)
-    candidates = select_next_issues(court, open_issues, args.max, state_records)
-    results: list[dict] = []
-    for candidate in candidates:
-        outcome = ticket_gate_core.review_one(
-            court,
-            candidate.issue,
-            open_issues,
-            kind=args.kind,
-            dry_run=args.dry_run,
-            json_mode=args.json,
-            state_records=state_records,
-            prefetched_comments=candidate.comments,
-        )
-        results.append(outcome.result)
+    results, highest_code, stopped_early = run_next_batch(
+        court,
+        open_issues,
+        args.max,
+        state_records,
+        kind=args.kind,
+        dry_run=args.dry_run,
+        json_mode=args.json,
+    )
     if args.json:
         payload = {
             "project": court.project,
@@ -220,11 +268,16 @@ def cmd_next(
             "results": results,
         }
         print(json.dumps(payload, ensure_ascii=False))
+        if stopped_early:
+            print(GH_STOP_MSG, file=sys.stderr)
     elif results:
-        print("\n".join(format_result_text(item) for item in results))
+        lines = [format_result_text(item) for item in results]
+        if stopped_early:
+            lines.append(GH_STOP_MSG)
+        print("\n".join(lines))
     else:
         print("沒有待審的票 / No tickets waiting for gate review")
-    return 0
+    return highest_code
 
 
 def cmd_status(

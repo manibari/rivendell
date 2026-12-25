@@ -24,9 +24,10 @@ LABEL_COLORS = {
 
 
 class GateError(Exception):
-    def __init__(self, message: str, exit_code: int) -> None:
+    def __init__(self, message: str, exit_code: int, *, github_read: bool = False) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+        self.github_read = github_read
 
 
 @dataclass(frozen=True)
@@ -99,56 +100,62 @@ def load_court(project_dir: Path) -> CourtConfig:
     )
 
 
+def _is_gh_read(args: list[str], payload: dict | None) -> bool:
+    if payload is not None:
+        return False
+    for idx, token in enumerate(args):
+        if token == "--method" and idx + 1 < len(args):
+            return args[idx + 1].upper() == "GET"
+    return True
+
+
 def gh_api(args: list[str], *, payload: dict | None = None, expect_json: bool = True):
     cmd = [os.environ.get("SK_GH_BIN", "gh"), "api", *args]
+    is_read = _is_gh_read(args, payload)
+    run_kwargs = (
+        {"input": json.dumps(payload, ensure_ascii=False)}
+        if payload is not None
+        else {"stdin": subprocess.DEVNULL}
+    )
     try:
-        if payload is not None:
-            proc = subprocess.run(
-                cmd,
-                input=json.dumps(payload, ensure_ascii=False),
-                text=True,
-                capture_output=True,
-                timeout=GH_TIMEOUT_SECONDS,
-                shell=False,
-                check=False,
-            )
-        else:
-            proc = subprocess.run(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                capture_output=True,
-                timeout=GH_TIMEOUT_SECONDS,
-                shell=False,
-                check=False,
-            )
+        proc = subprocess.run(
+            cmd,
+            **run_kwargs,
+            text=True,
+            capture_output=True,
+            timeout=GH_TIMEOUT_SECONDS,
+            shell=False,
+            check=False,
+        )
     except subprocess.TimeoutExpired as exc:
-        raise GateError(
-            f"GitHub 請求逾時（{GH_TIMEOUT_SECONDS}s） / GitHub API timed out ({GH_TIMEOUT_SECONDS}s)",
-            2,
-        ) from exc
+        msg = f"GitHub 請求逾時（{GH_TIMEOUT_SECONDS}s） / GitHub API timed out ({GH_TIMEOUT_SECONDS}s)"
+        raise GateError(msg, 2, github_read=is_read) from exc
     except OSError as exc:
-        raise GateError(f"無法執行 gh：{exc} / Cannot run gh: {exc}", 2) from exc
+        raise GateError(f"無法執行 gh：{exc} / Cannot run gh: {exc}", 2, github_read=is_read) from exc
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
-        raise GateError(f"GitHub 請求失敗：{detail} / GitHub API failed: {detail}", 2)
+        raise GateError(
+            f"GitHub 請求失敗：{detail} / GitHub API failed: {detail}", 2, github_read=is_read
+        )
     if not expect_json or not proc.stdout.strip():
         return None
     try:
         return json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
-        raise GateError(f"GitHub 回傳非 JSON / Invalid JSON from GitHub: {exc}", 2) from exc
+        raise GateError(
+            f"GitHub 回傳非 JSON / Invalid JSON from GitHub: {exc}", 2, github_read=is_read
+        ) from exc
 
 
 def flatten_pages(raw: object) -> list[dict]:
     if not isinstance(raw, list):
-        raise GateError("GitHub 清單格式錯誤 / Invalid list response from GitHub", 2)
+        raise GateError("GitHub 清單格式錯誤 / Invalid list response from GitHub", 2, github_read=True)
     items: list[dict] = []
     for entry in raw:
         page = entry if isinstance(entry, list) else [entry]
         for item in page:
             if not isinstance(item, dict):
-                raise GateError("GitHub 項目格式錯誤 / Invalid item in GitHub list", 2)
+                raise GateError("GitHub 項目格式錯誤 / Invalid item in GitHub list", 2, github_read=True)
             items.append(item)
     return items
 
@@ -181,63 +188,68 @@ def _ensure_labels_exist(repo: str, add_labels: list[str]) -> None:
             existing.add(label.lower())
 
 
+def _delete_issue_label(repo: str, number: int, label: str) -> None:
+    encoded = urllib.parse.quote(label, safe="")
+    gh_api(
+        ["--method", "DELETE", f"repos/{repo}/issues/{number}/labels/{encoded}"],
+        expect_json=False,
+    )
+
+
 def apply_gate_write(
     repo: str,
     number: int,
     current_labels: list[str],
     add_labels: list[str],
-    remove_label: str,
+    remove_labels: list[str],
     comment_body: str,
 ) -> None:
     _ensure_labels_exist(repo, add_labels)
-    if remove_label in current_labels:
-        encoded = urllib.parse.quote(remove_label, safe="")
-        gh_api(
-            ["--method", "DELETE", f"repos/{repo}/issues/{number}/labels/{encoded}"],
-            expect_json=False,
-        )
+    newly_added = [label for label in add_labels if label not in current_labels]
     gh_api(
         ["--method", "POST", f"repos/{repo}/issues/{number}/labels", "--input", "-"],
         payload={"labels": add_labels},
     )
-    gh_api(
-        ["--method", "POST", f"repos/{repo}/issues/{number}/comments", "--input", "-"],
-        payload={"body": comment_body},
-    )
+    try:
+        gh_api(
+            ["--method", "POST", f"repos/{repo}/issues/{number}/comments", "--input", "-"],
+            payload={"body": comment_body},
+        )
+    except GateError:
+        for label in newly_added:
+            try:
+                _delete_issue_label(repo, number, label)
+            except GateError:
+                pass
+        raise
+    for label in remove_labels:
+        if label in current_labels and label not in add_labels:
+            _delete_issue_label(repo, number, label)
 
 
 def run_ready_check(ticket_id: str, repo: str, kind: str) -> ReadyCheckResult:
     cmd = [
-        sys.executable,
-        str(READY_CHECK_SCRIPT),
-        ticket_id,
-        "--repo",
-        repo,
-        "--kind",
-        kind,
-        "--json",
+        sys.executable, str(READY_CHECK_SCRIPT), ticket_id,
+        "--repo", repo, "--kind", kind, "--json",
     ]
     try:
         proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            capture_output=True,
-            timeout=READY_CHECK_TIMEOUT_SECONDS,
-            shell=False,
-            check=False,
+            cmd, stdin=subprocess.DEVNULL, text=True, capture_output=True,
+            timeout=READY_CHECK_TIMEOUT_SECONDS, shell=False, check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise GateError(
+        msg = (
             f"ready_check 執行逾時（{READY_CHECK_TIMEOUT_SECONDS}s） / "
-            f"ready_check timed out ({READY_CHECK_TIMEOUT_SECONDS}s)",
-            2,
-        ) from exc
+            f"ready_check timed out ({READY_CHECK_TIMEOUT_SECONDS}s)"
+        )
+        raise GateError(msg, 2, github_read=True) from exc
     except OSError as exc:
         raise GateError(f"無法執行 ready_check.py：{exc} / Cannot run ready_check.py: {exc}", 1) from exc
     if proc.returncode == 2:
         detail = (proc.stderr or proc.stdout).strip()
-        raise GateError(f"ready_check 無法讀取 GitHub / ready_check GitHub error: {detail}", 2)
+        raise GateError(
+            f"ready_check 無法讀取 GitHub / ready_check GitHub error: {detail}", 2, github_read=True
+        )
     try:
         report = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
