@@ -35,6 +35,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.16.0 — 合併把關工具支援各專案，擋法依專案和動作設定 — 2026-12-25
+
+- RIV-056 GATES-ANY-REPO: sk pr merge works for each repo with a profile, and the hook gates by repo and by action (f92d647)
+
 ## 0.15.0 — sk suite run：全機一次只跑一套重測試 — 2026-12-25
 
 - RIV-059 NIGHT-TEST-QUEUE: the night shift checklist has one heavy test suite at a time on the machine (b4a0839)

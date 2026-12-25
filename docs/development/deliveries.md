@@ -475,3 +475,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-056-1225",
+  "title": "合併把關工具支援各專案，擋法依專案和動作設定",
+  "version": "0.16.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-056"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/71"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.15.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/71"
+  }
+}
+```
