@@ -97,6 +97,51 @@ file keep the words that they used: their 太守 is 刺史 here, and their 刺�
 
 Owner: 「尚書下掌管地方與中央」「御史台有地方跟中央」. 御史臺 is not part of 尚書省, so nobody checks their own work.
 
+## A skin on Claude Code
+
+Owner 2026-12-26: 「不要自己寫一套 claude code, 而是單純的套皮」「相關設定用 .claude 或是什麼方式進行」
+「我在系統上的對話本質上是跟 claude code 對話」.
+
+- The console has no AI code of its own: no prompt loop, no memory, no tools. It starts the `claude` program and shows the stream.
+- Each office is one agent file in the repository of the project: `.claude/agents/<office>.md` (role, model, permitted tools).
+  A project changes its offices with a pull request. The same files work in the terminal: `claude --agent zhongshu`.
+- One message is one call: `claude -p --agent zhongshu --resume <session> --output-format stream-json --include-partial-messages`.
+  The session ID is the only thing that the console keeps. The owner can continue the same talk in the terminal.
+- Skills, hooks and CLAUDE.md of the project work as they are.
+- 刺史 with Codex or Gemini: the same rule, through `sk code exec`.
+- Measured 2026-12-26 with a test file of 5 lines (Claude Code 2.1.358, opus): 「登入很慢」 gave two questions and no ticket
+  (2.6 s). The answer in the same session gave one more question, because the system was not named (6.5 s). The second message
+  read 12,015 tokens from the cache and wrote 586 new ones.
+
+Where it runs:
+
+| Machine | Needs |
+|---|---|
+| The one that runs the work | Claude Code with a login, `gh` with a login, the repositories, `sk`; Codex CLI for Codex and Gemini |
+| A phone or another computer that only looks and talks | A browser |
+
+`sk doctor` checks the first row and names what is missing. The console does not install or log in to anything.
+
+## 中書省 understands before it writes
+
+Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講一句就開一個 ticket, 要足夠聰明完整理解我的涵義後才開票」.
+
+1. It reads the code, the open and closed issues, and the data model first. It does not ask what it can find.
+2. It asks what is not clear, at most two questions at a time. A question of the owner gets an answer and no ticket.
+3. It writes 「我的理解」 and the cards that it plans to open. The owner corrects it in the talk, or agrees.
+4. One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
+   them after the button. Thus the rule does not depend on the model.
+
+## A new project
+
+Owner 2026-12-26: 「應該是要設定名稱，然後跟中書省討論完後，開第一張 ticket」.
+
+1. The owner gives a name, or the address of a repository that exists. A name that exists is refused.
+2. The talk with 中書省 starts: whose problem, how it is done today, the one thing of the first version, who may see the data.
+3. The owner agrees. Only then the console creates the private GitHub repository, the labels, `.sk/court.json`, the agent files
+   and the first issue. A talk that ends before this leaves nothing on GitHub.
+4. For a repository that exists, step 3 is one pull request with the missing files. It changes no other file.
+
 ## GitHub is the truth
 
 Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你的票務的真實資訊」.

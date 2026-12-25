@@ -230,13 +230,16 @@ nav.fs button{flex:none;display:flex;gap:6px;align-items:center;min-height:44px;
 .vb{border:0;margin-left:10px;min-height:44px;padding:0 12px;border-radius:10px;background:none;box-shadow:inset 0 0 0 1px var(--line);font-size:14px;font-weight:400;color:var(--g);vertical-align:middle;letter-spacing:0}.vb[aria-pressed=true]{background:#e9eeea}.vh{margin-left:8px;font-weight:400}.vl{display:grid;gap:10px}.vno{font-size:20px}.von{color:var(--g);font-weight:600}
 @media(min-width:768px){.vr{display:grid;grid-template-columns:150px 1fr;gap:16px;align-items:start}}@media(max-width:767px){.vb{border:0;margin-left:0;display:block;margin-top:4px}}
 .ghb{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:14px;padding:6px 14px;background:var(--card);border-radius:12px;box-shadow:inset 0 0 0 1px var(--line)}.ghb a{color:var(--g);font-weight:600;min-height:44px;display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:3px}.lb{font:500 12px/1 var(--mono,ui-monospace,monospace);background:#e9eeea;color:var(--g);padding:6px 9px;border-radius:999px}
+.go{border:0;background:var(--g);color:#fff;border-radius:10px;min-height:44px;padding:0 18px;font-size:15px;font-weight:600}.nf{background:var(--card);border-radius:14px;padding:16px;margin-bottom:12px}.nf>div{display:flex;gap:8px;margin-top:8px;max-width:640px}.nf input{flex:1;min-width:0;border:0;background:var(--bg);border-radius:10px;padding:0 14px;min-height:44px;font-size:16px}.nf[hidden]{display:none}.lk{margin:0;padding-left:14px}.ai ul,.ai ol{margin:6px 0 10px;padding-left:20px}.ai li{margin:3px 0}.ai .id{font-weight:600;color:var(--g)}.pn .go{margin:4px 0}
+.talkx .ai{background:var(--card);border-radius:16px 16px 16px 4px;padding:12px 16px;gap:4px}.talkx .ai>p{background:none;padding:0;border-radius:0}.talkx .ai ul{list-style:disc}.talkx .ai ol{list-style:decimal}
+#ne{margin:10px 0 0}#ne:empty{display:none}.nf input:focus-visible{outline-offset:-2px}
 </style></head><body>
 <nav aria-label="主選單"></nav>
 <main>
 <div data-v="skills" hidden><div class="top"><h1>哪個專案，哪一步，用哪個技能</h1><p class="mut s">格子是示意資料，近 30 天</p></div>
 <div class="grid skg"><section class="card"><div class="skt" id="sk"></div><div class="leg skl"><span style="--c:var(--g)">常用</span><span style="--c:var(--g2)">用過</span><span style="--c:var(--g3)">有裝，沒用</span></div></section>
 <section class="card"><h2>沒有專案在用</h2><p class="big" id="un"></p><div id="ul"></div><button class="pill" style="margin-top:14px;width:100%">逐個檢查：留、併、刪</button></section></div></div>
-<div data-v="home"><div class="top"><h1 id="hh"></h1><p class="mut s">示意資料</p></div><div id="hl"></div><section class="idle"><h2>現在沒有票</h2><div class="opt" id="hi"></div></section></div>
+<div data-v="home"><div class="top"><h1 id="hh"></h1><button class="go" id="np">新增專案</button></div><form id="nf" class="nf" hidden><label for="nn">專案名稱，或貼上既有的 GitHub repo</label><div><input id="nn" autocomplete="off" maxlength="80"><button class="go">跟中書省談</button></div><p class="s wt" id="ne" role="alert"></p></form><div id="hl"></div><section class="idle"><h2>現在沒有票</h2><div class="opt" id="hi"></div></section></div>
 <div class="fx" data-v="work" hidden><header class="fh"><button class="pill" data-home>總覽</button><h1 id="pj"></h1><div id="dm"></div></header>
 <nav class="fs" id="fs" aria-label="流程"></nav><div id="pg"></div><p class="s mut" id="src" style="margin-top:14px"></p><form class="say sy" id="say"><textarea id="msg" aria-label="輸入"></textarea><button class="go">送出</button></form></div>
 <div data-v="progress" hidden>
@@ -295,8 +298,11 @@ function pAll(){const all=Object.entries(st(cur)).filter(([,v])=>v[0]!=='live'),
  const cs=t=>all.filter(([,v])=>t(v)).sort((a,b)=>(b[1][4]||0)-(a[1][4]||0)).map(([id,v])=>kc(id,v,say1(v))).join('');
  return `<div class="kb">${PG.slice(1).map(([o,n])=>`<section class="kl ${SUB[o]?'tw':''}"><h2>${n}</h2>${(SUB[o]||[['','','']]).map(([s,l,w])=>`<div class="kd">${l?`<h3><b>${l}</b>${w}</h3>`:''}${cs(inO(o,s))}</div>`).join('')}</section>`).join('')}</div>`+(d?`<p class="mut" style="margin-top:14px">今天結案 ${d} 張</p>`:'')}
 /* a card is at one station only: 中書省 shows a card until it is sent on */
-const bub=l=>l.map(m=>{if(m[0]==='me')return `<p class="me">${esc(m[1])}</p>`;const c=m[2]||[],here=c.filter(id=>(st(cur)[id]||[])[0]==='zs'),gone=c.filter(id=>!here.includes(id));return `<div class="ai"><p>${esc(m[1])}${gone.length?`<br><span class="mut">已送出：${gone.join('、')}</span>`:''}</p>${here.map(id=>kc(id,st(cur)[id])).join('')}</div>`}).join('');
-function pZs(){const c=at('own').concat(at('zs').filter(([id])=>!mine(id)));return (c.length?`<h2>等你決定</h2><div class="g3x">${c.map(([id,v])=>kc(id,v)).join('')}</div>`:'')+`<div class="talkx">${bub(H[cur]||[])||none('說 bug 或需求，我拆成卡')}</div>`}
+/* 中書省 talks like Claude Code: it reads first, asks, says what it understood, and opens cards only after the owner agrees */
+const bub=l=>l.map((m,x)=>{if(m[0]==='me')return `<p class="me">${esc(m[1])}</p>`;if(m[0]==='look')return `<p class="lk s mut">${esc(m[1])}</p>`;
+ if(m[0]==='plan'){const d=m[1];return `<div class="ai pn"><b>我的理解</b><ul>${d.u.map(t=>`<li>${esc(t)}</li>`).join('')}</ul><b>${d.ids?'已開票':'打算開 '+d.c.length+' 張卡'}</b><ul>${d.c.map((t,k)=>`<li>${d.ids?`<span class="id">${d.ids[k]}</span> `:''}${esc(t)}</li>`).join('')}</ul>${d.repo&&!d.ids?`<p class="s mut">${esc(d.repo)}</p>`:''}${d.ids?'':`<button class="go" data-open="${x}">對，開票</button><p class="s mut">不對就直接說，我改了再給你看</p>`}</div>`}
+ return `<div class="ai"><p>${esc(m[1])}</p>${(m[2]||[]).length?`<ol>${m[2].map(q=>`<li>${esc(q)}</li>`).join('')}</ol>`:''}</div>`}).join('');
+function pZs(){const c=at('own').concat(at('zs').filter(([id])=>!mine(id)));return (c.length?`<h2>等你決定</h2><div class="g3x">${c.map(([id,v])=>kc(id,v)).join('')}</div>`:'')+`<div class="talkx">${bub(H[cur]||[])||none('說 bug、需求，或只是討論。我弄懂了才開票')}</div>`}
 const Q5=['是你要的嗎','有沒有重複','做完能檢查嗎','只講一件事嗎','寫明誰能看、動到什麼資料'];
 function pMx(){const m=at('mx');return `<div class="g3x">${[0,1,2].map(i=>{const c=m.find(([,v])=>v[1]===i);return `<section class="bx"><h2>給事中 ${i+1}</h2>${c?kc(c[0],c[1])+`<ul class="q5">${Q5.map((q,k)=>`<li class="${k<=i+1?'y':''}">${q}</li>`).join('')}</ul>`:none('空，等下一張')}</section>`}).join('')}</div>`}
 const per=(w,role)=>`<div class="ph"><span class="f ${nm[w[1]]}">${nm[w[1]]}</span><b>${role}</b><span class="s mut">${w[1]}</span></div>`;
@@ -318,20 +324,25 @@ function pVer(){const r=vers(cur);return `<div class="vl">${r.k.map(x=>{const c=
 const LB=v=>v[0]==='dep'?['status:merge','status:review','status:release'][v[1]]:{zs:'gate:returned',own:'owner:decide',mx:'gate:waiting',ss:'gate:passed',q:'status:queued',dev:'status:in-progress',qa:'status:qa',back:'status:returned',live:'closed'}[v[0]];
 function gh(){if(!tk||pg==='all'||!st(cur)[tk])return '';const v=st(cur)[tk],n=tk.split('-')[1],pr=['qa','back','dep','live'].includes(v[0]),tm=['q','dev','qa','back'].includes(v[0]);
  return `<div class="ghb"><b>${tk}</b><a href="#work" data-gh>Issue #${n}</a>${pr?`<a href="#work" data-gh>PR #${+n+60}</a>`:''}${v[0]==='dep'&&v[1]===2||v[0]==='live'?`<a href="#work" data-gh>Release ${vn(v)}</a>`:''}<span class="lb">${LB(v)}</span>${tm?`<span class="lb">team:${v[1]+1}</span>`:''}<span class="s mut">點開是 GitHub 原頁</span></div>`}
-function draw(){const V=Object.values(st(cur));{const r=vers(cur),w=vk(r.main)-vk(r.live);$('pj').innerHTML=`${cur}<button class="vb" data-ver aria-pressed="${pg==='ver'}"><b>${r.live}</b> 線上${w?`<span class="mut">，${w} 版等上線</span>`:''}</button>`}
- $('dm').innerHTML=cur==='ChimesERP'?`<button data-s="-1" aria-label="上一步" ${step?'':'disabled'}>‹</button><span class="s mut" title="${STEP[step][0]}">示範 ${step+1}/${STEP.length}</span><button data-s="1" aria-label="下一步" ${step<STEP.length-1?'':'disabled'}>›</button>`:'<span class="s mut">示意資料</span>';$('src').textContent='票務資料直接讀 GitHub，12 秒前更新（示意）';
+function draw(){const V=Object.values(st(cur));if(NEW[cur])$('pj').innerHTML=`${esc(cur)} <span class="s mut">討論中，還沒有 repo</span>`;else{const r=vers(cur),w=vk(r.main)-vk(r.live);$('pj').innerHTML=`${cur}<button class="vb" data-ver aria-pressed="${pg==='ver'}">${r.live==='v0.0'?'還沒上線':`<b>${r.live}</b> 線上`}${w?`<span class="mut">，${w} 版等上線</span>`:''}</button>`}
+ $('dm').innerHTML=cur==='ChimesERP'?`<button data-s="-1" aria-label="上一步" ${step?'':'disabled'}>‹</button><span class="s mut" title="${STEP[step][0]}">示範 ${step+1}/${STEP.length}</span><button data-s="1" aria-label="下一步" ${step<STEP.length-1?'':'disabled'}>›</button>`:'<span class="s mut">示意資料</span>';$('src').textContent=NEW[cur]?'':'票務資料直接讀 GitHub，12 秒前更新（示意）';
  $('fs').innerHTML=PG.map(([k,n])=>{const c=V.filter(inO(k)).length;return `<button data-pg="${k}" aria-pressed="${pg===k}">${n}${c?`<span class="ct ${V.some(v=>v[4]&&inO(k)(v))?'w':''}">${c}</span>`:''}</button>`}).join('');
  $('pg').innerHTML=gh()+({all:pAll,zs:pZs,mx:pMx,ss:pSs,ys:pYs,ver:pVer}[pg])()+(Z[cur+pg]?`<div class="talkx">${bub(Z[cur+pg])}</div>`:'');
- $('msg').placeholder=tk?`補充 ${tk}，或問做它的人`:{all:'說 bug 或需求',zs:'說 bug 或需求',mx:'問門下省',ss:'跟尚書省說',ys:'問御史臺',ver:'問這一版改了什麼'}[pg]}
+ $('msg').placeholder=tk?`補充 ${tk}，或問做它的人`:{all:'跟中書省說',zs:'跟中書省說',mx:'問門下省',ss:'跟尚書省說',ys:'問御史臺',ver:'問這一版改了什麼'}[pg]}
 document.querySelector('.fx').onclick=e=>{if(e.target.closest('[data-gh]'))return e.preventDefault();const b=e.target.closest('button');if(!b||b.closest('form'))return;const d=b.dataset;
- if('home' in d)return location.hash='home';
+ if('home' in d)return location.hash='home';if(d.open){openCards(+d.open);return draw()}
  if(d.s){step+=+d.s;for(const k in moved)delete moved[k];if(tk&&!st(cur)[tk])tk=null}
  else if('ver' in d){pg=pg==='ver'?'all':'ver';tk=null}else if(d.pg){pg=d.pg;tk=null}else if(d.sub)sub[pg]=d.sub;else if(d.give){moved[d.give]=['q',+d.t,'',2];pg='ss';sub.ss='lo';tk=d.give}else if(d.tk){tk=tk===d.tk&&pg!=='all'&&pg!=='ver'?null:d.tk;const v=st(cur)[d.tk];if(tk&&(pg==='all'||pg==='ver')){const x=spot(v);pg=x[0]||'ss';if(x[1])sub[pg]=x[1]}}else return;draw();if(!d.s)scrollTo(0,0)};
 function say(v){if(tk){(Z[cur+pg]||=[]).push(['me',`${tk}：${v}`],['ai','已留言到 GitHub 的這張 issue。（示意）']);return draw()}if(pg!=='zs'&&pg!=='all'){(Z[cur+pg]||=[]).push(['me',v],['ai','收到。（示意）']);return draw()}
- const h=H[cur]||=[];h.push(['me',v]);pg='zs';
- if(/[?？]|嗎|為什麼|怎麼/.test(v))h.push(['ai','我查一下程式和資料再回答你。（示意）']);
- else{const l=v.split(/[。；;\n]/).map(x=>x.trim()).filter(Boolean),pre={ChimesERP:'ERP-','PTI-ARES':'PTI-','Yellow-Chick':'YC-',rivendell:'RIV-'}[cur]||'T-',ids=l.map((x,i)=>{const id=pre+no++;TT[id]=x.slice(0,18);(extra[cur]||={})[id]=['mx',i%3,'審卡中'];return id});h.push(['ai',`拆成 ${ids.length} 張卡，已在 GitHub 開 issue。`,ids])}draw();scrollTo(0,1e6)}
-const H={ChimesERP:[['me','報價單印出來變兩頁。請假送出後主管沒收到通知。匯出的 Excel 少了部門。'],['ai','這是三件事，我拆成三張卡。',['ERP-3930','ERP-3931','ERP-3932']]]};
+ const h=H[cur]||=[],t=TALK[cur]||={n:0,s:[]};h.push(['me',v]);pg='zs';
+ if(/[?？]|嗎|為什麼|怎麼/.test(v)&&!t.n)h.push(['look','看了程式和資料（示意）'],['ai','這是問題，我直接回答，不開票。（示意）']);
+ else{t.s.push(v.slice(0,40));if(++t.n===1)h.push(...(NEW[cur]?[['ai','懂了方向，還差兩件事才能開第一張票：',['第一版只做一件事的話，是哪一件？','誰能看到裡面的資料？']]]:[['look','看了相關程式、找過舊票，沒有重複（示意）'],['ai','還差兩件事，問清楚再開票：',['誰在哪個畫面遇到的？','改好之後，你要看到什麼？']]]));
+  else{for(let k=h.length;k--;)if(h[k][0]==='plan'&&!h[k][1].ids)h.splice(k,1);h.push(['plan',{u:t.s.slice(),c:[NEW[cur]?`${cur} 第一個能用的版本`:t.s[0].slice(0,18)],repo:NEW[cur]?`開票時一起建立 GitHub 私有 repo「${cur}」`:''}])}}
+ draw();scrollTo(0,1e6)}
+const TALK={},NEW={};
+function openCards(x){const d=H[cur][x][1],pre={ChimesERP:'ERP-','PTI-ARES':'PTI-','Yellow-Chick':'YC-',rivendell:'RIV-'}[cur]||'T-';d.ids=d.c.map((t,i)=>{const id=pre+(NEW[cur]?i+1:no++);TT[id]=t;(extra[cur]||={})[id]=['mx',i%3,'審卡中'];return id});TALK[cur]={n:0,s:[]};if(NEW[cur]){delete NEW[cur];VB[cur]=['v0.0','v0.0'];T[cur]=[[['Gemini 1',G4,'a1f0'],['Codex 1',X,'e27b']]]}}
+function addProject(n){n=n.trim().replace(/^https?:\/\/github\.com\/[^/]+\//,'').replace(/\/$/,'');if(!n)return '先取個名字';if(P.some(p=>p[0].toLowerCase()===n.toLowerCase()))return '已經有這個專案了';P.push([n,0]);NEW[n]=1;H[n]=[['ai',`開始談「${n}」。先不急著開票，告訴我：`,['要解決誰的什麼問題？','現在是怎麼做的？']]];cur=n;pg='zs';tk=null;draw();location.hash='work';return ''}
+const H={ChimesERP:[['me','報價單印出來變兩頁。請假送出後主管沒收到通知。匯出的 Excel 少了部門。'],['look','看了 6 個檔案、找過舊票，沒有重複'],['ai','三件事我都找到位置了，還差兩點：',['報價單要塞進一頁，字可以縮小嗎？','通知給直屬主管，還是整個簽核鏈？']],['me','可以縮小，但不能小於 9pt。只給直屬主管。'],['plan',{u:['報價單直式、橫式都是一張 A4，字最小 9pt','請假送出後，直屬主管收到一則通知','匯出的 Excel 加「部門」一欄'],c:['報價單縮成一張 A4','請假送出要通知主管','匯出 Excel 補部門欄'],ids:['ERP-3930','ERP-3931','ERP-3932']}]]};
 
 /* skills: station of the loop -> skills -> use in each project (2 often, 1 used, 0 installed) */
 const SK=[['擬卡',[['requirement','寫需求',[2,1,1,1]],['spine-roadmap','開卡規矩',[2,2,1,2]]]],['審卡',[['dev-size-gate','卡太大就拆',[1,0,0,1]]]],['刺史開發',[['agent-code-dispatch','派工給組員',[2,2,1,2]],['db-migration','改資料表',[2,1,1,0]],['mockup','先畫圖',[1,0,1,2]]]],['監察御史檢查',[['qa-dataflow','查資料流',[2,1,0,0]],['qa-testing','測畫面',[1,1,1,0]]]],['部署',[['spine-versioning','出版本',[2,2,1,2]],['dev-deploy-gate','上線前檢查',[2,0,0,0]]]]];
@@ -343,8 +354,11 @@ $('ul').innerHTML=UNUSED.map(x=>`<div class="ub"><span>${x[0]}</span><i style="-
 function home(){const a=P.map(p=>({n:p[0],done:p[1],c:Object.entries(st(p[0])).filter(([,v])=>v[0]!=='live'),o:own(p[0])})),on=a.filter(p=>p.c.length).sort((x,y)=>y.o.length-x.o.length||y.c.length-x.c.length),all=on.reduce((s,p)=>s+p.o.length,0),mx=Math.max(...a.map(p=>p.done),1);
  $('hh').innerHTML=`${on.length} 個專案在跑，${all?`<em>${all} 件等你</em>`:'沒有事等你'}`;
  $('hl').innerHTML=on.map(p=>`<button class="pr ${p.o.length?'wait':''}" data-in="${p.n}"><span class="pn1"><b>${p.n}<span class="s mut vh">${vers(p.n).live}</span></b>${p.o.length?`<span class="wt">${p.o[0][0]} ${p.o[0][1][2]}</span>`:'<span class="mut">正常</span>'}</span><span class="kbs">${PG.slice(1).map(([o,n])=>{const c=p.c.filter(([,v])=>inO(o)(v));return `<span class="ks ${c.length?'':'e'}"><span class="s mut">${n}</span>${c.map(([id,v])=>`<span class="kx ${v[4]?'w':''}" title="${esc(TT[id])}">${id}</span>`).join('')}</span>`}).join('')}</span><span class="nd1"><b>${p.done}</b><span class="s mut">今天上線</span><i style="--v:${p.done/mx*100}%"></i></span></button>`).join('');
- $('hi').innerHTML=a.filter(p=>!p.c.length).map(p=>`<button class="pill" data-in="${p.n}">${p.n}${p.done?`<span class="mut s">　上線 ${p.done}</span>`:''}</button>`).join('')}
+ $('hi').innerHTML=a.filter(p=>!p.c.length).map(p=>`<button class="pill" data-in="${p.n}">${p.n}${NEW[p.n]?'<span class="mut s">　討論中</span>':p.done?`<span class="mut s">　上線 ${p.done}</span>`:''}</button>`).join('')}
 document.querySelector('[data-v=home]').onclick=e=>{const b=e.target.closest('[data-in]');if(!b)return;cur=b.dataset.in;pg='all';sub={ss:'lo',ys:'lo'};tk=null;draw();location.hash='work'};
+
+$('np').onclick=()=>{const f=$('nf');f.hidden=!f.hidden;$('ne').textContent='';if(!f.hidden)$('nn').focus()};$('nf').onsubmit=e=>{e.preventDefault();const m=addProject($('nn').value);$('ne').textContent=m;if(!m){$('nn').value='';$('nf').hidden=true}};
+$('nn').oninput=()=>$('ne').textContent='';
 
 $('say').onsubmit=e=>{e.preventDefault();const v=$('msg').value.trim();if(v){$('msg').value='';say(v)}};
 $('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('say').requestSubmit()}};
