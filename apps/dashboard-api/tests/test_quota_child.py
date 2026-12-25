@@ -1,7 +1,6 @@
 """Child launchers and cross-process quota metadata."""
 
 import fcntl
-import os
 import subprocess
 import sys
 import tempfile
