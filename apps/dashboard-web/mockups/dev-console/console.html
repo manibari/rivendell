@@ -221,6 +221,15 @@ nav.fs button{flex:none;display:flex;gap:6px;align-items:center;min-height:44px;
 .kbs{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.ks{display:grid;gap:5px;align-content:start}.kx{background:var(--card);box-shadow:0 1px 3px rgb(14 21 18/.2);border-left:3px solid var(--g);border-radius:6px;padding:4px 7px;font-size:13px;font-weight:600;color:var(--g);white-space:nowrap}.kx.w{border-color:var(--w);color:var(--wt)}.ks.e{opacity:.7}
 @media(min-width:768px){.kbs{grid-template-columns:repeat(6,1fr)}}
 @media(min-width:1024px){.kb{grid-template-columns:repeat(6,minmax(0,1fr))}.kl,.kl.e{min-height:360px;padding:10px 8px}.pr{align-items:start}.kbs{grid-column:auto}}
+/* four offices; 尚書省 and 御史台 have a local and a central part on the same rows */
+.kl,.kl.e{min-height:0;background:#e9eeea;box-shadow:none}.kd{display:grid;gap:8px;align-content:start}.kd h3{display:flex;gap:8px;align-items:baseline}.kd h3 b{font-size:14px;font-weight:600;color:var(--g)}.kl.tw .kd{background:var(--bg);border-radius:10px;padding:10px 8px}.tmh{display:flex;justify-content:space-between;align-items:baseline}.tmh h2{margin:0}.g1x{display:grid;max-width:640px}
+@media(min-width:768px){.kbs{grid-template-columns:repeat(4,1fr)}}@media(max-width:767px){.kbs{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:768px){.kb{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto minmax(200px,auto) minmax(150px,auto)}.kl{grid-row:1/4;display:grid;grid-template-rows:subgrid}.kl:not(.tw) .kd{grid-row:2/4}}
+@media(min-width:1024px){.kb{grid-template-columns:1fr 1fr 1.35fr 1.35fr}}
+.kl .kc{align-self:start}.kd h3{flex-wrap:wrap;row-gap:0}
+.vb{border:0;margin-left:10px;min-height:44px;padding:0 12px;border-radius:10px;background:none;box-shadow:inset 0 0 0 1px var(--line);font-size:14px;font-weight:400;color:var(--g);vertical-align:middle;letter-spacing:0}.vb[aria-pressed=true]{background:#e9eeea}.vh{margin-left:8px;font-weight:400}.vl{display:grid;gap:10px}.vno{font-size:20px}.von{color:var(--g);font-weight:600}
+@media(min-width:768px){.vr{display:grid;grid-template-columns:150px 1fr;gap:16px;align-items:start}}@media(max-width:767px){.vb{border:0;margin-left:0;display:block;margin-top:4px}}
+.ghb{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:14px;padding:6px 14px;background:var(--card);border-radius:12px;box-shadow:inset 0 0 0 1px var(--line)}.ghb a{color:var(--g);font-weight:600;min-height:44px;display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:3px}.lb{font:500 12px/1 var(--mono,ui-monospace,monospace);background:#e9eeea;color:var(--g);padding:6px 9px;border-radius:999px}
 </style></head><body>
 <nav aria-label="主選單"></nav>
 <main>
@@ -229,7 +238,7 @@ nav.fs button{flex:none;display:flex;gap:6px;align-items:center;min-height:44px;
 <section class="card"><h2>沒有專案在用</h2><p class="big" id="un"></p><div id="ul"></div><button class="pill" style="margin-top:14px;width:100%">逐個檢查：留、併、刪</button></section></div></div>
 <div data-v="home"><div class="top"><h1 id="hh"></h1><p class="mut s">示意資料</p></div><div id="hl"></div><section class="idle"><h2>現在沒有票</h2><div class="opt" id="hi"></div></section></div>
 <div class="fx" data-v="work" hidden><header class="fh"><button class="pill" data-home>總覽</button><h1 id="pj"></h1><div id="dm"></div></header>
-<nav class="fs" id="fs" aria-label="流程"></nav><div id="pg"></div><form class="say sy" id="say"><textarea id="msg" aria-label="輸入"></textarea><button class="go">送出</button></form></div>
+<nav class="fs" id="fs" aria-label="流程"></nav><div id="pg"></div><p class="s mut" id="src" style="margin-top:14px"></p><form class="say sy" id="say"><textarea id="msg" aria-label="輸入"></textarea><button class="go">送出</button></form></div>
 <div data-v="progress" hidden>
  <div class="top"><h1>今天上線 26 張，<em>還有 9 張沒做完</em></h1><p class="mut s">示意資料</p></div>
  <div class="grid wide"><section class="card"><h2>每天上線</h2><div style="height:22px"></div><div class="cols" id="cols"></div><div class="cx"><span>12/12</span><span>12/19</span><span>今天</span></div></section>
@@ -259,61 +268,73 @@ const S={'PTI-ARES':{'PTI-812':['qa',0,'查 4 分',1],'PTI-815':['dev',0,'做 12
 const BASE={'ERP-3918':['own',0,'等你看設計圖',0,1],'ERP-3926':['q',1,'',1],'ERP-3921':['live',0,'v1.41，14:20 結案']};
 const STEP=[
 ['你講需求，中書省拆成三張卡',{'ERP-3930':['zs',0,'剛擬好'],'ERP-3931':['zs',0,'剛擬好'],'ERP-3932':['zs',0,'剛擬好'],'ERP-3925':['dev',1,'做 6 分',1]}],
-['門下省開三個 session，一人審一張',{'ERP-3930':['mx',0,'審卡中'],'ERP-3931':['mx',1,'審卡中'],'ERP-3932':['mx',2,'審卡中'],'ERP-3925':['dev',1,'做 7 分',1]}],
-['審過的到尚書省，等分派',{'ERP-3930':['ss',0,'派給第一組'],'ERP-3931':['ss',1,'派給第二組'],'ERP-3932':['mx',2,'審卡中'],'ERP-3925':['dev',1,'做 8 分',1]}],
-['分派到組：太守做一張，其他排隊',{'ERP-3930':['dev',0,'做 2 分',1],'ERP-3932':['q',0,'',1],'ERP-3931':['q',1,'',1],'ERP-3925':['dev',1,'做 10 分',1]}],
-['太守做完交給刺史，馬上開新 session 做下一張',{'ERP-3930':['qa',0,'查 3 分',1],'ERP-3932':['dev',0,'做 3 分',1],'ERP-3931':['dev',1,'做 4 分',1],'ERP-3925':['qa',1,'查 2 分',1]}],
-['刺史發現問題，退回，決定給誰修',{'ERP-3930':['back',0,'直式紙張還是兩頁',1],'ERP-3932':['dev',0,'做 9 分',1],'ERP-3931':['dev',1,'做 10 分',1],'ERP-3925':['dep',1,'驗收 3/5']}],
+['門下省三個給事中，一人審一張',{'ERP-3930':['mx',0,'審卡中'],'ERP-3931':['mx',1,'審卡中'],'ERP-3932':['mx',2,'審卡中'],'ERP-3925':['dev',1,'做 7 分',1]}],
+['審過的到尚書省，等分派',{'ERP-3930':['ss',0,'派給第一州'],'ERP-3931':['ss',1,'派給第二州'],'ERP-3932':['mx',2,'審卡中'],'ERP-3925':['dev',1,'做 8 分',1]}],
+['分派到州：刺史做一張，其他排隊',{'ERP-3930':['dev',0,'做 2 分',1],'ERP-3932':['q',0,'',1],'ERP-3931':['q',1,'',1],'ERP-3925':['dev',1,'做 10 分',1]}],
+['刺史做完交給監察御史，開新 session 做下一張',{'ERP-3930':['qa',0,'查 3 分',1],'ERP-3932':['dev',0,'做 3 分',1],'ERP-3931':['dev',1,'做 4 分',1],'ERP-3925':['qa',1,'查 2 分',1]}],
+['監察御史發現問題，退回，決定給誰修',{'ERP-3930':['back',0,'直式紙張還是兩頁',1],'ERP-3932':['dev',0,'做 9 分',1],'ERP-3931':['dev',1,'做 10 分',1],'ERP-3925':['dep',1,'驗收 3/5']}],
 ['退回的卡插到佇列最前面，修第 2 輪',{'ERP-3930':['dev',0,'做 4 分',2],'ERP-3932':['qa',0,'查 5 分',1],'ERP-3931':['qa',1,'查 6 分',1],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
-['刺史通過就回中央合併，再送御史台',{'ERP-3930':['qa',0,'查 2 分',2],'ERP-3932':['dep',0,'合併中'],'ERP-3931':['dep',1,'驗收 4/5'],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
-['小修自己先上，其他的等今晚一批',{'ERP-3930':['dep',2,'v1.45，今晚 02:00'],'ERP-3932':['dep',2,'v1.44，今晚 02:00'],'ERP-3931':['live',0,'v1.43，17:05 結案'],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
-['上線確認正常，卡片結案，session 清空',{'ERP-3930':['live',0,'v1.45，02:14 結案'],'ERP-3932':['live',0,'v1.44，02:14 結案'],'ERP-3931':['live',0,'v1.43，17:05 結案'],'ERP-3925':['live',0,'v1.42，02:14 結案']}]];
-const NM={zs:'中書省',mx:'門下省',ss:'尚書省',q:'排隊',dev:'太守',qa:'刺史',back:'退回',dep:'部署',live:'結案',own:'等你'},CN='一二三四五六',DS=['合併','驗收','發版'];
-let cur='ChimesERP',step=5,pg='all',team=0,tk=null,no=3940;const moved={},extra={},Z={};
+['監察御史放行，都省合併，侍御史查整個系統',{'ERP-3930':['qa',0,'查 2 分',2],'ERP-3932':['dep',0,'合併中'],'ERP-3931':['dep',1,'驗收 4/5'],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
+['急的先上，排在它前面的版本一起上',{'ERP-3930':['dep',2,'v1.45，今晚 02:00'],'ERP-3932':['dep',2,'v1.44，今晚 02:00'],'ERP-3931':['live',0,'v1.43，17:05 結案'],'ERP-3925':['live',0,'v1.42，17:05 結案']}],
+['上線確認正常，卡片結案，session 清空',{'ERP-3930':['live',0,'v1.45，02:14 結案'],'ERP-3932':['live',0,'v1.44，02:14 結案'],'ERP-3931':['live',0,'v1.43，17:05 結案'],'ERP-3925':['live',0,'v1.42，17:05 結案']}]];
+const NM={zs:'中書省',mx:'門下省',ss:'尚書省',q:'排隊',dev:'刺史',qa:'監察御史',back:'退回',dep:'部署',live:'結案',own:'等你'},CN='一二三四五六',DS=['合併','驗收','發版'];
+let cur='ChimesERP',step=5,pg='all',sub={ss:'lo',ys:'lo'},tk=null,no=3940;const moved={},extra={},Z={};
 const st=p=>p==='ChimesERP'?{...BASE,...STEP[step][1],...moved,...extra[p]}:{...S[p],...extra[p]};
 const at=(k,t,p=cur)=>Object.entries(st(p)).filter(([,v])=>v[0]===k&&(t==null||v[1]===t)),mine=id=>(PLAN[cur]||[,[]])[1].includes(id);
 const nm={[O]:'C',[X]:'X',[G4]:'G'};
-const place=v=>v[0]==='dep'?['中央合併','御史台','中央發版'][v[1]]:['q','dev','qa','back'].includes(v[0])?`第${CN[v[1]]}組${NM[v[0]]}`:NM[v[0]];
 const kc=(id,v,sub)=>`<button class="kc ${v[4]?'wait':''} ${mine(id)?'pl':''}" data-tk="${id}" ${tk===id?'aria-current="true"':''}><span class="s id">${id}${v[3]>1?`<em>第 ${v[3]} 輪</em>`:''}</span><b>${esc(TT[id])}</b>${(sub??v[2])?`<span class="s ${v[4]?'wt':'mut'}">${sub??v[2]}</span>`:''}</button>`;
 const none=t=>`<p class="mut no">${t}</p>`,own=p=>Object.entries(st(p)).filter(([,v])=>v[4]);
 /* each project uses the same pages: all cards, then one page for each station */
-const PG=[['all','每張卡在哪',null],['zs','中書省',['zs','own']],['mx','門下省',['mx']],['lo','尚書・地方',['ss','q','dev','qa','back']],['ce','尚書・中央',['dep']],['ys','御史台',['dep']]],inP=(k,s,v)=>s.includes(v[0])&&(v[0]!=='dep'||(v[1]===1)===(k==='ys'));
-/* columns of the board, in the order of the way */
-const COL=[['中書省',v=>['zs','own'].includes(v[0])],['門下省',v=>v[0]==='mx'],['尚書・地方',v=>['ss','q','dev','qa','back'].includes(v[0])],['中央合併',v=>v[0]==='dep'&&v[1]===0],['御史台',v=>v[0]==='dep'&&v[1]===1],['中央發版',v=>v[0]==='dep'&&v[1]===2]];
-const say1=v=>v[0]==='q'?`第${CN[v[1]]}組排隊`:v[0]==='back'?'退回，選誰修':v[0]==='dep'?v[1]===0?'合併中':v[1]===1?v[2]:v[2]:['dev','qa'].includes(v[0])?`第${CN[v[1]]}組${NM[v[0]]}，${v[2]}`:v[2];
-function pAll(){const all=Object.entries(st(cur)).filter(([,v])=>v[0]!=='live'),d=at('live').length;
- return all.length?`<div class="kb">${COL.map(([n,t])=>{const l=all.filter(([,v])=>t(v)).sort((a,b)=>(b[1][4]||0)-(a[1][4]||0));return `<section class="kl ${l.length?'':'e'}"><h2>${n}<span class="mut">${l.length||''}</span></h2>${l.map(([id,v])=>kc(id,v,say1(v))).join('')}</section>`}).join('')}</div>`+(d?`<p class="mut" style="margin-top:14px">今天結案 ${d} 張</p>`:''):none('現在沒有卡。在下面說一句，中書省就會開始擬。')}
+const PG=[['all','每張卡在哪'],['zs','中書省'],['mx','門下省'],['ss','尚書省'],['ys','御史臺']];
+/* station -> [office, local or central] ; 尚書省 does the work, 御史臺 checks it */
+const spot=v=>v[0]==='dep'?(v[1]===1?['ys','ce']:['ss','ce']):{zs:['zs'],own:['zs'],mx:['mx'],ss:['ss','lo'],q:['ss','lo'],dev:['ss','lo'],qa:['ys','lo'],back:['ys','lo'],live:['']}[v[0]];
+const inO=(o,s)=>v=>{const x=spot(v);return x[0]===o&&(!s||x[1]===s)};
+const SUB={ss:[['lo','地方','刺史做票'],['ce','中央','都省合併、上線']],ys:[['lo','地方','監察御史查票'],['ce','中央','侍御史查整個系統']]};
+const say1=v=>v[0]==='q'?`第${CN[v[1]]}州排隊`:v[0]==='back'?'退回，選誰修':v[0]==='dep'?['合併中',v[2],v[2]][v[1]]:['dev','qa'].includes(v[0])?`第${CN[v[1]]}州，${v[2]}`:v[2];
+function pAll(){const all=Object.entries(st(cur)).filter(([,v])=>v[0]!=='live'),d=at('live').length;if(!all.length)return none('現在沒有卡。在下面說一句，中書省就會開始擬。');
+ const cs=t=>all.filter(([,v])=>t(v)).sort((a,b)=>(b[1][4]||0)-(a[1][4]||0)).map(([id,v])=>kc(id,v,say1(v))).join('');
+ return `<div class="kb">${PG.slice(1).map(([o,n])=>`<section class="kl ${SUB[o]?'tw':''}"><h2>${n}</h2>${(SUB[o]||[['','','']]).map(([s,l,w])=>`<div class="kd">${l?`<h3><b>${l}</b>${w}</h3>`:''}${cs(inO(o,s))}</div>`).join('')}</section>`).join('')}</div>`+(d?`<p class="mut" style="margin-top:14px">今天結案 ${d} 張</p>`:'')}
 /* a card is at one station only: 中書省 shows a card until it is sent on */
 const bub=l=>l.map(m=>{if(m[0]==='me')return `<p class="me">${esc(m[1])}</p>`;const c=m[2]||[],here=c.filter(id=>(st(cur)[id]||[])[0]==='zs'),gone=c.filter(id=>!here.includes(id));return `<div class="ai"><p>${esc(m[1])}${gone.length?`<br><span class="mut">已送出：${gone.join('、')}</span>`:''}</p>${here.map(id=>kc(id,st(cur)[id])).join('')}</div>`}).join('');
 function pZs(){const c=at('own').concat(at('zs').filter(([id])=>!mine(id)));return (c.length?`<h2>等你決定</h2><div class="g3x">${c.map(([id,v])=>kc(id,v)).join('')}</div>`:'')+`<div class="talkx">${bub(H[cur]||[])||none('說 bug 或需求，我拆成卡')}</div>`}
 const Q5=['是你要的嗎','有沒有重複','做完能檢查嗎','只講一件事嗎','寫明誰能看、動到什麼資料'];
-function pMx(){const m=at('mx');return `<div class="g3x">${[0,1,2].map(i=>{const c=m.find(([,v])=>v[1]===i);return `<section class="bx"><h2>審卡 session ${i+1}</h2>${c?kc(c[0],c[1])+`<ul class="q5">${Q5.map((q,k)=>`<li class="${k<=i+1?'y':''}">${q}</li>`).join('')}</ul>`:none('空，等下一張')}</section>`}).join('')}</div>`}
+function pMx(){const m=at('mx');return `<div class="g3x">${[0,1,2].map(i=>{const c=m.find(([,v])=>v[1]===i);return `<section class="bx"><h2>給事中 ${i+1}</h2>${c?kc(c[0],c[1])+`<ul class="q5">${Q5.map((q,k)=>`<li class="${k<=i+1?'y':''}">${q}</li>`).join('')}</ul>`:none('空，等下一張')}</section>`}).join('')}</div>`}
 const per=(w,role)=>`<div class="ph"><span class="f ${nm[w[1]]}">${nm[w[1]]}</span><b>${role}</b><span class="s mut">${w[1]}</span></div>`;
 const mem=(w,m,next)=>`<div class="mem"><span class="s mut">session ${w[2]}</span><i style="--v:${m}%"></i><span class="s mut">記憶 ${m}%</span></div><p class="s mut">${next}</p>`;
-function pLo(){const t=T[cur]||[];if(!t.length)return none('這個專案還沒有組');team=Math.min(team,t.length-1);const i=team,g=t[i],ss=at('ss'),d=at('dev',i),q=at('q',i),a=at('qa',i),b=at('back',i);
- return (ss.length?`<h2>等分派</h2><div class="g3x" style="margin-bottom:20px">${ss.map(([id,v])=>kc(id,v)).join('')}</div>`:'')+(t.length>1?`<div class="sgx" role="group" aria-label="哪一組">${t.map((_,k)=>`<button data-team="${k}" aria-pressed="${k===i}">第${CN[k]}組${at('back',k).length?'<span class="s">　有退回</span>':''}</button>`).join('')}</div>`:'')
- +`<div class="g2x"><section class="bx">${per(g[0],'太守')}<h2>正在做</h2>${d.length?kc(d[0][0],d[0][1])+mem(g[0],64,q.length?`做完這張，開新 session 做 ${q[0][0]}`:'做完這張就清空'):none('空著')}<h2>排隊</h2>${q.length?q.map(([id,v])=>kc(id,v,v[3]>1?'接回原本的 session':'開新 session')).join(''):none('沒有')}</section>
- <section class="bx">${per(g[1],'刺史')}<h2>正在檢查</h2>${a.length?kc(a[0][0],a[0][1])+mem(g[1],38,'查完就清空'):none('空著')}<h2>退回，給誰修</h2>${b.length?b.map(([id,v])=>kc(id,v)+`<div class="gv"><button data-give="${id}" data-t="${i}"><b>給本組</b><span class="s">${g[0][1]}</span></button>${t.length>1?`<button data-give="${id}" data-t="${1-i}"><b>換模型</b><span class="s">${t[1-i][0][1]}</span></button>`:''}</div>`).join(''):none('沒有')}</section></div><p class="mut" style="margin-top:12px">分支 team-${i+1}，太守和刺史看同一條</p>`}
-function pCe(){const d=at('dep');return `<div class="g3x">${[['合併',d.filter(([,v])=>v[1]===0),'一次一張，合併完送御史台'],['發版',d.filter(([,v])=>v[1]===2),'御史台放行才進來'],['上線，結案',at('live'),'每晚一批，小修單獨上']].map(([h,l,s])=>`<section class="bx"><h2>${h}</h2><p class="s mut">${s}</p>${l.map(([id,v])=>kc(id,v)).join('')||none('沒有')}</section>`).join('')}</div>`}
+const sw=o=>`<div class="sgx" role="group" aria-label="地方或中央">${SUB[o].map(([s,l,w])=>`<button data-sub="${s}" aria-pressed="${sub[o]===s}">${l}<span class="s">　${w}</span></button>`).join('')}</div>`;
+const each=fn=>{const t=T[cur]||[];return t.length?`<div class="${t.length>1?'g2x':'g1x'}">${t.map((g,i)=>`<section class="bx"><div class="tmh"><h2>第${CN[i]}州</h2><span class="s mut">分支 team-${i+1}</span></div>${fn(g,i,t)}</section>`).join('')}</div>`:none('這個專案還沒有州')};
+function pSs(){if(sub.ss==='ce'){const d=at('dep');return sw('ss')+`<div class="g3x">${[['合併',d.filter(([,v])=>v[1]===0),'監察御史放行的票，一次合一張'],['發版',d.filter(([,v])=>v[1]===2),'御史臺放行才進來'],['上線，結案',at('live'),'每晚一批，急的可先上']].map(([h,l,s])=>`<section class="bx"><h2>${h}</h2><p class="s mut">${s}</p>${l.map(([id,v])=>kc(id,v)).join('')||none('沒有')}</section>`).join('')}</div>`}
+ const ss=at('ss');return sw('ss')+(ss.length?`<h2 style="margin-bottom:8px">等分派</h2><div class="g3x" style="margin-bottom:20px">${ss.map(([id,v])=>kc(id,v)).join('')}</div>`:'')+each((g,i)=>{const d=at('dev',i),q=at('q',i);return `${per(g[0],'刺史')}<h2>正在做</h2>${d.length?kc(d[0][0],d[0][1])+mem(g[0],64,q.length?`做完這張，開新 session 做 ${q[0][0]}`:'做完這張就清空'):none('空著')}<h2>排隊</h2>${q.length?q.map(([id,v])=>kc(id,v,v[3]>1?'接回原本的 session':'開新 session')).join(''):none('沒有')}`})}
 const BIG=['照票上的條件驗收','舊功能沒壞','誰能看、誰能改沒變','資料寫對地方','上線前後一樣快'];
-function pYs(){const d=at('dep').filter(([,v])=>v[1]===1),n=d.length?+(/\d/.exec(d[0][1][2])||[0])[0]:0;return `<div class="g2x"><section class="bx">${per(['',O],'御史台')}<h2>正在查</h2>${d.map(([id,v])=>kc(id,v)).join('')||none('沒有合併好的卡要查')}<p class="s mut">不過就退回地方，不自己改</p></section><section class="bx"><h2>整套查五件事</h2><ul class="q5">${BIG.map((q,i)=>`<li class="${i<n?'y':''}">${q}</li>`).join('')}</ul></section></div>`}
-function draw(){const V=Object.values(st(cur));$('pj').textContent=cur;
- $('dm').innerHTML=cur==='ChimesERP'?`<button data-s="-1" aria-label="上一步" ${step?'':'disabled'}>‹</button><span class="s mut" title="${STEP[step][0]}">示範 ${step+1}/${STEP.length}</span><button data-s="1" aria-label="下一步" ${step<STEP.length-1?'':'disabled'}>›</button>`:'<span class="s mut">示意資料</span>';
- $('fs').innerHTML=PG.map(([k,n,s])=>{const c=s?V.filter(v=>inP(k,s,v)).length:0;return `<button data-pg="${k}" aria-pressed="${pg===k}">${n}${c?`<span class="ct ${V.some(v=>v[4]&&inP(k,s,v))?'w':''}">${c}</span>`:''}</button>`}).join('');
- $('pg').innerHTML=({all:pAll,zs:pZs,mx:pMx,lo:pLo,ce:pCe,ys:pYs}[pg])()+(Z[cur+pg]?`<div class="talkx">${bub(Z[cur+pg])}</div>`:'');
- $('msg').placeholder=tk?`補充 ${tk}，或問做它的人`:{all:'說 bug 或需求',zs:'說 bug 或需求',mx:'問門下省',lo:'跟尚書・地方說',ce:'跟尚書・中央說',ys:'問御史台查到什麼'}[pg]}
-document.querySelector('.fx').onclick=e=>{const b=e.target.closest('button');if(!b||b.closest('form'))return;const d=b.dataset;
+function pYs(){if(sub.ys==='ce'){const d=at('dep').filter(([,v])=>v[1]===1),n=d.length?+(/\d/.exec(d[0][1][2])||[0])[0]:0;return sw('ys')+`<div class="g2x"><section class="bx">${per(['',O],'侍御史')}<h2>剛合併，正在查</h2>${d.map(([id,v])=>kc(id,v)).join('')||none('沒有剛合併的票')}<p class="s mut">不過就退回地方，不自己改</p></section><section class="bx"><h2>整個系統查五件事</h2><ul class="q5">${BIG.map((q,i)=>`<li class="${i<n?'y':''}">${q}</li>`).join('')}</ul></section></div>`}
+ return sw('ys')+each((g,i,t)=>{const a=at('qa',i),b=at('back',i);return `${per(g[1],'監察御史')}<h2>正在查</h2>${a.length?kc(a[0][0],a[0][1])+mem(g[1],38,'查完就清空'):none('空著')}<h2>退回，給誰修</h2>${b.length?b.map(([id,v])=>kc(id,v)+`<div class="gv"><button data-give="${id}" data-t="${i}"><b>給本州</b><span class="s">${g[0][1]}</span></button>${t.length>1?`<button data-give="${id}" data-t="${1-i}"><b>換模型</b><span class="s">${t[1-i][0][1]}</span></button>`:''}</div>`).join(''):none('沒有')}`})}
+/* versions: the live one, the newest on main, and the cards of each version */
+const VB={ChimesERP:['v1.41','v1.41'],'PTI-ARES':['v3.12','v3.13'],'Yellow-Chick':['v2.8','v2.8'],rivendell:['v0.20','v0.20']};
+const vn=v=>(/v[\d.]+/.exec(v[2])||[''])[0],vk=x=>+x.split('.')[1];
+function vers(n){const m={};for(const [id,v] of Object.entries(st(n))){const x=vn(v);if(x)(m[x]||=[]).push([id,v])}const b=VB[n]||['v1.0','v1.0'];
+ for(const x of b)m[x]||=[];const k=Object.keys(m).sort((a,c)=>vk(c)-vk(a)),live=k.find(x=>x===b[0]||m[x].some(([,v])=>v[0]==='live'));return {m,k,live,main:k[0]}}
+function pVer(){const r=vers(cur);return `<div class="vl">${r.k.map(x=>{const c=r.m[x],on=vk(x)<=vk(r.live);return `<section class="bx vr"><div><b class="vno">${x}</b><p class="s ${x===r.live?'von':'mut'}">${x===r.live?'線上現在這版':on?'已上線':'等上線'}</p></div><div class="g2x">${c.map(([id,v])=>kc(id,v,v[2].split('，')[1])).join('')||'<span class="mut s">示意資料，沒有列出卡片</span>'}</div></section>`}).join('')}</div>`}
+/* GitHub holds the ticket; this page only reads it and writes to it */
+const LB=v=>v[0]==='dep'?['status:merge','status:review','status:release'][v[1]]:{zs:'gate:returned',own:'owner:decide',mx:'gate:waiting',ss:'gate:passed',q:'status:queued',dev:'status:in-progress',qa:'status:qa',back:'status:returned',live:'closed'}[v[0]];
+function gh(){if(!tk||pg==='all'||!st(cur)[tk])return '';const v=st(cur)[tk],n=tk.split('-')[1],pr=['qa','back','dep','live'].includes(v[0]),tm=['q','dev','qa','back'].includes(v[0]);
+ return `<div class="ghb"><b>${tk}</b><a href="#work" data-gh>Issue #${n}</a>${pr?`<a href="#work" data-gh>PR #${+n+60}</a>`:''}${v[0]==='dep'&&v[1]===2||v[0]==='live'?`<a href="#work" data-gh>Release ${vn(v)}</a>`:''}<span class="lb">${LB(v)}</span>${tm?`<span class="lb">team:${v[1]+1}</span>`:''}<span class="s mut">點開是 GitHub 原頁</span></div>`}
+function draw(){const V=Object.values(st(cur));{const r=vers(cur),w=vk(r.main)-vk(r.live);$('pj').innerHTML=`${cur}<button class="vb" data-ver aria-pressed="${pg==='ver'}"><b>${r.live}</b> 線上${w?`<span class="mut">，${w} 版等上線</span>`:''}</button>`}
+ $('dm').innerHTML=cur==='ChimesERP'?`<button data-s="-1" aria-label="上一步" ${step?'':'disabled'}>‹</button><span class="s mut" title="${STEP[step][0]}">示範 ${step+1}/${STEP.length}</span><button data-s="1" aria-label="下一步" ${step<STEP.length-1?'':'disabled'}>›</button>`:'<span class="s mut">示意資料</span>';$('src').textContent='票務資料直接讀 GitHub，12 秒前更新（示意）';
+ $('fs').innerHTML=PG.map(([k,n])=>{const c=V.filter(inO(k)).length;return `<button data-pg="${k}" aria-pressed="${pg===k}">${n}${c?`<span class="ct ${V.some(v=>v[4]&&inO(k)(v))?'w':''}">${c}</span>`:''}</button>`}).join('');
+ $('pg').innerHTML=gh()+({all:pAll,zs:pZs,mx:pMx,ss:pSs,ys:pYs,ver:pVer}[pg])()+(Z[cur+pg]?`<div class="talkx">${bub(Z[cur+pg])}</div>`:'');
+ $('msg').placeholder=tk?`補充 ${tk}，或問做它的人`:{all:'說 bug 或需求',zs:'說 bug 或需求',mx:'問門下省',ss:'跟尚書省說',ys:'問御史臺',ver:'問這一版改了什麼'}[pg]}
+document.querySelector('.fx').onclick=e=>{if(e.target.closest('[data-gh]'))return e.preventDefault();const b=e.target.closest('button');if(!b||b.closest('form'))return;const d=b.dataset;
  if('home' in d)return location.hash='home';
  if(d.s){step+=+d.s;for(const k in moved)delete moved[k];if(tk&&!st(cur)[tk])tk=null}
- else if(d.pg){pg=d.pg;tk=null}else if(d.team)team=+d.team;else if(d.give){moved[d.give]=['q',+d.t,'',2];team=+d.t}else if(d.tk){tk=tk===d.tk&&pg!=='all'?null:d.tk;const v=st(cur)[d.tk];if(tk&&pg==='all'){pg=(PG.slice(1).find(x=>inP(x[0],x[2],v))||PG[0])[0];if(pg==='lo'&&v[0]!=='ss')team=v[1]}}else return;draw();if(!d.s)scrollTo(0,0)};
-function say(v){if(tk){(Z[cur+pg]||=[]).push(['me',`${tk}：${v}`],['ai','寫進這張卡了。（示意）']);return draw()}if(pg!=='zs'&&pg!=='all'){(Z[cur+pg]||=[]).push(['me',v],['ai','收到。（示意）']);return draw()}
+ else if('ver' in d){pg=pg==='ver'?'all':'ver';tk=null}else if(d.pg){pg=d.pg;tk=null}else if(d.sub)sub[pg]=d.sub;else if(d.give){moved[d.give]=['q',+d.t,'',2];pg='ss';sub.ss='lo';tk=d.give}else if(d.tk){tk=tk===d.tk&&pg!=='all'&&pg!=='ver'?null:d.tk;const v=st(cur)[d.tk];if(tk&&(pg==='all'||pg==='ver')){const x=spot(v);pg=x[0]||'ss';if(x[1])sub[pg]=x[1]}}else return;draw();if(!d.s)scrollTo(0,0)};
+function say(v){if(tk){(Z[cur+pg]||=[]).push(['me',`${tk}：${v}`],['ai','已留言到 GitHub 的這張 issue。（示意）']);return draw()}if(pg!=='zs'&&pg!=='all'){(Z[cur+pg]||=[]).push(['me',v],['ai','收到。（示意）']);return draw()}
  const h=H[cur]||=[];h.push(['me',v]);pg='zs';
  if(/[?？]|嗎|為什麼|怎麼/.test(v))h.push(['ai','我查一下程式和資料再回答你。（示意）']);
- else{const l=v.split(/[。；;\n]/).map(x=>x.trim()).filter(Boolean),pre={ChimesERP:'ERP-','PTI-ARES':'PTI-','Yellow-Chick':'YC-',rivendell:'RIV-'}[cur]||'T-',ids=l.map((x,i)=>{const id=pre+no++;TT[id]=x.slice(0,18);(extra[cur]||={})[id]=['mx',i%3,'審卡中'];return id});h.push(['ai',`拆成 ${ids.length} 張卡。`,ids])}draw();scrollTo(0,1e6)}
+ else{const l=v.split(/[。；;\n]/).map(x=>x.trim()).filter(Boolean),pre={ChimesERP:'ERP-','PTI-ARES':'PTI-','Yellow-Chick':'YC-',rivendell:'RIV-'}[cur]||'T-',ids=l.map((x,i)=>{const id=pre+no++;TT[id]=x.slice(0,18);(extra[cur]||={})[id]=['mx',i%3,'審卡中'];return id});h.push(['ai',`拆成 ${ids.length} 張卡，已在 GitHub 開 issue。`,ids])}draw();scrollTo(0,1e6)}
 const H={ChimesERP:[['me','報價單印出來變兩頁。請假送出後主管沒收到通知。匯出的 Excel 少了部門。'],['ai','這是三件事，我拆成三張卡。',['ERP-3930','ERP-3931','ERP-3932']]]};
 
 /* skills: station of the loop -> skills -> use in each project (2 often, 1 used, 0 installed) */
-const SK=[['擬卡',[['requirement','寫需求',[2,1,1,1]],['spine-roadmap','開卡規矩',[2,2,1,2]]]],['審卡',[['dev-size-gate','卡太大就拆',[1,0,0,1]]]],['太守開發',[['agent-code-dispatch','派工給組員',[2,2,1,2]],['db-migration','改資料表',[2,1,1,0]],['mockup','先畫圖',[1,0,1,2]]]],['刺史檢查',[['qa-dataflow','查資料流',[2,1,0,0]],['qa-testing','測畫面',[1,1,1,0]]]],['部署',[['spine-versioning','出版本',[2,2,1,2]],['dev-deploy-gate','上線前檢查',[2,0,0,0]]]]];
+const SK=[['擬卡',[['requirement','寫需求',[2,1,1,1]],['spine-roadmap','開卡規矩',[2,2,1,2]]]],['審卡',[['dev-size-gate','卡太大就拆',[1,0,0,1]]]],['刺史開發',[['agent-code-dispatch','派工給組員',[2,2,1,2]],['db-migration','改資料表',[2,1,1,0]],['mockup','先畫圖',[1,0,1,2]]]],['監察御史檢查',[['qa-dataflow','查資料流',[2,1,0,0]],['qa-testing','測畫面',[1,1,1,0]]]],['部署',[['spine-versioning','出版本',[2,2,1,2]],['dev-deploy-gate','上線前檢查',[2,0,0,0]]]]];
 const UNUSED=[["backend", 29], ["workflow", 17], ["docs", 14], ["platform", 12], ["sales", 7], ["quality", 6], ["其他", 36]];
 $('sk').innerHTML='<span></span>'+['ERP','PTI','YC','RIV'].map(x=>`<b class="s">${x}</b>`).join('')+SK.map(([g,l])=>`<h2>${g}</h2>`+l.map(s=>`<span class="skn"><b>${s[1]}</b><span class="s mut">${s[0]}</span></span>${s[2].map((v,i)=>`<i class="u${v}" role="img" aria-label="${['有裝，沒用','用過','常用'][v]}" data-tip="${['ChimesERP','PTI-ARES','Yellow-Chick','rivendell'][i]}：${['有裝，沒用','用過','常用'][v]}"></i>`).join('')}`).join('')).join('');
 $('un').innerHTML=`${UNUSED.reduce((s,x)=>s+x[1],0)}<span class="s mut"> 個</span>`;
@@ -321,9 +342,9 @@ $('ul').innerHTML=UNUSED.map(x=>`<div class="ub"><span>${x[0]}</span><i style="-
 /* overview: one row for each project, the cards of each project in the columns of the board */
 function home(){const a=P.map(p=>({n:p[0],done:p[1],c:Object.entries(st(p[0])).filter(([,v])=>v[0]!=='live'),o:own(p[0])})),on=a.filter(p=>p.c.length).sort((x,y)=>y.o.length-x.o.length||y.c.length-x.c.length),all=on.reduce((s,p)=>s+p.o.length,0),mx=Math.max(...a.map(p=>p.done),1);
  $('hh').innerHTML=`${on.length} 個專案在跑，${all?`<em>${all} 件等你</em>`:'沒有事等你'}`;
- $('hl').innerHTML=on.map(p=>`<button class="pr ${p.o.length?'wait':''}" data-in="${p.n}"><span class="pn1"><b>${p.n}</b>${p.o.length?`<span class="wt">${p.o[0][0]} ${p.o[0][1][2]}</span>`:'<span class="mut">正常</span>'}</span><span class="kbs">${COL.map(([n,t])=>{const c=p.c.filter(([,v])=>t(v));return `<span class="ks ${c.length?'':'e'}"><span class="s mut">${n}</span>${c.map(([id,v])=>`<span class="kx ${v[4]?'w':''}" title="${esc(TT[id])}">${id}</span>`).join('')}</span>`}).join('')}</span><span class="nd1"><b>${p.done}</b><span class="s mut">今天上線</span><i style="--v:${p.done/mx*100}%"></i></span></button>`).join('');
+ $('hl').innerHTML=on.map(p=>`<button class="pr ${p.o.length?'wait':''}" data-in="${p.n}"><span class="pn1"><b>${p.n}<span class="s mut vh">${vers(p.n).live}</span></b>${p.o.length?`<span class="wt">${p.o[0][0]} ${p.o[0][1][2]}</span>`:'<span class="mut">正常</span>'}</span><span class="kbs">${PG.slice(1).map(([o,n])=>{const c=p.c.filter(([,v])=>inO(o)(v));return `<span class="ks ${c.length?'':'e'}"><span class="s mut">${n}</span>${c.map(([id,v])=>`<span class="kx ${v[4]?'w':''}" title="${esc(TT[id])}">${id}</span>`).join('')}</span>`}).join('')}</span><span class="nd1"><b>${p.done}</b><span class="s mut">今天上線</span><i style="--v:${p.done/mx*100}%"></i></span></button>`).join('');
  $('hi').innerHTML=a.filter(p=>!p.c.length).map(p=>`<button class="pill" data-in="${p.n}">${p.n}${p.done?`<span class="mut s">　上線 ${p.done}</span>`:''}</button>`).join('')}
-document.querySelector('[data-v=home]').onclick=e=>{const b=e.target.closest('[data-in]');if(!b)return;cur=b.dataset.in;pg='all';team=0;tk=null;draw();location.hash='work'};
+document.querySelector('[data-v=home]').onclick=e=>{const b=e.target.closest('[data-in]');if(!b)return;cur=b.dataset.in;pg='all';sub={ss:'lo',ys:'lo'};tk=null;draw();location.hash='work'};
 
 $('say').onsubmit=e=>{e.preventDefault();const v=$('msg').value.trim();if(v){$('msg').value='';say(v)}};
 $('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('say').requestSubmit()}};

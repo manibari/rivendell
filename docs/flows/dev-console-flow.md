@@ -6,7 +6,7 @@ Mockup: `apps/dashboard-web/mockups/dev-console/console.html`. Design: `docs/des
 ## The first page
 
 The owner opens the console on the overview: one row for each project. A click on a row opens the stations and the chat
-of that project. A card stands at the station where it is now: 中書省, 門下省, 尚書省, 太守, 刺史, 部署.
+of that project. A card stands at the station where it is now: 中書省, 門下省, 尚書省 (地方, 中央), 御史臺 (地方, 中央). GitHub holds the station.
 
 ## Main path
 

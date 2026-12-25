@@ -81,51 +81,106 @@ Two returns of one ticket: the drafter asks the owner.
 Chat messages never go to GitHub by themselves. rivendell is a public repo: the drafter puts no customer name,
 key or amount of a customer in a ticket, and `scripts/tickets.py` checks the draft before the create.
 
+## Names
+
+Owner 2026-12-26: 「我的用詞朝代錯亂，請用隋唐標準」. The screen uses the names of Sui and Tang. The quotes of the owner in this
+file keep the words that they used: their 太守 is 刺史 here, and their 刺史 is 監察御史 here.
+
+| Office | Part | Person | Work |
+|---|---|---|---|
+| 中書省 | - | 中書舍人 | Talks with the owner, writes the cards |
+| 門下省 | - | 給事中 | Is the card itself reasonable? Sends it back or lets it go |
+| 尚書省 | 地方: 州 (one team) | 刺史 | Does the card |
+| 尚書省 | 中央: 都省 | - (program) | Merges the cards that come back, releases, deploys |
+| 御史臺 | 地方 | 監察御史 | QA of one card, one for each 州 |
+| 御史臺 | 中央 | 侍御史 | QA of the whole system after each merge |
+
+Owner: 「尚書下掌管地方與中央」「御史台有地方跟中央」. 御史臺 is not part of 尚書省, so nobody checks their own work.
+
+## GitHub is the truth
+
+Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你的票務的真實資訊」.
+
+- The console has no ticket table of its own. It reads GitHub and writes to GitHub. The short cache (45 s) is not a source.
+- A button or a program changes GitHub first. The screen changes only after GitHub accepted the change.
+- When GitHub cannot be read, the page says so and shows the time of the last read. It does not show "0 cards".
+- A change that a person makes on GitHub itself shows on the next read. There is no second place to repair.
+- Each card links to its issue, pull request and release.
+
+| Fact | Where it is on GitHub |
+|---|---|
+| Card, text, acceptance list | Issue |
+| Station | One label (table below); live = the issue is closed |
+| Team (州) | Label `team:1`, `team:2` |
+| Order in the queue | Label `priority:*`, then the issue number; a returned card goes first |
+| Result of 門下省, 監察御史, 侍御史; the reason of a return; the round | Comment on the issue with the model that wrote it |
+| Code and its review | Pull request, `refs #N` |
+| Waits for the owner | Label `owner:decide` |
+| Version and its cards | Release and tag; the notes list the issues |
+
+Only this is not on GitHub, because it is the state of a program on this Mac: session, minutes, memory, stalled or not.
+
+| Station | Label |
+|---|---|
+| 中書省 | `gate:returned` or `owner:decide` with no `status:*` |
+| 門下省 | no label yet |
+| 尚書省 地方: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
+| 御史臺 地方: in check, returned | `status:qa`, `status:returned` |
+| 尚書省 中央: merge | `status:merge` |
+| 御史臺 中央 | `status:review` (it exists and means "waits for acceptance") |
+| 尚書省 中央: release | `status:release` |
+
+A card has at most one `status:*` label. `sk loop check` reports a card with two.
+
 ## The way of a card and its checks
 
 Owner 2026-12-25 and 2026-12-26: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」「部署完成後，卡片才算結案」
-「尚書省分兩塊，一個管地方(branch)，一個館中央(merge 到 main)」「部署應該要回到尚書台，這是後，大 QA 是充當御史台的角色」
-「中書省擬玩卡，哪就往下派了，不應該還在中書省看到狀態」.
+「中書省擬玩卡，哪就往下派了，不應該還在中書省看到狀態」. A card is at one station only.
 
-A card is at one station only. When it goes on, it leaves the page of the station before.
+| Station | Limit that a program enforces |
+|---|---|
+| 中書省 | At most 3 cards of a project wait for the owner |
+| 門下省 | One session for each card, 3 at the same time. A card with no pass does not go on |
+| 尚書省 地方 | 1 card in work for each 州; no next card while 2 cards wait for its 監察御史 |
+| 御史臺 地方 | 1 card in check for each 州; the model is not the model that wrote the card |
+| 尚書省 中央 merge | One card at a time: newest main, tests, merge. No card without the pass of the 監察御史 |
+| 御史臺 中央 | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code |
+| 尚書省 中央 release | Version, deployment, health check, close. No card without the pass of the 侍御史 |
 
-| Page | Station | Who | What happens | Limit that a program enforces |
-|---|---|---|---|---|
-| 中書省 | draft | drafter model | Splits one plan into cards, asks the owner | At most 3 cards of a project wait for the owner |
-| 門下省 | gate | one session for each card, 3 at the same time | Is the card itself reasonable? | A card with no pass does not go on |
-| 尚書・地方 | assign | program | Gives the card to a team, decides who repairs a returned card | Only to a team with a free place |
-| 尚書・地方 | 太守 | developer of the team | Writes on the branch of the team | 1 card in work; no next card while 2 cards wait for the 刺史 |
-| 尚書・地方 | 刺史 | QA of the team, another model | Checks this one card | 1 card in check |
-| 尚書・中央 | merge | program | One card at a time: newest main, tests, merge | No card without the pass of the 刺史 |
-| 御史台 | big QA | a model that did not write the card | Acceptance of the card and a check of the whole product after the merge: old functions, access, data, speed | It changes no code |
-| 尚書・中央 | release, live | program | Version, deployment, health check, close | No card without the pass of 御史台 |
-
-- 御史台 does not belong to 尚書省. 尚書 does not judge its own result.
-- A fault that 尚書・中央 or 御史台 finds goes back to 尚書・地方, and the 刺史 checks the repair again. The centre repairs nothing.
-- 15 cards at most from merge to live. At the limit 尚書・地方 assigns no new card.
+- A fault that 中央 finds goes back to the 州, and the 監察御史 checks the repair again. 中央 repairs nothing.
+- 15 cards at most from merge to live. At the limit 尚書省 assigns no new card.
 - `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
   `.sk/court.json` changes a limit.
-- Session: a new card opens a new session. A card that returns to the same team continues its session. A card that goes to
-  another team starts a new session there.
-- Return: the first return goes to the same team, the second to a team with another model. The owner can choose differently.
+- Session: a new card opens a new session. A card that returns to the same 州 continues its session. In another 州 it starts
+  a new session.
+- Return: the first return goes to the same 州, the second to a 州 with another model. The owner can choose differently.
 - No action for 30 min of awake time: the program starts the step again one time, then the card waits for the owner.
 - `sk loop check` lists each card that breaks a rule and exits 1. `sk check` calls it, and the overview shows it.
-- GitHub and the run records are the only facts. The program computes the place of a card; it keeps no second list.
 
 Open, not decided by the owner:
 
-1. Branch. Owner: 「理論上一組是一個 branch」. Proposal: one work folder for each team, with a short branch `team-1/<card>` for
-   each card. With one long branch, a returned card stops the cards after it and cannot go to another team.
-2. Deployment. Proposal: merge, 御史台 and release for each card; live in one batch each night. A small fix, and a card that
-   changes the tables, goes live alone.
+1. Branch. Owner: 「理論上一組是一個 branch」. Proposal: one work folder for each 州, with a short branch `team-1/<card>` for
+   each card. With one long branch, a returned card stops the cards after it and cannot go to another 州.
+2. Deployment. Proposal: one batch each night. A version holds all versions before it, so an urgent card takes the earlier
+   ones live too.
+3. The 侍御史 finds that main is broken after a merge. Proposal: the program stops all merges and reverts that one card by a
+   pull request; the card goes back to its 州.
+4. A fault after the deployment. Proposal: the health check fails, the program puts the version before back, and opens a card.
+5. A card that needs another card first. Proposal: GitHub "blocked by"; 尚書省 does not assign it before the other is merged.
+6. What always goes to the owner. Proposal: money amounts, who may see what, deleting data, a card with 3 returns.
 
 ## Pages of a project
 
-Owner 2026-12-26: 「一頁太多資訊了」「進入專案第一頁應該是看每張卡在哪」「如果我要看細節就是到對應的流程頁看」.
-Every project has the same pages: 每張卡在哪, then one page for each office. The first page is a board:
-one column for each station (中書省, 門下省, 尚書・地方, 中央合併, 御史台, 中央發版), with the cards in it. The overview shows the
-same columns for each project. A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click on a card opens the page of its station with the card marked. There is no separate card page.
-One input at the bottom of each page talks to the office of that page.
+Owner 2026-12-26: 「一頁太多資訊了」「進入專案第一頁應該是看每張卡在哪」「如果我要看細節就是到對應的流程頁看」
+「專案竟然沒有地方看版本號嗎」.
+
+- Every project has the same pages: 每張卡在哪, 中書省, 門下省, 尚書省, 御史臺. The last two have the parts 地方 and 中央.
+- 每張卡在哪 is a board with one column for each office. The overview shows the same columns for each project.
+- A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of its office with
+  the card marked and its issue, pull request, release and labels above. There is no separate card page.
+- The live version stands next to the project name, in the overview too. A click lists the versions: live, waiting, and the
+  cards of each one.
+- One input at the bottom of each page talks to the office of that page.
 
 ## Overview and skills
 
