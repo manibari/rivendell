@@ -38,6 +38,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.19.0 — standby session takes over a stalled night run — 2026-12-25
+
+- RIV-063 STALL-TAKEOVER: a stalled main session is found in 30 minutes and a standby session takes over; the main branch freezes from the full check to the deploy; owner tickets have one status table (9f004c5)
+
 ## 0.18.0 — sk ready：派工前檢查待驗收上限與票的必要內容 — 2026-12-25
 
 - RIV-058 READY-CHECK: a check before dispatch: no new feature when more than 15 tickets wait for acceptance, and no dispatch of a ticket with no acceptance criteria or no dataflow and permission answer (2262df0)

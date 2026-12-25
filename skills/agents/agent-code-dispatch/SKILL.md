@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.12.0
+version: 2.13.0
 languages: all
 ---
 
@@ -489,6 +489,14 @@ of each item in your report.
 3. Language: user-facing strings are Traditional Chinese.
 4. Tests: run the test command and the "Claude runs after review" commands
    yourself, outside the sandbox. Do not trust the executor report for this.
+   Then run the cross-module tests of the repo, for every pull request, also a small one. Run
+   them here, and again in step 6 after `origin/main` is merged into the branch: the guards (one writer, rounding, registered jobs,
+   page inventory) and the recorded baselines that compare an API or a data flow with a stored
+   text. Tests of the changed area do not include them. Put the command and its result in the
+   review record. A repo keeps this list in one file with one command; until that exists, name
+   the test files in the brief. (2026-12-25, ChimesERP: three merged pull requests broke five
+   guards, and later one filter on a list API broke the recorded baseline. Each time only the
+   full check before the deploy found it, and the deploy waited. ChimesERP ticket: ERP-3880.)
 5. Claim versus fact: each claim in the report agrees with the diff and your test run.
 6. Changed expectations: list each `-` line in an existing test that holds an
    expected value (`assertEqual`, `assert ==`, `expect(...)`). For each one, the
@@ -645,7 +653,8 @@ Claude's reading, not yet confirmed by the owner:
   6. After `Verdict: pass`, merge `origin/main` into
      the ticket branch first, so VERSION is current. A merge that changes the ticket's
      own files is pushed and goes back to step 4. Do this for any new commit
-     except subjects starting with `release: ` or `docs: ticket snapshot after `. Then record the commit
+     except subjects starting with `release: ` or `docs: ticket snapshot after `. Run the
+     cross-module tests of step 5b item 4 on this tree; a failure goes back to step 5. Then record the commit
      (`BASE=$(git rev-parse HEAD)`) and run the release on the branch
      (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
      snapshot are commits of the same pull request.
@@ -717,6 +726,24 @@ or `Acceptance: fail`. Run `sk tickets accept RIV-NNN --file acceptance.md --pr 
 Omit `--pr N` only when the delivery records the writers. The ticket must be open,
 in review and versioned. The tool posts the evidence. On pass it closes as completed.
 On failure it returns the ticket to in-progress. Fix and repeat the review.
+
+### 6c. One table for the owner's tickets
+
+Owner tickets (a hotfix or a system change that the owner asked for) are due the same day. Keep
+them in one table from the request until production:
+
+| Ticket | State | Next step | Who does it | Due | Checked at |
+|---|---|---|---|---|---|
+
+- One session keeps the table. Each row names one session or the owner for the next step, and
+  a clock time. "Waiting" with no name and no time is not a state.
+- Check each row every 2 hours against the source: the pull request, the ticket and its files,
+  the version on production. Write the time of the check.
+- Before you write "waits for X", open X and see that it is not there. (2026-12-25, ChimesERP:
+  a report said that three tickets waited for sketches. The sketches existed; only the
+  attachment was missing.)
+- A row past its time: do the step now, give it to another executor within the rules, or tell
+  the owner the reason and a new date on the same day.
 
 ### 7. Report to the user (Traditional Chinese)
 
