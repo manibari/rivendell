@@ -519,3 +519,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-058-1225",
+  "title": "sk ready：派工前檢查待驗收上限與票的必要內容",
+  "version": "0.18.0",
+  "delivered_on": "2026-12-25",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-058"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/73"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.17.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/73"
+  }
+}
+```

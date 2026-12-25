@@ -37,6 +37,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.18.0 — sk ready：派工前檢查待驗收上限與票的必要內容 — 2026-12-25
+
+- RIV-058 READY-CHECK: a check before dispatch: no new feature when more than 15 tickets wait for acceptance, and no dispatch of a ticket with no acceptance criteria or no dataflow and permission answer (2262df0)
+
 ## 0.17.0 — 列點審查格式成為所有專案共用的一份範本 — 2026-12-25
 
 - RIV-057 REVIEW-FORM-ALL-REPOS: the itemized review form and the review of each writer's part are one section for every repo (9d63b8c)
