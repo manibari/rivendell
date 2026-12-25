@@ -98,6 +98,7 @@ Deploy & Infrastructure:
   tickets <command>   管理 GitHub 票 / Manage GitHub tickets
   ready <ticket> [--repo owner/name] [--dir <path>] [--kind feature|fix] [--started] [--json]
                       檢查票是否可派工 / Check if a ticket is ready for dispatch
+  gate review|next|status  門下省審票 / Review tickets at the gate
   stall <check|watch|claim|owner|run> --project <name>
                       主開發 session 是否卡住，以及誰負責合併與部署 / Find a stalled main session
   rule-audit [--repo owner/name] [--since ISO|Nh] [--json]  稽核合併與審查 / Audit merges and reviews
@@ -4813,6 +4814,7 @@ case "${1:-help}" in
   code)       shift; exec python3 "$REPO_DIR/skills/agents/agent-code-dispatch/scripts/code-run" "$@" ;;
   tickets) shift; exec python3 "$REPO_DIR/scripts/tickets.py" "$@" ;;
   ready) shift; exec python3 "$REPO_DIR/scripts/ready_check.py" "$@" ;;
+  gate) shift; exec python3 "$REPO_DIR/scripts/ticket_gate.py" "$@" ;;
   rule-audit) shift; exec python3 "$REPO_DIR/scripts/rule_audit.py" "$@" ;;
   pr) shift; exec python3 "$REPO_DIR/scripts/pr_flow.py" "$@" ;;
   worktree)   shift; [ "${1:-}" = rm ] && shift || { echo "Usage: sk worktree rm [--branch] [--discard] <path>..."; exit 2; }
