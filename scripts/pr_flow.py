@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,9 @@ else:
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(?:[\w.-]+/[\w.-]+)?#\d+", re.I)
 EXECUTORS = {"codex", "gemini", "claude", "qwen"}
 REQUIRED = {"scope", "guards", "tests", "claims", "possible bugs"}
+RIVENDELL = "manibari/rivendell"
+DEFAULT_TICKET = r"[A-Z][A-Z0-9]*-\d+"
+GATE_REPOS = Path(__file__).resolve().parents[1] / "skills/agents/agent-code-dispatch/scripts/gate-repos.json"
 
 
 EVIDENCE = re.compile(r"(?<!\S)\S*[/.]\S*:\d|`\s*[^\s`][^`]*`|[\w-]+\.\w+\b")
@@ -82,12 +86,89 @@ def pages(path):
         yield from page if isinstance(page, list) else [page]
 
 
+def normalize_repo(value):
+    return value.strip().lower().removeprefix("github.com/").removesuffix(".git")
+
+
+def current_repo(directory=None):
+    env_repo = os.environ.get("GH_REPO", "").strip()
+    if env_repo:
+        return normalize_repo(env_repo)
+    target_dir = directory if directory is not None else tickets.ROOT
+    if not isinstance(target_dir, (str, os.PathLike)):
+        target_dir = Path.cwd()
+    for git_args in (("config", "--get", "remote.origin.url"), ("remote", "get-url", "origin")):
+        try:
+            result = subprocess.run(["git", *git_args], cwd=target_dir, capture_output=True, text=True)
+        except OSError:
+            return None
+        match = re.fullmatch(
+            r"(?:https?://|ssh://)?(?:[^/@]+@)?github(?:\.com|-[\w.-]+)(?::\d+)?[/:]([\w.-]+/[\w.-]+)/?",
+            result.stdout.strip(), re.I)
+        if match:
+            return normalize_repo(match[1])
+    return None
+
+
+def load_gate_repos():
+    override = os.environ.get("SK_GATE_REPOS")
+    path = Path(override) if override else GATE_REPOS
+    if not override and not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, list):
+        return {repo.lower(): {"actions": ["merge", "close", "approve"]} for repo in data}
+    if isinstance(data, dict):
+        return {repo.lower(): entry for repo, entry in data.items()}
+    raise ValueError("gate-repos.json 格式錯誤 / Invalid gate-repos.json")
+
+
+def ticket_pattern(repo):
+    entry = load_gate_repos().get(repo) if repo else None
+    if isinstance(entry, dict) and entry.get("ticket"):
+        return entry["ticket"]
+    return DEFAULT_TICKET
+
+
+def validate_ticket(ticket, repo):
+    pattern = ticket_pattern(repo)
+    if not re.fullmatch(pattern, ticket):
+        raise ValueError(
+            f"票號 {ticket} 不符合此儲存庫格式 {pattern} / Ticket {ticket} does not match pattern {pattern}")
+
+
+def body_issue(body):
+    match = re.search(r"^refs[ \t]+#(\d+)\b", body, re.M | re.I)
+    if not match:
+        match = re.search(r"^Ticket:[ \t]+\S+,[ \t]*refs[ \t]+#(\d+)\b", body, re.M | re.I)
+    return int(match[1]) if match else None
+
+
+def check_pr_ticket(body, ticket):
+    if re.search(rf"^Ticket:[ \t]+{re.escape(ticket)}(?:, refs #\d+\.)?[ \t]*\r?$", body, re.M):
+        return
+    has_refs = bool(re.search(r"^refs[ \t]+#\d+\b", body, re.M | re.I))
+    top_lines = "\n".join(body.splitlines()[:10])
+    has_ticket = bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(ticket)}(?![A-Za-z0-9_-])", top_lines))
+    if has_refs and has_ticket:
+        return
+    if has_refs:
+        raise ValueError(
+            f"PR 前 10 行未包含票號 {ticket} / PR does not name this ticket ({ticket}) in the first 10 lines")
+    if has_ticket:
+        raise ValueError(
+            f"PR 未指明此票：缺少 Ticket: {ticket} 或 refs #<n> 行 / "
+            f"PR does not name this ticket: missing Ticket: {ticket} or refs #<n> line")
+    raise ValueError(
+        f"PR 未指明此票：缺少 Ticket: {ticket}，亦無 refs #<n> 行與前 10 行票號 / "
+        f"PR does not name this ticket: missing Ticket: {ticket}, refs #<n> line, and {ticket} in the first 10 lines")
+
+
 def pull(number, ticket, merging=False):
+    validate_ticket(ticket, current_repo())
     pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid"])
     body = pr["body"] or ""
-    if not re.fullmatch(r"RIV-\d+", ticket) or not re.search(
-            rf"^Ticket:[ \t]+{ticket}(?:, refs #\d+\.)?[ \t]*\r?$", body, re.M):
-        raise ValueError("PR 未指明此票 / PR does not name this ticket")
+    check_pr_ticket(body, ticket)
     if merging and (pr["state"] != "OPEN" or CLOSING.search(body)):
         raise ValueError("PR 未開啟或有關票關鍵字 / PR not open or contains closing keyword")
     return pr
@@ -198,6 +279,10 @@ def issue_number(args):
 
 
 def open_pr(args):
+    repo = current_repo()
+    if repo and repo != RIVENDELL:
+        raise ValueError(f"sk pr open 僅限 {RIVENDELL} / sk pr open is for {RIVENDELL} only")
+    validate_ticket(args.ticket, repo or RIVENDELL)
     branch = git("branch", "--show-current")
     try:
         default = git("symbolic-ref", "refs/remotes/origin/HEAD").removeprefix("refs/remotes/origin/")
@@ -240,6 +325,7 @@ def run_model(log_text):
 
 
 def review(args):
+    validate_ticket(args.ticket, current_repo())
     if args.writer.lower().startswith("codex"):
         raise ValueError("codex 寫的由 claude 審 / claude reviews code that codex wrote")
     base = shlex.quote(args.base + "...HEAD")
@@ -281,9 +367,18 @@ def posted(number, body):
 
 
 def post(args):
+    repo = current_repo()
+    validate_ticket(args.ticket, repo)
     body = args.file.read_text()
     parse_form(body, legacy=True)
-    issue = issue_number(args)
+    if repo is None or repo == RIVENDELL:
+        targets = [("PR", args.pr), ("issue", issue_number(args))]
+    else:
+        pr = tickets.gh_json(["pr", "view", str(args.pr), "--json", "body"])
+        issue = body_issue(pr.get("body") or "")
+        targets = [("PR", args.pr)]
+        if issue is not None and issue != args.pr:
+            targets.append(("issue", issue))
     try:
         pause = float(os.environ.get("SK_PR_PAUSE", "60"))
         if not 0 <= pause < float("inf"):
@@ -291,7 +386,7 @@ def post(args):
     except ValueError:
         raise ValueError("等待秒數無效 / Invalid SK_PR_PAUSE") from None
     sent = False
-    for label, number in (("PR", args.pr), ("issue", issue)):
+    for label, number in targets:
         try:
             exists = posted(number, body)
         except tickets.TicketsUnreadable:

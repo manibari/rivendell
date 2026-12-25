@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,9 +32,9 @@ class HookTests(unittest.TestCase):
             self.git("commit", "--allow-empty", "-m", subject)
         self.git("update-ref", "refs/remotes/origin/main", "HEAD~2")
 
-    def invoke(self, command, cwd=None, **env):
+    def invoke(self, command, cwd=None, hook=HOOK, **env):
         payload = json.dumps(dict(cwd=str(cwd or self.repo), tool_input=dict(command=command)))
-        return subprocess.run([HOOK], input=payload if command else "{", text=True, check=True,
+        return subprocess.run([hook], input=payload if command else "{", text=True, check=True,
                               capture_output=True, env={**os.environ, "SK_STATE_DIR": str(self.root),
                                                         **env}).stdout
 
@@ -234,3 +235,98 @@ class HookTests(unittest.TestCase):
         lines = self.log.read_text().splitlines()
         self.assertEqual(len(lines), 2)
         self.assertTrue(all(line.startswith("error") for line in lines))
+
+    def test_gate_actions_and_legacy_list(self):
+        hook_dir = self.root / "hook-copy"
+        hook_dir.mkdir()
+        hook_copy = hook_dir / "pr_rule_hook.py"
+        shutil.copy2(HOOK, hook_copy)
+        gate_file = hook_dir / "gate-repos.json"
+        gate_file.write_text(json.dumps({
+            "manibari/rivendell": {"ticket": r"RIV-\d+", "actions": ["merge", "close", "approve"]},
+            "Chimes-AI-Projects/Chimes-ERP": {"ticket": r"ERP-\d+", "actions": ["merge"]},
+            "other/closed": {"ticket": r"OTH-\d+", "actions": ["close", "approve"]},
+        }), encoding="utf-8")
+
+        self.git("remote", "set-url", "origin", "https://github.com/Chimes-AI-Projects/Chimes-ERP.git")
+        for command in ("gh pr merge 5", "gh api repos/Chimes-AI-Projects/Chimes-ERP/pulls/5/merge -X PUT"):
+            result = json.loads(self.invoke(command, hook=hook_copy))["hookSpecificOutput"]
+            self.assertEqual(result["permissionDecision"], "deny")
+            self.assertIn("sk pr merge", result["permissionDecisionReason"])
+            self.assertIn("chimes-ai-projects/chimes-erp", result["permissionDecisionReason"])
+        for command in ("gh issue close 8",
+                        "gh api repos/Chimes-AI-Projects/Chimes-ERP/issues/8 -f state=closed",
+                        "gh pr review 5 --approve"):
+            self.assertEqual(self.invoke(command, hook=hook_copy), "")
+
+        self.git("remote", "set-url", "origin", "https://github.com/other/closed.git")
+        close_result = json.loads(self.invoke("gh issue close 8", hook=hook_copy))["hookSpecificOutput"]
+        self.assertEqual(close_result["permissionDecision"], "deny")
+        self.assertIn("acceptance tool", close_result["permissionDecisionReason"])
+        self.assertNotIn("sk tickets accept", close_result["permissionDecisionReason"])
+        approve_result = json.loads(self.invoke("gh pr review 5 --approve", hook=hook_copy))["hookSpecificOutput"]
+        self.assertEqual(approve_result["permissionDecision"], "deny")
+        self.assertIn("sk pr post", approve_result["permissionDecisionReason"])
+        self.assertEqual(self.invoke("gh pr merge 5", hook=hook_copy), "")
+
+        gate_file.write_text(json.dumps(["manibari/rivendell"]), encoding="utf-8")
+        self.git("remote", "set-url", "origin", "https://github.com/manibari/rivendell.git")
+        for expected, command in (("sk pr merge", "gh pr merge 8"),
+                                  ("sk pr post", "gh pr review 8 --approve"),
+                                  ("sk tickets accept", "gh issue close 8")):
+            result = json.loads(self.invoke(command, hook=hook_copy))["hookSpecificOutput"]
+            self.assertEqual(result["permissionDecision"], "deny")
+            self.assertIn(expected, result["permissionDecisionReason"])
+
+    def test_sk_gate_repos_ignored(self):
+        empty_gate = self.root / "empty-gates.json"
+        empty_gate.write_text("{}", encoding="utf-8")
+        self.git("remote", "set-url", "origin", "https://github.com/manibari/rivendell.git")
+        result = json.loads(self.invoke("gh pr merge 5", SK_GATE_REPOS=str(empty_gate)))["hookSpecificOutput"]
+        self.assertEqual(result["permissionDecision"], "deny")
+        self.assertIn("sk pr merge", result["permissionDecisionReason"])
+        self.assertIn("manibari/rivendell", result["permissionDecisionReason"])
+
+    def test_gh_repo_env(self):
+        self.git("remote", "set-url", "origin", "git@github.com:other/project.git")
+        for command in (
+            "GH_REPO=manibari/rivendell gh pr merge 5",
+            "env GH_REPO=manibari/rivendell gh pr merge 5",
+            "env -u FOO GH_REPO=manibari/rivendell gh pr merge 5",
+            "export GH_REPO=manibari/rivendell; gh pr merge 5",
+            "export GH_REPO=manibari/rivendell && gh pr merge 5",
+            "GH_REPO=manibari/rivendell; export GH_REPO; gh pr merge 5",
+            "GH_REPO=manibari/rivendell bash -c 'gh pr merge 5'",
+            "export GH_REPO=manibari/rivendell; bash -c 'gh pr merge 5'",
+            "GH_REPO=manibari/rivendell gh api repos/{owner}/{repo}/pulls/5/merge -X PUT",
+        ):
+            with self.subTest(denied_in_other=command):
+                self.gated(command)
+        for command in (
+            "GH_REPO=manibari/rivendell gh -R other/project pr merge 5",
+            "GH_REPO=manibari/rivendell gh api repos/other/project/pulls/5/merge -X PUT",
+            "(export GH_REPO=manibari/rivendell && true); gh pr merge 5",
+            "export GH_REPO=manibari/rivendell; unset GH_REPO; gh pr merge 5",
+            "export GH_REPO=manibari/rivendell; env -u GH_REPO gh pr merge 5",
+            "GH_REPO=manibari/rivendell true && gh pr merge 5",
+        ):
+            with self.subTest(allowed_in_other=command):
+                self.assertEqual(self.invoke(command), "")
+
+        self.git("remote", "set-url", "origin", "https://github.com/manibari/rivendell.git")
+        for command in (
+            "GH_REPO=other/project gh pr merge 5",
+            "env GH_REPO=other/project gh pr merge 5",
+            "export GH_REPO=other/project; gh pr merge 5",
+            "GH_REPO=other/project gh api repos/{owner}/{repo}/pulls/5/merge -X PUT",
+        ):
+            with self.subTest(allowed_in_rivendell=command):
+                self.assertEqual(self.invoke(command), "")
+        for command in (
+            "GH_REPO=other/project gh -R manibari/rivendell pr merge 5",
+            "GH_REPO=other/project gh api repos/manibari/rivendell/pulls/5/merge -X PUT",
+            "GH_REPO=$TARGET gh pr merge 5",
+            "export GH_REPO=other/project; GH_REPO= gh pr merge 5",
+        ):
+            with self.subTest(denied_in_rivendell=command):
+                self.gated(command)

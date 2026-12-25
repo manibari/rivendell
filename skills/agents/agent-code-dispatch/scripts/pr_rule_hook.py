@@ -62,8 +62,44 @@ def segments(command):
         yield words
 
 
+ALL_ACTIONS = ("merge", "close", "approve")
+RIVENDELL = "manibari/rivendell"
+
+
 class GateRequired(Exception):
     pass
+
+
+def load_gate_repos():
+    path = Path(__file__).with_name("gate-repos.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, list):
+        return {repo.lower(): set(ALL_ACTIONS) for repo in data}
+    if isinstance(data, dict):
+        return {repo.lower(): set(entry.get("actions", ())) for repo, entry in data.items()}
+    raise ValueError("Invalid gate-repos.json")
+
+
+def gate_reason(repo, action):
+    target_zh = repo or "未知儲存庫"
+    target_en = repo or "unknown repo"
+    if action == "merge":
+        command = "sk pr merge"
+        return (f"{target_zh} 請透過列點審查指令 {command} / "
+                f"Use {command} for itemized review in {target_en}")
+    if action == "approve":
+        command = "sk pr post"
+        return (f"{target_zh} 請透過列點審查指令 {command} / "
+                f"Use {command} for itemized review in {target_en}")
+    if repo == RIVENDELL:
+        command = "sk tickets accept"
+        return (f"{target_zh} 請透過列點審查指令 {command} / "
+                f"Use {command} for itemized review in {target_en}")
+    if repo is None:
+        return ("未知儲存庫請透過該儲存庫的驗收工具關閉議題 / "
+                "Use the repo's acceptance tool to close issues in unknown repo")
+    return (f"{repo} 請透過該儲存庫自己的驗收工具關閉議題 / "
+            f"Use the repo's own acceptance tool to close the issue in {repo}")
 
 
 def gh_gate(args):
@@ -73,26 +109,26 @@ def gh_gate(args):
     if not args:
         return
     if args[:2] == ["pr", "merge"]:
-        return "sk pr merge", None
+        return "merge", None
     if args[:2] == ["pr", "review"] and any(
             flag in ("-a", "--approve") or flag.startswith("--approve=") for flag in args[2:]):
-        return "sk pr post", None
+        return "approve", None
     if args[:2] == ["issue", "close"]:
-        reasons = [args[i + 1] if arg in ("--reason", "-r") and i + 1 < len(args)
-                   else arg.partition("=")[2] for i, arg in enumerate(args)
+        reasons = [args[idx + 1] if arg in ("--reason", "-r") and idx + 1 < len(args)
+                   else arg.partition("=")[2] for idx, arg in enumerate(args)
                    if arg in ("--reason", "-r") or arg.startswith(("--reason=", "-r="))]
         if reasons != ["not planned"]:
-            return "sk tickets accept", None
+            return "close", None
     if args[0] == "api":
         for arg in args[1:]:
             path = arg.partition("?")[0].rstrip("/")
             if re.search(r"(?:^|/)pulls/\d+/merge$", path):
-                return "sk pr merge", path
+                return "merge", path
             if re.search(r"(?:^|/)issues/\d+$", path) and any(
                     field == "--input" or field.startswith("--input=") or
                     re.fullmatch(r"(?:(?:-f|-F|--field|--raw-field)=?)?(?:state=closed|state_reason=completed)",
                                  field, re.I) for field in args[1:]):
-                return "sk tickets accept", path
+                return "close", path
 
 
 def origin_repo(directory):
@@ -105,7 +141,16 @@ def origin_repo(directory):
             return match[1]
 
 
-def check_gh(args, directory, unknown):
+def parse_gh_repo_assignment(token):
+    if not token.startswith("GH_REPO="):
+        return False, None
+    value = token.partition("=")[2]
+    if re.search(r"[$`]", value):
+        return False, None
+    return True, value or None
+
+
+def check_gh(args, directory, unknown, gh_repo=None):
     repo = None
     words = []
     while args:
@@ -125,29 +170,36 @@ def check_gh(args, directory, unknown):
     literal = re.search(r"(?:^|/)repos/([\w.-]+/[\w.-]+)/", path or "")
     if not repo and literal:
         repo = literal[1]
+    if not repo and gh_repo:
+        repo = gh_repo
+    gates = load_gate_repos()
     if not repo:
         if unknown:
-            raise GateRequired(None, action)
+            if any(action in actions for actions in gates.values()):
+                raise GateRequired(None, action)
+            return
         repo = origin_repo(directory)
         if not repo:
             return
-    repo = repo.lower().removeprefix("github.com/").removesuffix(".git")
-    if repo in json.loads(Path(__file__).with_name("gate-repos.json").read_text()):
+    repo = re.sub(r"^https?://", "", repo.lower()).rstrip("/").removeprefix("github.com/").removesuffix(".git")
+    if action in gates.get(repo, ()):
         raise GateRequired(repo, action)
 
 
-def pushes(command, cwd, unknown=False):
+def pushes(command, cwd, unknown=False, gh_repo=None):
     previous = cwd
     stack = []   # pushd and popd
     shells = []  # the state outside each open subshell
+    exported_repo = gh_repo
+    shell_repo = gh_repo
     for args in segments(command):
         # `cd <dir>` earlier in the command moves the later commands. A subshell end is
         # not tracked: the hook then checks the push in the directory of the last cd.
         if args in (["("], [")"]):
             if args == ["("]:
-                shells.append((cwd, previous, list(stack), unknown))
+                shells.append((cwd, previous, list(stack), unknown, exported_repo, shell_repo))
             elif shells:
-                cwd, previous, stack, unknown = shells.pop()
+                cwd, previous, stack, unknown, exported_repo, shell_repo = shells.pop()
             continue
         if args and args[0] in ("cd", "pushd", "popd"):
             target = args[1] if len(args) > 1 else ""
@@ -170,21 +222,90 @@ def pushes(command, cwd, unknown=False):
                 cwd, previous = cwd / Path(target).expanduser(), cwd
             continue
         directory = cwd
+        cmd_repo = exported_repo
+        assigned_repo = None
+        had_gh_repo_assign = False
+        had_wrapper = False
         while args:
             wrapper = Path(args[0]).name
-            if args[0] in ("--", "then", "do", "if", "!") or re.match(r"\w+=", args[0]):
+            if args[0] in ("--", "then", "do", "if", "!"):
                 args.pop(0)
+            elif re.match(r"\w+=", args[0]):
+                token = args.pop(0)
+                is_literal, value = parse_gh_repo_assignment(token)
+                if is_literal:
+                    cmd_repo = value
+                    if not had_wrapper:
+                        had_gh_repo_assign = True
+                        assigned_repo = value
             elif wrapper in ("command", "exec", "env", "sudo"):
+                had_wrapper = True
                 args.pop(0)
                 while args and args[0].startswith("-"):
                     option = args.pop(0)
+                    if option == "--":
+                        break
+                    if wrapper == "env":
+                        if option in ("-", "-i", "--ignore-environment"):
+                            cmd_repo = None
+                            continue
+                        if option in ("-u", "--unset") and args:
+                            if args.pop(0) == "GH_REPO":
+                                cmd_repo = None
+                            continue
+                        if option.startswith("--unset="):
+                            if option.partition("=")[2] == "GH_REPO":
+                                cmd_repo = None
+                            continue
+                        if option.startswith("-u") and len(option) > 2:
+                            if option[2:] == "GH_REPO":
+                                cmd_repo = None
+                            continue
                     if option in ("-u", "-g", "-C", "--user", "--group", "--unset", "--chdir") and args:
                         args.pop(0)
             else:
                 break
         if not args:
+            if had_gh_repo_assign:
+                shell_repo = assigned_repo
+                if exported_repo is not None:
+                    exported_repo = assigned_repo
             continue
         program = Path(args.pop(0)).name
+        if program == "export":
+            unexport = False
+            options = True
+            for word in args:
+                if options and word == "--":
+                    options = False
+                elif options and word.startswith("-"):
+                    if "n" in word[1:]:
+                        unexport = True
+                else:
+                    options = False
+                    if word == "GH_REPO":
+                        exported_repo = None if unexport else shell_repo
+                    elif word.startswith("GH_REPO="):
+                        is_literal, value = parse_gh_repo_assignment(word)
+                        if is_literal:
+                            shell_repo = value
+                            exported_repo = None if unexport else value
+            continue
+        if program == "unset":
+            function_only = False
+            options = True
+            for word in args:
+                if options and word == "--":
+                    options = False
+                elif options and word.startswith("-"):
+                    if "f" in word[1:] and "v" not in word[1:]:
+                        function_only = True
+                else:
+                    options = False
+                    if not function_only and word == "GH_REPO":
+                        exported_repo = None
+                        shell_repo = None
+            continue
         if program in ("bash", "sh", "zsh"):
             for i, flag in enumerate(args[:-1]):
                 if flag.startswith("--") and flag != "--":
@@ -192,10 +313,10 @@ def pushes(command, cwd, unknown=False):
                 if not re.fullmatch(r"-[a-zA-Z]+", flag):
                     break
                 if "c" in flag:
-                    yield from pushes(args[i + 1], directory, unknown)
+                    yield from pushes(args[i + 1], directory, unknown, cmd_repo)
                     break
         if program == "eval":
-            yield from pushes(" ".join(args), directory, unknown)
+            yield from pushes(" ".join(args), directory, unknown, cmd_repo)
         if program in ("xargs", "nohup", "time", "caffeinate", "timeout"):
             # The rest of the line is the command that runs.
             rest = args[:]
@@ -211,9 +332,9 @@ def pushes(command, cwd, unknown=False):
                     if rest.pop(0) in valued and rest:
                         rest.pop(0)
             if rest:
-                yield from pushes(shlex.join(rest), directory, unknown)
+                yield from pushes(shlex.join(rest), directory, unknown, cmd_repo)
         if program == "gh":
-            check_gh(args, directory, unknown)
+            check_gh(args, directory, unknown, cmd_repo)
         if program != "git":
             continue
         has_options = bool(args and args[0].startswith("-"))
@@ -341,8 +462,7 @@ def main():
             return
     except GateRequired as gate:
         repo, action = gate.args
-        reason = (f"{repo or '未知儲存庫'} 請透過列點審查指令 {action} / "
-                  f"Use {action} for itemized review in {repo or 'unknown repo'}")
+        reason = gate_reason(repo, action)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                           "permissionDecision": "deny", "permissionDecisionReason": reason}},
                          ensure_ascii=False))
