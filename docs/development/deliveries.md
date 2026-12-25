@@ -607,3 +607,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-066-1226",
+  "title": "門下省審票：五個問題，不合理就退回",
+  "version": "0.22.0",
+  "delivered_on": "2026-12-26",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-066"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/87"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.21.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/87"
+  }
+}
+```
