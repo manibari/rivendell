@@ -40,6 +40,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.21.0 — 開發主控台的設計：三省一臺、票的格式、GitHub 對照 — 2026-12-26
+
+- RIV-062 DEV-CONSOLE-UI: the dashboard becomes the console for the development of every project: the ticket queue, the running sessions, the reviews and the acceptance (e81409c)
+
 ## 0.20.0 — 排程程式：一張票開一個 session，做完自動關，再接下一張 — 2026-12-25
 
 - RIV-061 TICKET-RUNNER: a runner opens one background session for each ticket, closes it when the ticket is done, and takes the next ticket (ba8c1e9)
