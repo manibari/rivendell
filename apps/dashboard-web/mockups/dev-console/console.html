@@ -186,6 +186,23 @@ nav{grid-template-columns:repeat(5,1fr)}@media(min-width:768px){nav{grid-templat
 .nq b,.nd1 b{font-size:22px;font-weight:600;letter-spacing:-.02em;margin-right:6px}.nd1 i{display:block;height:6px;border-radius:3px;background:var(--gb);margin-top:4px}.nd1 i::before{content:"";display:block;height:100%;width:var(--v);border-radius:3px;background:var(--g2)}
 .idle{margin-top:24px}.idle h2{margin-bottom:10px;color:var(--mut)}
 @media(min-width:1024px){.pr{grid-template-columns:190px minmax(0,1fr) 90px 150px;gap:20px;padding:18px 20px}.pn1,.lps1{grid-column:auto}.lps1{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}}
+/* line of cards from the plan to the deployment */
+.org{padding:14px}.stp{display:flex;align-items:center;gap:8px;background:var(--gb);border-radius:12px;padding:4px;margin-bottom:14px}.stp p{flex:1;display:grid;text-align:center}.stp button{width:44px;height:44px;border:0;border-radius:9px;background:var(--card);font-size:22px;color:var(--g)}.stp button:disabled{opacity:.35}
+.rw{display:grid;gap:8px;margin-bottom:14px}.of2,.ph{border:0;background:none;padding:4px;border-radius:10px;display:grid;grid-template-columns:auto 1fr;column-gap:10px;text-align:left;align-items:center;min-height:44px}.of2 .f,.ph .f{grid-row:1/3;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:600}.of2 b,.ph b{font-weight:600;line-height:1.3}.of2:hover,.ph:hover,.of2[aria-current],.ph[aria-current]{box-shadow:0 0 0 2px var(--g)}
+.cs{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.sl{display:grid;gap:6px;align-content:start;background:#e9eeea;border-radius:12px;padding:8px}h3{margin:0;font-size:13px;font-weight:500;color:var(--mut)}
+.kc{border:0;border-left:4px solid var(--g3);background:var(--card);border-radius:9px;padding:8px 10px;text-align:left;display:grid;width:100%;box-shadow:0 1px 2px rgb(14 21 18/.07)}.kc.pl{border-color:var(--g)}.kc.wait{border-color:var(--w)}.kc:hover,.kc[aria-current]{box-shadow:0 0 0 2px var(--g)}.kc b{font-size:14px;font-weight:500;line-height:1.35}.kc .id{font-weight:600;color:var(--g);display:flex;justify-content:space-between}.kc em{font-style:normal;font-weight:400;color:var(--mut)}
+.no{padding:6px 2px}.plan{background:var(--card);border-radius:12px;padding:10px 12px;display:grid;gap:8px}.plan p{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.plan p b{font-weight:600}.chs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.ch2{border:0;background:var(--gb);border-radius:9px;padding:6px 8px;min-height:44px;display:grid;text-align:left}.ch2 b{font-weight:600;font-size:14px;color:var(--g)}.ch2:hover{box-shadow:0 0 0 2px var(--g)}.plan+.cs{margin-top:8px}
+.tms{display:grid;gap:12px;margin-bottom:14px}.tm3{background:#e9eeea;border-radius:16px;padding:10px}.tm3 h2{margin:0 4px 6px}.pp{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ps{display:grid;gap:6px;align-content:start}.ps h3{margin-top:4px}
+.mem{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}.mem i{height:5px;border-radius:3px;background:linear-gradient(var(--g2),var(--g2)) 0/var(--v) 100% no-repeat var(--g3)}
+.gv{display:grid;gap:6px}.gv button{border:0;border-radius:9px;background:var(--g);color:#fff;padding:6px 10px;min-height:44px;text-align:left;display:grid}.gv button+button{background:var(--card);color:var(--g);box-shadow:inset 0 0 0 1.5px var(--g)}.gv b{font-weight:600;font-size:14px}
+.way{list-style:none;margin:0;padding:0;display:grid}.way li{display:flex;justify-content:space-between;padding:10px 0 10px 24px;position:relative;color:var(--mut)}.way li::before{content:"";position:absolute;left:2px;top:16px;width:10px;height:10px;border-radius:50%;background:var(--g3)}.way li+li::after{content:"";position:absolute;left:6px;top:-14px;height:28px;width:2px;background:var(--g3)}.way .d::before,.way .n::before{background:var(--g)}.way .d,.way .n{color:var(--ink)}.way .n::before{box-shadow:0 0 0 4px var(--gb)}.way b{font-weight:500}.way .n b{font-weight:600}
+.line{grid-column:1/-1;display:grid;grid-template-columns:repeat(6,1fr);position:relative}.line::before{content:"";position:absolute;left:8%;right:8%;top:11px;height:2px;background:var(--g3)}.stn{display:grid;justify-items:center;gap:4px;position:relative}.dots{display:flex;gap:3px;height:24px;align-items:center;background:var(--card);padding:0 4px}.dots:empty::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--g3)}.dots i{width:14px;height:14px;border-radius:50%;background:var(--g)}.dots i.w{background:var(--w)}.nd1{grid-column:1/-1}
+@container (min-width:560px){.rw{grid-template-columns:104px minmax(0,1fr);align-items:center;position:relative}.rw:not(:last-child)::after{content:"";position:absolute;left:21px;bottom:-14px;height:14px;width:2px;background:var(--g2)}.cs{grid-template-columns:repeat(3,minmax(0,1fr))}.cs.c4{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container (min-width:860px){.tms{grid-template-columns:repeat(var(--n),minmax(0,1fr))}}
+@media(min-width:768px){.org{padding:16px 20px}}@media(min-width:1024px){.pr{grid-template-columns:200px minmax(0,1fr) 170px}.line,.nd1{grid-column:auto}}
+.tm3 h2{display:flex;justify-content:space-between}.tm3 h2 span{font-weight:400}.em1{align-content:center;min-height:36px}.no{padding:2px}.zsx{display:grid;gap:8px}.cs.c4 .kc b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container (min-width:860px){.zsx.two{grid-template-columns:minmax(0,1fr) 190px}.gv{grid-template-columns:1fr 1fr}.gv .s{font-size:12px;line-height:1.3}.gv button{padding:6px 8px}}
+@container (max-width:559px){.cs:has(.em1){grid-template-columns:repeat(3,1fr)}.cs.c4{grid-template-columns:1fr 1fr!important}.cs .sl:not(.em1){grid-column:auto/span 1}}
 </style></head><body>
 <nav aria-label="主選單"></nav>
 <main>
@@ -219,69 +236,88 @@ document.querySelector('nav').innerHTML=`<span class="logo"><svg width="30" heig
 const P=[['ChimesERP',14,5,4,2,2],['PTI-ARES',3,2,1,1,1],['Yellow-Chick',1,1,0,0,1],['rivendell',5,1,0,0,1],['專案 E',2,0,0,0,0],['專案 F',1,0,0,0,0],['專案 G',0,0,0,0,0],['專案 H',0,0,0,0,0],['專案 I',0,0,0,0,0],['專案 J',0,0,0,0,0],['專案 K',0,0,0,0,0],['專案 L',0,0,0,0,0],['專案 M',0,0,0,0,0],['專案 N',0,0,0,0,0]];
 const X='gpt-6.3-astra',G4='gemini-4-neon',O='claude-opus-5-6';
 
-/* ticket: id -> title, state text, waits for the owner, who did what [step, worker, minutes] */
-const K={'ERP-4109':['匯出薪資名冊','沒寫誰能看',0,[]],'ERP-4110':['客戶頁加備註','審票中',0,[]],'PTI-816':['報告加匯出按鈕','跟 PTI-790 重複',0,[]],'ERP-4103':['請假單改兩步驟','等你看設計圖',1,[['開發','Gemini 1',7]]],'ERP-4105':['匯出 Excel 少一欄','排隊',0,[]],'ERP-4102':['附件可以預覽','第 2 輪，修 6 分',0,[['開發','Codex 1',22],['QA','Claude 1',5,'退回：手機打不開'],['開發','Codex 1',6]],1],'ERP-4108':['報表加篩選','排隊',0,[]],
-'ERP-4104':['請假送出後沒有通知','排隊',0,[]],'ERP-4106':['合約到期提醒','排隊',0,[]],'ERP-4107':['薪資四捨五入','排隊',0,[]],'ERP-4101':['報價單縮成一張 A4','第 1 輪，審 6 分',0,[['開發','Gemini 1',24],['QA','Codex 2',6]]],
-'PTI-812':['工程圖自動對正','審了 4 分',0,[['開發','Gemini 1',38],['QA','Codex 1',4]]],'PTI-815':['報告加版本號','排隊',0,[]],
-'YC-540':['匯入失敗說明原因','35 分沒動靜',1,[['開發','Gemini 1',44]]],'RIV-061':['自動開關 session','審了 5 分',0,[['開發','Gemini 1',21],['QA','Codex 1',5]]]};
-/* worker: name, model, job, session, tickets (the first one is in work) */
-const W={ChimesERP:[['Gemini 1',G4,'開發','3f9a',['ERP-4105','ERP-4108']],['Codex 1',X,'開發','91c4',['ERP-4102','ERP-4104','ERP-4106']],['Codex 2',X,'QA','b20d',['ERP-4101']],['Claude 1',O,'QA','d8f2',[]]],
-'PTI-ARES':[['Gemini 1',G4,'開發','6de1',['PTI-815']],['Codex 1',X,'QA','c9b5',['PTI-812']]],'Yellow-Chick':[['Gemini 1',G4,'開發','0b7e',['YC-540']],['Codex 1',X,'QA','52ac',[]]],rivendell:[['Gemini 1',G4,'開發','d310',[]],['Codex 1',X,'QA','7ac6',['RIV-061']]]};
-const OW={ChimesERP:['ERP-4103']},DN={ChimesERP:[8,6],'PTI-ARES':[3],'Yellow-Chick':[1],rivendell:[5]},Z={},R={ChimesERP:[['ERP-4110'],['ERP-4109']],'PTI-ARES':[[],['PTI-816']]};
-const H={ChimesERP:[['me','報價單印出來變兩頁，要一張 A4'],['ai','擬好票，門下省放行。Gemini 1 寫好了，現在 QA 在審。',['ERP-4101']],['me','為什麼部門主管看不到預算？'],['ai','因為「部門主管」沒有預算頁的權限，不是壞掉。要開放嗎？',[],['開放，開票','先不用']],['me','兩個問題：請假送出後沒有通知，匯出的 Excel 少一欄'],['ai','這是兩件事，各排一組。前一張走完圈就輪到。',['ERP-4104','ERP-4105']]],
-'ChimesERP/Gemini 1':[['ai','報價單寫好交給 QA 了。過了我才接下一張。',['ERP-4101']],['me','下一張是哪張？'],['ai','「匯出 Excel 少一欄」。']],
-'ChimesERP/Codex 1':[['ai','QA 退回：附件在手機打不開。正在修，第 2 輪。',['ERP-4102']]],'ChimesERP/Codex 2':[['ai','在審 Gemini 1 寫的報價單，5 項過了 3 項。',['ERP-4101']]]};
-let cur='ChimesERP',who=null,tk=null,no=4111,off='zs';
-const nm={[O]:'C',[X]:'X',[G4]:'G'},wk=n=>(W[cur]||[]).find(w=>w[0]===n),key=()=>cur+(who?'/'+who:''),hl=()=>H[key()]||=[],ow=p=>OW[p]||[],wt=p=>[...ow(p),...(W[p]||[]).flatMap(w=>w[4]).filter(t=>K[t][2])],holder=t=>(W[cur]||[]).find(w=>w[4].includes(t));
-const tkc=(t,p,on)=>`<button class="nd tm ${K[t][2]?'wait':on?'run':''}" data-q="${p}" data-tk="${t}" ${tk===t?'aria-current="true"':''}><b>${esc(K[t][0])}</b><span class="s ${K[t][2]?'wt':'mut'}">${K[t][1]}</span></button>`;
-const card=(t,p=cur)=>{const h=holder(t);return `<button class="tk ${K[t][2]?'wait':''}" data-q="${p}" data-tk="${t}"><span class="tt"><b>${esc(K[t][0])}</b><span class="${K[t][2]?'wt':'mut'}">${K[t][1]}</span></span>${h?`<span class="who"><span>${h[0]}</span><span class="id">${h[1]}</span></span>`:''}</button>`};
-const face=(w,p)=>{const n=w[4].length,a=w[4].find(t=>!K[t][2]&&K[t][1]!=='排隊');return `<button class="nd pn ${a?'now':''}" data-q="${p}" data-who="${w[0]}" ${who===w[0]&&!tk&&cur===p?'aria-current="true"':''}><span class="f ${nm[w[1]]}">${nm[w[1]]}</span><b>${w[0]}</b><span class="s mut">${w[2]}，${n?n+' 張':'有空'}</span></button>`};
-function tree(){const w=W[cur]||[],n=wt(cur).length,r=R[cur]||[[],[]],busy=w.flatMap(x=>x[4]).length;
- $('tabs').innerHTML='<button data-home>總覽</button>'+P.map(p=>`<button data-p="${p[0]}" aria-pressed="${cur===p[0]}">${p[0]}${wt(p[0]).length?'<span class="dw" title="等你"></span>':''}</button>`).join('');
- const O3=(id,f,name,job,s)=>`<button class="nd of" data-off="${id}" ${!who&&!tk&&off===id?'aria-current="true"':''}><span class="f C">${f}</span><b>${name}</b><span class="s mut"><span class="jb">${job}</span>${s}</span></button>`,ar='<span class="ar" aria-hidden="true">→</span>';
- const court=`<div class="court"><div class="nd me0"><span class="f U">你</span><b>老闆</b><span class="s ${n?'wt':'mut'}">${n} 件等你</span></div><span class="ar me0" aria-hidden="true">→</span>${O3('zs','中','中書省','擬稿，','寫票')}${ar}${O3('mx','門','門下省','審票，',r[1].length?`退回 ${r[1].length}`:'沒有退回')}${ar}${O3('ss','尚','尚書省','執行，',`在做 ${w.flatMap(x=>x[4]).filter(t=>K[t][1]!=='排隊').length}`)}</div>`;
- const dv=w.filter(x=>x[2]==='開發'),qa=w.filter(x=>x[2]!=='開發'),q=t=>K[t][1]==='排隊',L=(l,on)=>`<div class="lt">${l.map(t=>tkc(t,cur,on)).join('')}</div>`;
- $('tree').innerHTML=`${ow(cur).length?`<section class="ow"><b>等你決定 ${ow(cur).length}/3</b>${ow(cur).map(t=>tkc(t,cur)).join('')}</section>`:''}`+court+(dv.length?`<div class="dn"></div><div class="lps">${dv.map((x,i)=>{const a=qa[i],wq=x[4].filter(q),bk=x[4].filter(t=>K[t][4]),go=x[4].filter(t=>!q(t)&&!K[t][4]);
- return `<section class="lp"><h2>第${'一二三四五六'[i]}組<span>圈內 ${go.length+bk.length+(a?a[4].length:0)}/1，今天通過 ${DN[cur]?DN[cur][i]:0} 張</span></h2><div class="lw"><div class="lq"><p>${wq.length?'排隊':'沒有排隊'}</p>${wq.map(t=>tkc(t,cur)).join('')}</div><span class="inn" aria-hidden="true">→</span>
- <div class="rg"><div class="ld">${face(x,cur)}</div><div class="lo"><span class="lb">開發中 <i class="aw">→</i></span>${L(go,1)}</div><div class="la">${a?face(a,cur)+L(a[4],1):'<div class="nd va"><span class="f">?</span><b>QA</b><span class="s">空缺</span></div>'}</div><div class="lr"><span class="lb"><i class="aw bk">←</i> 退回修</span>${L(bk,1)}</div></div></div></section>`}).join('')}</div>`:'<p class="mut" style="text-align:center;margin-top:28px">這個專案還沒有組員</p>')}
-const talk=()=>hl().map(m=>m[0]==='me'?`<p class="me">${esc(m[1])}</p>`:`<div class="ai"><p>${esc(m[1])}</p>${(m[2]||[]).map(t=>card(t)).join('')}${m[3]?`<div class="opt">${m[3].map(o=>`<button class="pill" data-o>${o}</button>`).join('')}</div>`:''}</div>`).join('');
-function main(){const L=$('log');$('act').innerHTML='';
- if(tk){const t=K[tk],h=holder(tk);$('cr').innerHTML=`${cur}${h?` / <button data-q="${cur}" data-who="${h[0]}">${h[0]}</button>`:''}`;$('pn').textContent=t[0];$('msg').placeholder='補充這張票';
-  L.innerHTML=`<div class="card full"><p class="${t[2]?'wt':'mut'}">${tk}，${t[1]}</p><div style="margin-top:8px">${t[3].concat(t[3].length%2||!t[3].length?[[t[3].length?'QA':'開發']]:[]).map((r,i)=>{const w=r[1]&&wk(r[1]);return `<div class="sr ${w?'':'off'}"><b>${r[0]}</b><span>${w?`${r[1]}，${r[2]} 分<br><span class="s ${r[3]?'':'mut'}">${r[3]||'第 '+(1+(i>>1))+' 輪，'+w[1]}</span>`:'<span class="mut">還沒開始</span>'}</span>${w?`<button class="pill" data-q="${cur}" data-who="${r[1]}">找他</button>`:''}</div>`}).join('')}</div><div class="opt" style="margin-top:12px">${t[2]?'<button class="go" style="margin:0">看設計圖</button>':''}<button class="pill">換人做</button><button class="pill">暫停</button></div></div>`+(t.log||[]).map(m=>`<p class="me">${esc(m)}</p><div class="ai"><p>加進這張票了。（示意）</p></div>`).join('');L.scrollTop=t.log?1e6:0;return}
- if(!who&&off!=='zs'){const w=W[cur]||[],r=R[cur]||[[],[]],g=(h,l)=>l.length?`<h2>${h}</h2><div class="grid">${l.map(t=>card(t)).join('')}</div>`:'',f=y=>w.filter(x=>(x[2]==='開發')===y).flatMap(x=>x[4]),k=cur+off;
-  $('cr').textContent=cur+'（示意資料）';$('pn').textContent=off==='mx'?'門下省':'尚書省';$('msg').placeholder=off==='mx'?'問門下省為什麼退回':'跟尚書省說，例如哪張先做';
-  L.innerHTML=(off==='mx'?g('這張票合理嗎？',r[0])+g('退回中書',r[1]):g('圈內',w.flatMap(x=>x[4]).filter(t=>K[t][1]!=='排隊'))+g('排隊',f(true).filter(t=>K[t][1]==='排隊')))||'<p class="mut" style="margin:auto">現在沒有票</p>';
-  L.innerHTML+=(Z[k]||[]).map(m=>`<p class="me">${esc(m)}</p><div class="ai"><p>收到。（示意）</p></div>`).join('');L.scrollTop=Z[k]?1e6:0;return}
- const w=who&&wk(who);$('cr').textContent=w?`${cur} / ${w[2]}，${w[1]}，session ${w[3]}`:cur+'（示意資料）';$('pn').textContent=w?w[0]:'中書省';$('msg').placeholder=w?`跟 ${w[0]} 說`:'說 bug 或需求，我寫成票';
- L.innerHTML=talk()||`<p class="mut" style="margin:auto">${w?(w[4].length?`正在做「${K[w[4][0]][0]}」`:'上一張做完，記憶已清空，等下一張'):'說 bug 或需求，我寫成票'}</p>`;L.scrollTop=1e6}
-function draw(){tree();main();if(who||tk||off!=='zs')$('act').innerHTML='<button class="pill" data-zs>回中書</button>'}
+/* card: id -> title. A place is [station, team, text, round]; stations: zs mx ss q dev qa back dep live own */
+const TT={'ERP-3930':'報價單縮成一張 A4','ERP-3931':'請假送出要通知主管','ERP-3932':'匯出 Excel 補部門欄','ERP-3925':'合約到期提醒','ERP-3926':'薪資四捨五入','ERP-3921':'附件可以預覽','ERP-3918':'請假單改兩步驟','PTI-812':'工程圖自動對正','PTI-815':'報告加版本號','PTI-816':'報告加匯出按鈕','YC-540':'匯入失敗說明原因','RIV-064':'主控台資料','RIV-066':'門下省審票'};
+const T={ChimesERP:[[['Gemini 1',G4,'3f9a'],['Codex 2',X,'b20d']],[['Codex 1',X,'91c4'],['Claude 1',O,'d8f2']]],'PTI-ARES':[[['Gemini 1',G4,'6de1'],['Codex 1',X,'c9b5']]],'Yellow-Chick':[[['Gemini 1',G4,'0b7e'],['Codex 1',X,'52ac']]],rivendell:[[['Gemini 1',G4,'d310'],['Codex 1',X,'7ac6']]]};
+const PLAN={ChimesERP:['報價單和請假的三個問題',['ERP-3930','ERP-3931','ERP-3932']]};
+const S={'PTI-ARES':{'PTI-812':['qa',0,'查 4 分',1],'PTI-815':['dev',0,'做 12 分',1],'PTI-816':['mx',0,'審卡中']},'Yellow-Chick':{'YC-540':['dev',0,'35 分沒動靜',1,1]},rivendell:{'RIV-064':['dev',0,'做 3 分',2],'RIV-066':['q',0,'',1]}};
+const BASE={'ERP-3918':['own',0,'等你看設計圖',0,1],'ERP-3926':['q',1,'',1],'ERP-3921':['live',0,'v1.41，14:20 結案']};
+const STEP=[
+['你講需求，中書省拆成三張卡',{'ERP-3930':['zs',0,'剛擬好'],'ERP-3931':['zs',0,'剛擬好'],'ERP-3932':['zs',0,'剛擬好'],'ERP-3925':['dev',1,'做 6 分',1]}],
+['門下省開三個 session，一人審一張',{'ERP-3930':['mx',0,'審卡中'],'ERP-3931':['mx',1,'審卡中'],'ERP-3932':['mx',2,'審卡中'],'ERP-3925':['dev',1,'做 7 分',1]}],
+['審過的到尚書省，等分派',{'ERP-3930':['ss',0,'派給第一組'],'ERP-3931':['ss',1,'派給第二組'],'ERP-3932':['mx',2,'審卡中'],'ERP-3925':['dev',1,'做 8 分',1]}],
+['分派到組：太守做一張，其他排隊',{'ERP-3930':['dev',0,'做 2 分',1],'ERP-3932':['q',0,'',1],'ERP-3931':['q',1,'',1],'ERP-3925':['dev',1,'做 10 分',1]}],
+['太守做完交給刺史，馬上開新 session 做下一張',{'ERP-3930':['qa',0,'查 3 分',1],'ERP-3932':['dev',0,'做 3 分',1],'ERP-3931':['dev',1,'做 4 分',1],'ERP-3925':['qa',1,'查 2 分',1]}],
+['刺史發現問題，退回，決定給誰修',{'ERP-3930':['back',0,'直式紙張還是兩頁',1],'ERP-3932':['dev',0,'做 9 分',1],'ERP-3931':['dev',1,'做 10 分',1],'ERP-3925':['dep',1,'驗收 3/5']}],
+['退回的卡插到佇列最前面，修第 2 輪',{'ERP-3930':['dev',0,'做 4 分',2],'ERP-3932':['qa',0,'查 5 分',1],'ERP-3931':['qa',1,'查 6 分',1],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
+['刺史通過就合併，合併後再驗收一次',{'ERP-3930':['qa',0,'查 2 分',2],'ERP-3932':['dep',0,'合併中'],'ERP-3931':['dep',1,'驗收 4/5'],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
+['小修自己先上，其他的等今晚一批',{'ERP-3930':['dep',2,'v1.45，今晚 02:00'],'ERP-3932':['dep',2,'v1.44，今晚 02:00'],'ERP-3931':['live',0,'v1.43，17:05 結案'],'ERP-3925':['dep',2,'v1.42，今晚 02:00']}],
+['上線確認正常，卡片結案，session 清空',{'ERP-3930':['live',0,'v1.45，02:14 結案'],'ERP-3932':['live',0,'v1.44，02:14 結案'],'ERP-3931':['live',0,'v1.43，17:05 結案'],'ERP-3925':['live',0,'v1.42，02:14 結案']}]];
+const NM={zs:'中書省',mx:'門下省',ss:'尚書省',q:'排隊',dev:'太守',qa:'刺史',back:'退回',dep:'部署',live:'結案',own:'等你'},CN='一二三四五六',DS=['合併','驗收','發版'];
+let cur='ChimesERP',step=5,off='zs',tk=null,no=3940;const moved={},extra={},Z={};
+const st=p=>p==='ChimesERP'?{...BASE,...STEP[step][1],...moved,...extra[p]}:{...S[p],...extra[p]};
+const at=(k,t,p=cur)=>Object.entries(st(p)).filter(([,v])=>v[0]===k&&(t==null||v[1]===t)),mine=id=>(PLAN[cur]||[,[]])[1].includes(id);
+const nm={[O]:'C',[X]:'X',[G4]:'G'};
+const place=v=>v[0]==='dep'?DS[v[1]]:['q','dev','qa','back'].includes(v[0])?`第${CN[v[1]]}組${NM[v[0]]}`:NM[v[0]];
+const kc=(id,v,sub)=>`<button class="kc ${v[4]?'wait':''} ${mine(id)?'pl':''}" data-tk="${id}" ${tk===id?'aria-current="true"':''}><span class="s id">${id}${v[3]>1?`<em>第 ${v[3]} 輪</em>`:''}</span><b>${esc(TT[id])}</b>${(sub??v[2])?`<span class="s ${v[4]?'wt':'mut'}">${sub??v[2]}</span>`:''}</button>`;
+const none=t=>`<p class="s mut no">${t}</p>`;
+const row=(id,f,name,sub,body)=>`<div class="rw"><button class="of2" data-off="${id}" ${!tk&&off===id?'aria-current="true"':''}><span class="f C">${f}</span><b>${name}</b><span class="s mut">${sub}</span></button><div class="rb">${body}</div></div>`;
+function person(w,role,key,i,now,extraHtml){const c=now[0],m=c?(role==='太守'?64:38):0;
+ return `<div class="ps"><button class="ph" data-off="${key}" ${!tk&&off===key?'aria-current="true"':''}><span class="f ${nm[w[1]]}">${nm[w[1]]}</span><b>${role}</b><span class="s mut">${w[1]}</span></button>
+ <h3>${role==='太守'?'正在做':'正在檢查'}</h3>${c?kc(c[0],c[1]):none('空著，等下一張')}
+ ${c?`<div class="mem"><span class="s mut">session ${w[2]}</span><i style="--v:${m}%"></i><span class="s mut">記憶 ${m}%</span></div>`:''}${extraHtml}</div>`}
+function tree(){const V=st(cur),t=T[cur]||[],pl=PLAN[cur];
+ $('tabs').innerHTML='<button data-home>總覽</button>'+P.map(p=>`<button data-p="${p[0]}" aria-pressed="${cur===p[0]}">${p[0]}${own(p[0]).length?'<span class="dw" title="等你"></span>':''}</button>`).join('');
+ const o=at('own'),z=at('zs'),plan=pl?`<div class="plan"><p><span class="s mut">這次規劃</span><b>${pl[0]}</b></p><div class="chs">${pl[1].map(id=>`<button class="ch2" data-tk="${id}"><b>${id}</b><span class="s mut">${place(V[id])}</span></button>`).join('')}</div></div>`:'';
+ const mx=at('mx'),slot=[0,1,2].map(i=>{const c=mx.find(([,v])=>v[1]===i);return c?`<div class="sl"><h3>session ${i+1}</h3>${kc(c[0],c[1])}</div>`:`<div class="sl em1"><h3>session ${i+1}，空</h3></div>`}).join('');
+ const ss=at('ss'),team=t.map((g,i)=>{const q=at('q',i),b=at('back',i),d=at('dev',i),qa=at('qa',i),oth=t.length>1?`第${CN[1-i]}組 ${t[1-i][0][0]}`:'其他模型';
+  return `<section class="tm3"><h2>第${CN[i]}組<span class="s mut">分支 team-${i+1}</span></h2><div class="pp">${person(g[0],'太守','d'+i,i,d,`<h3>排隊</h3>${q.length?q.map(([id,v])=>kc(id,v,v[3]>1?'接回原本的 session':'開新 session')).join(''):none('沒有')}`)}
+  ${person(g[1],'刺史','q'+i,i,qa,`<h3>退回</h3>${b.length?b.map(([id,v])=>kc(id,v)+`<div class="gv" role="group" aria-label="給誰修"><button data-give="${id}" data-t="${i}"><b>給本組</b><span class="s">${g[0][0]}，記得前因</span></button>${t.length>1?`<button data-give="${id}" data-t="${1-i}"><b>換模型</b><span class="s">${oth}，重新看</span></button>`:''}</div>`).join(''):none('沒有')}`)}</div></section>`}).join('');
+ const dp=at('dep'),lv=at('live');
+ $('tree').innerHTML=(cur==='ChimesERP'?`<div class="stp"><button data-s="-1" aria-label="上一步" ${step?'':'disabled'}>‹</button><p><b>${STEP[step][0]}</b><span class="s mut">示範 ${step+1}/${STEP.length}</span></p><button data-s="1" aria-label="下一步" ${step<STEP.length-1?'':'disabled'}>›</button></div>`:'')
+ +row('zs','中','中書省','擬卡',plan||o.length||z.length?`<div class="zsx ${plan&&o.length?'two':''}">${plan}${(plan?o:z.concat(o)).map(([id,v])=>kc(id,v)).join('')}</div>`:none('沒有新的規劃'))
+ +row('mx','門','門下省','審卡',`<div class="cs">${slot}</div>`)
+ +row('ss','尚','尚書省','分派',ss.length?`<div class="cs">${ss.map(([id,v])=>kc(id,v)).join('')}</div>`:none(t.length?'都派完了':'這個專案還沒有組'))
+ +(t.length?`<div class="tms" style="--n:${t.length}">${team}</div>`:'')
+ +row('dep','部','部署','中央，上線才結案',`<div class="cs c4">${[...DS.map((h,i)=>[h,dp.filter(([,v])=>v[1]===i)]),['上線，結案',lv]].map(([h,l])=>`<div class="sl ${l.length?'':'em1'}"><h3>${h}${l.length>2?`，${l.length} 張`:''}</h3>${l.slice(0,2).map(([id,v])=>kc(id,v)).join('')}</div>`).join('')}</div>`)}
+const H={ChimesERP:[['me','報價單印出來變兩頁。請假送出後主管沒收到通知。匯出的 Excel 少了部門。'],['ai','這是三件事，我拆成三張卡，送門下省審。',['ERP-3930','ERP-3931','ERP-3932']]]};
+const card=id=>{const v=st(cur)[id];return `<button class="tk ${v[4]?'wait':''}" data-tk="${id}"><span class="tt"><b>${id}</b><span class="mut">${place(v)}</span></span><span>${esc(TT[id])}</span></button>`};
+function who(){const m=/^([dq])(\d)$/.exec(off);if(m){const w=T[cur][m[2]][m[1]==='d'?0:1];return [m[1]==='d'?'太守':'刺史',`第${CN[m[2]]}組，${w[0]}，session ${w[2]}`,at(m[1]==='d'?'dev':'qa',+m[2])]}
+ return {zs:['中書省',cur+'（示意資料）',[]],mx:['門下省','審卡本身合不合理',at('mx')],ss:['尚書省','分派和換組',at('ss')],dep:['部署','正式的晚上上，小修現在上',at('dep')]}[off]}
+function main(){const L=$('log');$('act').innerHTML=off!=='zs'||tk?'<button class="pill" data-zs>回中書</button>':'';
+ if(tk){const v=st(cur)[tk],go=['zs','mx','ss','dev','qa','dep','live'],x=go.indexOf({q:'ss',back:'qa',own:'zs'}[v[0]]||v[0]);$('cr').textContent=cur+'，'+tk;$('pn').textContent=TT[tk];$('msg').placeholder='補充這張卡';
+  L.innerHTML=`<div class="card full"><ol class="way">${go.map((g,i)=>`<li class="${i<x?'d':i===x?'n':''}"><b>${NM[g]}</b><span class="s ${v[4]?'wt':'mut'}">${i===x?v[2]||'排隊':i<x?'過了':''}</span></li>`).join('')}</ol></div>`+(Z[tk]||[]).map(m=>`<p class="me">${esc(m)}</p><div class="ai"><p>寫進這張卡了。（示意）</p></div>`).join('');return}
+ const [n,s,c]=who();$('pn').textContent=n;$('cr').textContent=s;$('msg').placeholder=off==='zs'?'說 bug 或需求，我拆成卡':`跟${n}說`;
+ const talk=off==='zs'?(H[cur]||[]).map(m=>m[0]==='me'?`<p class="me">${esc(m[1])}</p>`:`<div class="ai"><p>${esc(m[1])}</p>${(m[2]||[]).map(card).join('')}</div>`).join(''):c.map(([id])=>card(id)).join('')+(Z[cur+off]||[]).map(m=>`<p class="me">${esc(m)}</p><div class="ai"><p>收到。（示意）</p></div>`).join('');
+ L.innerHTML=talk||`<p class="mut" style="margin:auto">${off==='zs'?'說 bug 或需求，我拆成卡':'現在手上沒有卡'}</p>`;L.scrollTop=1e6}
+function draw(){tree();main()}
+const show=v=>document.querySelector('.ws').dataset.t=v,own=p=>Object.entries(st(p)).filter(([,v])=>v[4]);
+document.querySelector('.ws').onclick=e=>{const b=e.target.closest('button');if(!b||b.type==='submit'&&b.closest('form'))return;const d=b.dataset;
+ if('home' in d)return location.hash='home';if(b.id==='bk')return show('tree');
+ if(b.id==='tb'||'zs' in d){off='zs';tk=null;show('main')}
+ else if(d.s){step+=+d.s;for(const k in moved)delete moved[k];if(tk&&!st(cur)[tk])tk=null}
+ else if(d.give){moved[d.give]=['q',+d.t,'',2]}
+ else if(d.off){off=d.off;tk=null;show('main')}else if(d.tk){tk=d.tk;show('main')}
+ else if(d.p){cur=d.p;off='zs';tk=null}else return;draw()};
+function say(v){if(tk){(Z[tk]||=[]).push(v);return draw()}if(off!=='zs'){(Z[cur+off]||=[]).push(v);return draw()}
+ const h=H[cur]||=[];h.push(['me',v]);
+ if(/[?？]|嗎|為什麼|怎麼/.test(v))h.push(['ai','我查一下程式和資料再回答你。（示意）']);
+ else{const l=v.split(/[。；;\n]/).map(x=>x.trim()).filter(Boolean),pre={ChimesERP:'ERP-','PTI-ARES':'PTI-','Yellow-Chick':'YC-',rivendell:'RIV-'}[cur]||'T-',ids=l.map((x,i)=>{const id=pre+no++;TT[id]=x.slice(0,18);(extra[cur]||={})[id]=['mx',i%3,'審卡中'];return id});h.push(['ai',`拆成 ${ids.length} 張卡，送門下省審。`,ids])}draw()}
+
 /* skills: station of the loop -> skills -> use in each project (2 often, 1 used, 0 installed) */
-const SK=[['擬票',[['requirement','寫需求',[2,1,1,1]],['spine-roadmap','開票規矩',[2,2,1,2]]]],['審票',[['dev-size-gate','票太大就拆',[1,0,0,1]]]],['開發',[['agent-code-dispatch','派工給組員',[2,2,1,2]],['db-migration','改資料表',[2,1,1,0]],['mockup','先畫圖',[1,0,1,2]]]],['QA',[['qa-dataflow','查資料流',[2,1,0,0]],['qa-testing','測畫面',[1,1,1,0]]]],['上線',[['spine-versioning','出版本',[2,2,1,2]],['dev-deploy-gate','上線前檢查',[2,0,0,0]]]]];
+const SK=[['擬卡',[['requirement','寫需求',[2,1,1,1]],['spine-roadmap','開卡規矩',[2,2,1,2]]]],['審卡',[['dev-size-gate','卡太大就拆',[1,0,0,1]]]],['太守開發',[['agent-code-dispatch','派工給組員',[2,2,1,2]],['db-migration','改資料表',[2,1,1,0]],['mockup','先畫圖',[1,0,1,2]]]],['刺史檢查',[['qa-dataflow','查資料流',[2,1,0,0]],['qa-testing','測畫面',[1,1,1,0]]]],['部署',[['spine-versioning','出版本',[2,2,1,2]],['dev-deploy-gate','上線前檢查',[2,0,0,0]]]]];
 const UNUSED=[["backend", 29], ["workflow", 17], ["docs", 14], ["platform", 12], ["sales", 7], ["quality", 6], ["其他", 36]];
 $('sk').innerHTML='<span></span>'+['ERP','PTI','YC','RIV'].map(x=>`<b class="s">${x}</b>`).join('')+SK.map(([g,l])=>`<h2>${g}</h2>`+l.map(s=>`<span class="skn"><b>${s[1]}</b><span class="s mut">${s[0]}</span></span>${s[2].map((v,i)=>`<i class="u${v}" role="img" aria-label="${['有裝，沒用','用過','常用'][v]}" data-tip="${['ChimesERP','PTI-ARES','Yellow-Chick','rivendell'][i]}：${['有裝，沒用','用過','常用'][v]}"></i>`).join('')}`).join('')).join('');
 $('un').innerHTML=`${UNUSED.reduce((s,x)=>s+x[1],0)}<span class="s mut"> 個</span>`;
 $('ul').innerHTML=UNUSED.map(x=>`<div class="ub"><span>${x[0]}</span><i style="--v:${Math.min(100,x[1]/UNUSED[0][1]*100)}%"></i><b>${x[1]}</b></div>`).join('');
-/* overview: one row for each project; the dot on the ring is the place of the ticket */
-const spot=(d,a)=>{const q=a&&a[4][0],t=q||d[4].find(t=>K[t][1]!=='排隊');return t?[t,q?[43,16]:K[t][4]?[26,27]:[26,5]]:null};
-const ring=s=>`<svg class="mr" viewBox="0 0 52 32" aria-hidden="true"><rect x="9" y="5" width="34" height="22" rx="11" fill="none" stroke="${s?'#8aa399':'#d1ddd5'}" stroke-width="2.500"/>${s?`<circle cx="${s[1][0]}" cy="${s[1][1]}" r="5" fill="${K[s[0]][2]?'#f59e0b':'#2d4a3e'}"/>`:''}</svg>`;
-function home(){const act=P.map(p=>{const n=p[0],w=W[n]||[],D=w.filter(x=>x[2]==='開發'),Q=w.filter(x=>x[2]!=='開發'),L=D.map((d,i)=>spot(d,Q[i]));return {n,done:p[1],L,q:D.flatMap(d=>d[4]).filter(t=>K[t][1]==='排隊').length,o:wt(n)}}),on=act.filter(p=>p.o.length||p.q||p.L.some(Boolean)).sort((a,b)=>b.o.length-a.o.length||b.L.filter(Boolean).length-a.L.filter(Boolean).length),off=act.filter(p=>!on.includes(p)),all=on.reduce((s,p)=>s+p.o.length,0),mx=Math.max(...act.map(p=>p.done),1);
+/* overview: one row for each project, one dot for each card on the line from draft to live */
+const LINE=[['zs','中書'],['mx','門下'],['ss','尚書'],['dev','太守'],['qa','刺史'],['dep','部署']],TO={q:'ss',back:'qa',own:'zs'};
+function home(){const a=P.map(p=>({n:p[0],done:p[1],c:Object.entries(st(p[0])).filter(([,v])=>v[0]!=='live'),o:own(p[0])})),on=a.filter(p=>p.c.length).sort((x,y)=>y.o.length-x.o.length||y.c.length-x.c.length),all=on.reduce((s,p)=>s+p.o.length,0),mx=Math.max(...a.map(p=>p.done),1);
  $('hh').innerHTML=`${on.length} 個專案在跑，${all?`<em>${all} 件等你</em>`:'沒有事等你'}`;
- $('hl').innerHTML=on.map(p=>`<button class="pr ${p.o.length?'wait':''}" data-in="${p.n}"><span class="pn1"><b>${p.n}</b>${p.o.length?`<span class="wt">${esc(K[p.o[0]][0])}，${K[p.o[0]][1]}</span>`:'<span class="mut">正常</span>'}</span><span class="lps1">${p.L.map(s=>`<span class="l1">${ring(s)}<span>${s?`<b>${esc(K[s[0]][0])}</b><span class="s ${K[s[0]][2]?'wt':'mut'}">${s[1][0]>40?'QA':K[s[0]][4]?'退回修':'開發'}，${K[s[0]][1]}</span>`:'<span class="mut">空的，等下一張</span>'}</span></span>`).join('')}</span><span class="nq"><b>${p.q}</b><span class="s mut">排隊</span></span><span class="nd1"><b>${p.done}</b><span class="s mut">今天通過</span><i style="--v:${p.done/mx*100}%"></i></span></button>`).join('');
- $('hi').innerHTML=off.map(p=>`<button class="pill" data-in="${p.n}">${p.n}${p.done?`<span class="mut s">　通過 ${p.done}</span>`:''}</button>`).join('')}
-document.querySelector('[data-v=home]').onclick=e=>{const b=e.target.closest('[data-in]');if(!b)return;cur=b.dataset.in;off='zs';tk=who=null;show('tree');draw();location.hash='work'};
-const show=v=>document.querySelector('.ws').dataset.t=v;
-document.querySelector('.ws').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,tab=b.parentElement.id==='tabs';
- if('home' in d)return location.hash='home';if(b.id==='bk')return show('tree');if(b.id==='tb'){off='zs';tk=who=null;show('main');return draw()}if('o' in d)return say(b.textContent);if('zs' in d){off='zs';tk=who=null;show('main');return draw()}
- if(d.off){off=d.off;tk=who=null;show('main')}
- else if(d.tk){tk=d.tk;who=null;show('main')}
- else if(d.who){who=d.who;tk=null;show('main')}
- else if(d.p){cur=d.p;off='zs';tk=who=null}
- else return;draw()};
-const open1=v=>{const id=({ChimesERP:'ERP-','PTI-ARES':'PTI-','Yellow-Chick':'YC-',rivendell:'RIV-'}[cur]||'T-')+no++,c=W[cur]||=[['Gemini 1',G4,'開發','新開',[]],['Codex 1',X,'QA','新開',[]]],D=c.filter(x=>x[2]==='開發'),Q=c.filter(x=>x[2]!=='開發'),ld=x=>x[4].length+(Q[D.indexOf(x)]?.[4].length||0),w=[...D].sort((a,b)=>ld(a)-ld(b))[0],q=ld(w);K[id]=[/開放/.test(v)?'部門主管可以看預算':v.slice(0,18),q?'排隊':'剛開始',0,q?[]:[['開發',w[0],0]]];w[4].push(id);return [id,w[0],q]};
-function say(v){if(!who&&!tk&&off!=='zs'){(Z[cur+off]||=[]).push(v);return draw()}if(tk){(K[tk].log||=[]).push(v);return draw()}
- const h=hl();h.push(['me',v]);if(who){const w=wk(who);h.push(['ai',w[4].length?'收到，手上這段做完就處理。（示意）':'好，我來看。（示意）']);return draw()}
- if(/先不用/.test(v))h.push(['ai','好，不改。']);else if(/[?？]|嗎|為什麼|怎麼/.test(v))h.push(['ai','我查一下程式和資料再回答你。（示意）']);
- else{const [id,n,q]=open1(v);h.push(['ai',`擬好 ${id}，門下省放行，尚書省派給 ${n}${q?`，前面還有 ${q} 張`:'，馬上做'}。`,[id]])}draw()}
+ $('hl').innerHTML=on.map(p=>`<button class="pr ${p.o.length?'wait':''}" data-in="${p.n}"><span class="pn1"><b>${p.n}</b>${p.o.length?`<span class="wt">${p.o[0][0]} ${p.o[0][1][2]}</span>`:'<span class="mut">正常</span>'}</span><span class="line">${LINE.map(([k,l])=>{const c=p.c.filter(([,v])=>(TO[v[0]]||v[0])===k);return `<span class="stn"><span class="dots">${c.map(([id,v])=>`<i class="${v[4]?'w':''}" title="${id} ${esc(TT[id])}"></i>`).join('')}</span><span class="s ${c.length?'':'mut'}">${l}${c.length?' '+c.length:''}</span></span>`}).join('')}</span><span class="nd1"><b>${p.done}</b><span class="s mut">今天上線</span><i style="--v:${p.done/mx*100}%"></i></span></button>`).join('');
+ $('hi').innerHTML=a.filter(p=>!p.c.length).map(p=>`<button class="pill" data-in="${p.n}">${p.n}${p.done?`<span class="mut s">　上線 ${p.done}</span>`:''}</button>`).join('')}
+document.querySelector('[data-v=home]').onclick=e=>{const b=e.target.closest('[data-in]');if(!b)return;cur=b.dataset.in;off='zs';tk=null;show('tree');draw();location.hash='work'};
+
 $('say').onsubmit=e=>{e.preventDefault();const v=$('msg').value.trim();if(v){$('msg').value='';say(v)}};
 $('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('say').requestSubmit()}};
 A('dialog').forEach(d=>d.onclick=e=>{if(e.target===d)d.close()});

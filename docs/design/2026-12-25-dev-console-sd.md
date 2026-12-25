@@ -81,30 +81,44 @@ Two returns of one ticket: the drafter asks the owner.
 Chat messages never go to GitHub by themselves. rivendell is a public repo: the drafter puts no customer name,
 key or amount of a customer in a ticket, and `scripts/tickets.py` checks the draft before the create.
 
-## The loop and its checks
+## The way of a card and its checks
 
-Owner 2026-12-25: 「我要看到 ticket 在這個 loop」「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」.
-ChimesERP collected finished tickets with no acceptance because a developer could always start the next one.
-A program enforces these rules. A text in a skill is not enough.
+Owner 2026-12-25: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」, and the way of a card from plan to deployment:
+中書省 splits one plan into cards; at 門下省 one session reviews each card; 尚書省 assigns; 太守 (developer) and
+刺史 (QA) work; then 合併, 驗收, 發版, 上線. 「部署完成後，卡片才算結案」「理論上一組是一個 branch」.
 
-1. One team has one ticket in its loop. The loop is: developer, QA, back to the developer when it does not pass.
-2. The next ticket enters only when the present ticket leaves. It leaves in three ways only: merged and accepted
-   (the issue is closed by `sk tickets accept`), sent back to 中書省, or waiting for the owner (`owner:decide`).
-3. At most 3 tickets of a project wait for the owner. At the limit no new ticket enters.
-4. `sk code exec` refuses a writer run for a second ticket of the team. There is no option to skip the check.
-   Only an edit of `.sk/court.json` in a pull request changes a limit.
-5. The program starts the QA when the writer run ends, and the developer again when the QA returns the ticket.
-   No person and no model has to remember it.
-6. A loop with no action for 30 min of awake time: the program starts the step again one time. The second time
-   the ticket gets `owner:decide`.
-7. `sk loop check` lists each ticket that breaks a rule: in progress with no run, in review with no QA, two tickets
-   in one loop, a merged ticket with no acceptance. It exits 1. `sk check` calls it, and the overview shows it.
+| Station | What the owner sees | Limit that a program enforces |
+|---|---|---|
+| 中書省 | The plan and where each of its cards is now | At most 3 cards of a project wait for the owner |
+| 門下省 | One session for each card, 3 at the same time | A card with no pass does not go on |
+| 尚書省 | Cards that wait for a team | It assigns only to a team with a free place |
+| 太守 | The card in work, the queue, the session and its memory, and if the next card opens a new session | 1 card in work. No next card while 2 cards wait for the 刺史 |
+| 刺史 | The card in check, and the returned cards | 1 card in check. It starts with no person when the 太守 ends |
+| 部署 | 合併, 驗收, 發版, 上線 | A card is closed only after 上線 and the health check. 15 cards at most between 合併 and 上線 |
 
-GitHub and the run records are the only facts. The program computes the loop from them; it keeps no second list.
+- `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
+  `.sk/court.json` changes a limit.
+- Session: a new card opens a new session. A card that returns to the same team continues its old session. A card that
+  goes to another team starts a new session there.
+- Return: the first return goes to the same team. The second return goes to a team with another model. The owner can
+  choose differently on the card. A returned card goes to the front of the queue.
+- No action for 30 min of awake time: the program starts the step again one time, then the card waits for the owner.
+- `sk loop check` lists each card that breaks a rule and exits 1. `sk check` calls it, and the overview shows it.
+- GitHub and the run records are the only facts. The program computes the place of a card; it keeps no second list.
+
+Open, not decided by the owner:
+
+1. Merge. Owner: 「合併這件事要回到中央，只是我還在想要怎麼處理」. Proposal: a merge queue of 尚書省, run by a program, one card at
+   a time: take the newest main, run the tests, merge. A conflict or a failed test sends the card back to its team.
+2. Branch. One branch for each team is the owner's idea. Proposal: the team keeps one work folder, and the branch in it is
+   `team-1/<card>`, cut from the newest main for each card. With one long branch, a card could not merge before the card
+   below it, and a returned card could not go to another team.
+3. Deployment. Proposal: 合併, 驗收 and 發版 for each card; 上線 in one batch each night. A small fix, and a card that changes
+   the tables, goes live alone.
 
 ## Overview and skills
 
-- The first page lists all projects, one row each: the place of each ticket on its loop, the queue, the passed
+- The first page lists all projects, one row each: the station of each card, the queue, the passed
   tickets of today, and what waits for the owner. A row opens the project. The overview only reads; it assigns no work.
 - The skills page shows which project uses which skill at which step (擬票, 審票, 開發, QA, 上線), and the skills that no
   project uses. Measured 2026-12-25 from 30 days of Claude sessions: 148 skills, 27 called, 121 not called.

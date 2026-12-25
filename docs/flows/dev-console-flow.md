@@ -5,8 +5,8 @@ Mockup: `apps/dashboard-web/mockups/dev-console/console.html`. Design: `docs/des
 
 ## The first page
 
-The owner opens the console on the overview: one row for each project. A click on a row opens the loops and the chat
-of that project. A ticket sits on the ring at the place where it is now.
+The owner opens the console on the overview: one row for each project. A click on a row opens the stations and the chat
+of that project. A card stands at the station where it is now: 中書省, 門下省, 尚書省, 太守, 刺史, 部署.
 
 ## Main path
 
