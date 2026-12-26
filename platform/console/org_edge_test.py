@@ -153,6 +153,18 @@ class OrgEdgeRulesTest(OrgFixtureTestCase):
         ])
         self.assertEqual([card["id"] for card in org["cards"]], ["RIV-470"])
 
+    def test_odd_values_do_not_break_the_project(self) -> None:
+        odd = make_issue(73, "RIV-483", "ODD", "Circled number", labels=["status:queued", "team:①", "team:²"])
+        no_labels = {**make_issue(74, "RIV-484", "ODD", "Labels are a number"), "labels": 5}
+        self.write_issues([odd, no_labels])
+        self.write_runner({"pid": 1, "current": {
+            "repo": "manibari/rivendell", "ticket": "RIV-483", "session_id": "s", "session_pid": 10**30,
+        }})
+        org = self.run_build()
+        card = card_by_id(org, "RIV-483")
+        self.assertEqual((card["state"], card["team"]), ("queued", None))
+        self.assertEqual(stock_by_id(org, "RIV-484")["state"], "open")
+
     def test_a_lost_session_is_not_working_while_the_runner_lives(self) -> None:
         self.write_issues([make_issue(72, "RIV-482", "WORK", "In progress", labels=["status:in-progress"])])
         for state, pid in (("missing", None), ("working", 99999999)):

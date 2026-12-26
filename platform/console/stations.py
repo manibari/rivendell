@@ -91,7 +91,7 @@ def find_team_by_labels(teams: list[dict[str, Any]], labels: list[str]) -> dict[
         for team in teams:
             if team["id"].lower() == raw_lower:
                 return team
-        if raw.isdigit():
+        if raw.isdecimal():
             prefixed = f"team-{raw}"
             for team in teams:
                 if team["id"].lower() == prefixed:

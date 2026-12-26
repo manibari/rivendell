@@ -51,7 +51,7 @@ def _read_issue_page(repo: str, page: int) -> tuple[list[dict[str, Any]] | None,
         return None, make_err("gh 回傳不是有效的 JSON")
     if not isinstance(payload, list):
         return None, make_err("gh 回傳的 issues 格式錯誤")
-    if not all(isinstance(item, dict) for item in payload):
+    if not all(isinstance(item, dict) and isinstance(item.get("number"), int) for item in payload):
         return None, make_err("gh 回傳的 issue 項目格式錯誤")
     return payload, status
 
@@ -159,7 +159,7 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
                 lbl["name"].strip() if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
                 else str(lbl).strip()
             ))
-            for lbl in (item.get("labels") or [])
+            for lbl in (item["labels"] if isinstance(item.get("labels"), list) else [])
             if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
             or (isinstance(lbl, str) and lbl.strip())
         })

@@ -67,7 +67,7 @@ def pid_alive(pid: Any) -> bool:
         return True
     except PermissionError:
         return True
-    except (ValueError, TypeError, ProcessLookupError, OSError):
+    except (ValueError, TypeError, OverflowError, OSError):
         return False
 
 
