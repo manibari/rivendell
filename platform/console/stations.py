@@ -279,7 +279,9 @@ def place_card(
     elif winning_key == "work":
         if live_writer_runs:
             station, state = "dev", "working"
-            _bind_dev_live(live_writer_runs[-1])
+            # With more than one live writer, the developer of the label comes first.
+            own = [run for run in live_writer_runs if label_team and run["executor"] == label_team["dev"]["executor"]]
+            _bind_dev_live((own or live_writer_runs)[-1])
         elif runner_matches and runner_current is not None:
             station, state = "dev", "working"
             minutes = minutes_fn(runner_current["started_at"], now_ts)

@@ -49,9 +49,14 @@ class PlacementRulesTest(unittest.TestCase):
             team = next(team for team in teams if team["id"] == card["team"])
             if station == "work" and any(run["executor"] != team["qa"]["executor"] for run in live):
                 self.assertEqual(card["state"], "working", case)
+            writes = [run["session_id"] for run in live if run["executor"] == team["dev"]["executor"]]
+            if station == "work" and writes:
+                self.assertIn(card["session_id"], writes, case)
+                self.assertEqual(team["dev"]["session"]["session_id"], card["session_id"], case)
             checks = [run["session_id"] for run in live if run["executor"] == team["qa"]["executor"]]
             if station == "check" and checks:
                 self.assertIn(card["session_id"], checks, case)
+                self.assertEqual(team["qa"]["session"]["session_id"], card["session_id"], case)
 
 
 if __name__ == "__main__":
