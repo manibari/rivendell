@@ -405,7 +405,7 @@ The owner gets messages for 卡住, 等你 and 結案 only.
 The console computes the gate from GitHub and the run records. It never guesses a gate that has no record: such a gate shows 沒有紀錄.
 
 A result of gate 8, 9, 10 or 12 is **current** when no work commit of the ticket came after it. A work commit names the ticket and changes the
-work; a merge of main into the branch and a release commit are not work commits. An older result stays in the record of the card, but
+work; a merge of main into the branch and a release commit are not work commits. A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
 A pass of gate 12 is also not current after main or the branch changed, or after the merge stopped: the branch is tested again. A failure of gate 12 stays current until a work commit.
