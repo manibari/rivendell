@@ -301,21 +301,20 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | What is live | Deployment `production` with its status | The number next to the project name comes from here, not from the release |
 | End of a card | Issue closed as `completed`, after the deployment succeeded | Not done: `not planned`. The same as another one: `duplicate`, with the link |
 
-| Label | Gate, when no record says something else |
+| Label | Gate, when no rule before the labels applies |
 |---|---|
-| none of the labels below | 3 |
 | `gate:returned` | 2. A plan that is not agreed is not an issue yet |
 | `gate:waiting` | 3 |
 | `gate:passed` | 4 |
 | `status:queued`, `status:returned` | 6 |
-| `status:in-progress` | 7 with a live session. With none, the records decide; a card with no record goes to 3 |
-| `status:qa` | 9, or 10 after the review passed |
+| `status:in-progress` | None. Only a proof of work puts a card at 7 |
+| `status:qa` | 9 |
 | `status:passed` | 11 |
 | `status:merge` | 12 |
-| `status:review` | It is in main. 10 while it has no acceptance, else 14 |
+| `status:review` | 10. It means "in main, waits for acceptance" |
 | `status:release` | 15 |
 
-The labels of the gates 4, 5, 8, 13 and 16 to 18 do not exist. Their records decide (see "Where a card is, from its records").
+"Where a card is, from its records" has the full order. The labels are its rule 14: a record always wins.
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -358,8 +357,8 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | 二、準備 | 4 系統設計 | developer | It says which data changes and who may see it | 2 | card | A person or Claude |
 | | 5 看畫面 | owner | The owner says yes. A card with no screen skips it | 4 | card | A person or Claude |
 | | 6 派工 | dispatcher | A team starts the card | Waits for a team | card | No (RIV-070) |
-| 三、開發 | 7 寫程式 | developer | The change is committed | The same developer continues | card | `sk code exec` |
-| | 8 測試 | developer | All tests pass | 7, the same developer | card | Tests of the project |
+| 三、開發 | 7 寫程式 | developer | The change is committed | The same developer continues; a session that stopped: 6 | card | `sk code exec` |
+| | 8 測試 | developer | All tests pass | 7 while the same session continues, else 6 | card | Tests of the project |
 | | 9 互審 | another maker | Each item passes | 6, first in the queue | card | `sk pr review` |
 | | 10 逐條驗收 | QA | Each acceptance item has evidence | 6, first in the queue | card | No (RIV-070) |
 | | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10 | Waits | card | No (RIV-070) |
@@ -372,8 +371,10 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault: the version before, then 6. Others go to 1 | card | No |
 | | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
-- **Gate 7 holds only a card that a session writes now, or a session that stopped.** All other work waits at gate 6. Owner 2026-12-27:
-  「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day none of the 82 had a session.
+- **Gate 7 holds only a card that somebody writes now.** All other work waits at gate 6, also the work of a session that stopped. Owner 2026-12-27:
+  「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day 2 of the 82 had a writer.
+- "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
+  changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). A run that only reads, for example a scout, is not a writer.
 - A card that gate 9, 10, 12, 14, 17 or 18 returns goes to gate 6 and stands first. The dispatcher gives it to the same team
   first; the session of the developer continues there. The card shows 退回重做 and its round.
 - After two returns the card leaves its branch (see "Card, branch, main, version").
@@ -386,15 +387,16 @@ The first rule that is true decides.
 
 | Order | State | Rule |
 |---|---|---|
-| 1 | 暫緩 | The issue has the hold label of the project. It has no live session |
-| 2 | 處理中 | A live run record or session works on this card now |
+| 1 | 暫緩 | The issue has the hold label of the project. When somebody works on it all the same, `sk loop check` reports a fault |
+| 2 | 處理中 | Somebody works on the card at its gate now: a writer, a reviewer, a QA or a program |
 | 3 | 等你 | At gate 5 a drawing has no answer, or the issue has `owner:decide` |
-| 4 | 卡住 | A session stopped with no result; or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
+| 4 | 卡住 | Its session stopped two times with no result (the card stands at gate 6); or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
 | 5 | 排隊 | All others. The card says what it waits for |
 
-A hold label with a live session shows 處理中, because work goes on; that is a fault that `sk loop check` reports.
-At gate 6 a card is 排隊, not 卡住, also after a long time: the time on the card shows it. The program starts a stopped session one time again;
-after the second stop the card is 卡住 and the owner gets a message. The owner gets messages for 卡住, 等你 and 結案 only.
+
+At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a session stops, the card goes to gate 6 and the program starts
+it again one time. After the second stop it is 卡住 there.
+The owner gets messages for 卡住, 等你 and 結案 only.
 
 ### Where a card is, from its records
 
@@ -403,8 +405,8 @@ The first rule that is true decides.
 
 | Order | Fact | Gate |
 |---|---|---|
-| 1 | A live run on this card | 9 for a review run, 10 for an acceptance run, else 7 |
-| 2 | Open pull request, still a draft, no live run | 6, 寫到一半 |
+| 1 | Somebody works on it now | The gate of that work: 7 for a writer, 8 for its test run, 9 for a review, 10 for an acceptance, 12 or 13 for the merge program. A run with another purpose does not count |
+| 2 | Open pull request, still a draft | 6, 寫到一半 |
 | 3 | Open pull request; the newest acceptance failed | 6, 退回重做 |
 | 4 | Open pull request; the newest acceptance has open items and no failed one | 10 |
 | 5 | Open pull request; for at least one model, its newest review says "changes needed" | 6, 退回重做 |
@@ -413,16 +415,18 @@ The first rule that is true decides.
 | 8 | Open pull request; review and acceptance passed | 11 while another card of the branch did not pass, else 12 |
 | 9 | In main; the newest acceptance failed | 6, 退回重做 |
 | 10 | In main; no acceptance, or one with open items | 10 |
-| 11 | In main; accepted, not walked on the live site | 18, or 14 when the project records the system QA |
-| 12 | In main; accepted and walked on the live site | 19 |
-| 13 | A drawing with no answer of the owner | 5 |
-| 14 | The owner agreed to the drawing | 6 |
-| 15 | `gate:returned` | 2 |
-| 16 | A gate record or `gate:passed` | 4 |
-| 17 | None of these | 3 |
+| 11 | In main; accepted | The first gate from 14 to 18 that the project records and that has no pass for this card. After 18: 19 |
+| 12 | A drawing with no answer of the owner | 5 |
+| 13 | The owner agreed to the drawing | 6 |
+| 14 | A station label, except `status:in-progress` | The gate in the label table ("Each fact and its GitHub feature") |
+| 15 | A record that gate 3 passed | 4 |
+| 16 | None of these, also `status:in-progress` alone | 3 |
 
+"The project records" a gate when `.sk/court.json` names it in the list `records`. Without the list: 15 and 18. A gate that the project
+does not record never holds a card; the page shows 沒有紀錄 there. Thus today 14, 16 and 17 hold no card, and a card with no
+version stands at 15. A return from gate 14, 17 or 18 is a failed record: the card stands at 6 until a newer merge.
 A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
-names in `.sk/court.json`. "In main" means that a commit on main names the ticket. Records win over a station label.
+names in `.sk/court.json`. "In main" means that a commit on main names the ticket. Git on main proves three more records: the last commit of the ticket (7), its merge (13) and the version of that merge (15).
 Each program leaves one such comment on the issue at its gate.
 
 ### The time of a card
@@ -437,6 +441,7 @@ Owner 2026-12-27: 「我要在票上加一個時間功能」, 「現在先這樣
 
 - The time of a step is the time from the record before it to its own record. Work and waiting are together; the records cannot
   separate them. The page says so.
+- The list of the 19 gates shows the month, day, hour and minute when each gate was passed (owner 2026-12-27: 「幾月幾號幾點完成」).
 - A gate with no record adds its time to the next gate that has one.
 - With no record at all, the page says that there is no record. It does not show 0.
 - A card on a page shows 在這一關. The page of a card shows the three times and the record with the hour and the minute.

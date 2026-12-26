@@ -28,7 +28,7 @@ flowchart TD
     end
     subgraph P3[三、開發]
         G7[7 寫程式<br/>developer] --> G8{8 測試<br/>developer}
-        G8 -->|No| G7
+        G8 -->|No, the same session continues| G7
         G8 -->|Yes| G9{9 互審<br/>another maker}
         G9 -->|Yes| G10{10 逐條驗收<br/>QA}
         G10 -->|Yes| G11[11 等同組的票<br/>dispatcher]
@@ -40,6 +40,7 @@ flowchart TD
     end
     subgraph P5[五、上線：one version]
         G15[15 出版本<br/>dispatcher] --> G16{16 部署<br/>dispatcher}
+        G16 -->|No: the version before,<br/>then again| G16
         G16 -->|Yes| G17{17 上線檢查<br/>dispatcher}
         G17 -->|Yes| G18{18 上線後 QA<br/>system QA}
         G18 -->|Yes| G19[19 結案<br/>dispatcher]
@@ -47,6 +48,8 @@ flowchart TD
     G3 -->|Yes| G4
     G4 -->|The ticket is not clear| G2
     G6 -->|A team starts it| G7
+    G7 -->|The session stopped| G6
+    G8 -->|No, and no session| G6
     G9 -->|No| G6
     G10 -->|No| G6
     G11 -->|All cards of the branch passed| G12
@@ -65,7 +68,7 @@ A card at gate 6 waits; a card at gate 7 has a session that writes it. A returne
 
 | The owner clicks | The page shows | A message there goes to |
 |---|---|---|
-| One of the five parts | One column for each gate, with its cards and how many are in work, wait, stopped, wait for the owner | nobody; a click opens a card |
+| One of the five parts | One column for each gate, with its cards and how many are 在做, 在等, 卡住, 等你 and 暫緩 | nobody; a click opens a card |
 | A gate with many cards | 6 cards, then 「還有 N 張」 | nobody |
 | 設定 | The models of each person, which cards a team takes, 加一組 | nobody |
 | A card | Its own page: the three times, its gate, who works on it, the 19 gates, its issue, branch and version, the record, and its talk. At gate 5 also its drawings | the session that holds the card, or the drafter about this card |
