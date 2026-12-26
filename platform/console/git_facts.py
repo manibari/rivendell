@@ -45,14 +45,14 @@ def iso(ts):
 def history(log, work_shas=None):
     commits = {}
     titles = {}
-    for line in log.splitlines():
-        if line.count("\x1f") < 3:
-            # The first body line of a merge commit is the title of its pull request.
-            if line.strip() and commits[sha][2].startswith("Merge pull request #"):
-                titles.setdefault(sha, line)
-            continue
-        sha, parents, ts, subject = line.split("\x1f", 3)
+    # A commit message cannot hold a NUL. A log with no NUL has subjects only.
+    for entry in (log.split("\0")[1:] if "\0" in log else log.splitlines()):
+        header, _, body = entry.partition("\n")
+        sha, parents, ts, subject = header.split("\x1f", 3)
         commits[sha] = (parents.split(), int(ts), subject)
+        if subject.startswith("Merge pull request #"):
+            # The first body line of a merge commit is the title of its pull request.
+            titles[sha] = body.strip().partition("\n")[0]
     head = next(iter(commits))
     main = []
     while head in commits:
@@ -178,7 +178,7 @@ def read_git(path, now):
     status = {}
     ignored = set()
     try:
-        log = git(path, "log", MAIN_REF, "--format=%H%x1f%P%x1f%ct%x1f%s%n%b")
+        log = git(path, "log", MAIN_REF, "--format=%x00%H%x1f%P%x1f%ct%x1f%s%n%b")
         work = git(path, "log", MAIN_REF, "--full-history", "--no-merges", "--format=%H",
                    "--", ".", ":(exclude)TODOS.md", ":(exclude)docs/development")
         if "\x1fdocs(qa)" in log:
