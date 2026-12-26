@@ -506,6 +506,10 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 ## Safety
 
 - The dashboard is open on the local network. Every route of `/api/console` needs a login (`get_current_user`). `POST` also checks the origin.
+  Only the owner reads a talk, types in it, reads a draft, agrees to a draft or closes a talk. Another login gets 403 on each of these routes.
+- For each of these requests the server looks up the object itself and checks that its parts belong together: the talk or the draft to the
+  project and the issue in the path, and the session to the run record of that project, issue, person and round. It never trusts the
+  combination that the browser sends. When one part does not match, it answers 404 and starts or connects to nothing.
 - A person who can type in a talk can control this Mac: Claude Code runs shell commands with `!`, and Shift+Tab changes its mode.
   Thus the terminal is a stronger right than the other pages. Its WebSocket needs the login of the owner, checks `Origin` and `Host`,
   accepts only a known project and an open or closed issue of it, or a new need in the list, and gives no secret of the server to the process.
