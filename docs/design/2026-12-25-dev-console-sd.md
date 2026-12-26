@@ -185,7 +185,9 @@ Owner 2026-12-26: 「我的對話要完全跟 claude code 一致，現在很多�
   The page adds only a title bar: which person, which ticket, and a button that hides the talk.
 - When Claude Code gets a new version, the page needs no change. The next start of a talk uses the new version.
 - Esc, `/` commands, Shift+Tab and the permission questions work as in a terminal, because it is one.
-- When the connection stops, the page says 「連線斷了，Claude Code 還在跑」 and has a button to connect again.
+- When the connection stops, the page says 「連線斷了，正在確認 Claude Code 還在不在」 and tries again. It says 「還在跑」 only after the server
+  found the process in tmux. When there is no process, for example after a restart of the Mac, it says 「已經停了」 and has a button that
+  starts the talk again with `--resume`. When the server does not answer, it says 「連不到這台 Mac，不知道還在不在跑」.
 - Codex and Gemini: the page shows the output of their run. Their own terminal programs are not in this design.
 
 What it costs:
@@ -537,7 +539,7 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - A start of Claude Code in a folder also runs the hooks and MCP servers of that folder, and the list of tools does not limit them. Thus the
   console starts a talk only in a project that the owner added, on a page that needs the login of the owner. The page shows the hooks and
-  MCP servers of the repository before the owner agrees. The console keeps the hash of these files; when they change, the next start
+  MCP servers of the repository before the owner agrees. The console keeps the hash of these files and of each script or program in the repository that they start; when they change, the next start
   waits until the owner agrees again. A talk with the drafter starts in the main checkout, never in the branch of a ticket that did not
   pass, and never for a pull request of a person who is not a collaborator.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
