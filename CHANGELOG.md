@@ -48,6 +48,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.25.0 — 主控台算得出每張票在第幾關、什麼狀態、花多久 — 2026-12-27
+
+- RIV-084 GATES-API: each card has its gate, state, record and time (26661c9)
+
 ## 0.24.1 — 設計文件改成 19 關、五種狀態、每張票的時間 — 2026-12-27
 
 - RIV-083 GATES-DESIGN: the design states 19 gates, five states and the time of a card (90c01ef)

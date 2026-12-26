@@ -207,7 +207,7 @@ def _stock_page(
 
 def _build_cached_project(project_dir: Path, home: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if build_org is _default_build_org:
-        full = build_org(project_dir, home=home, stock_limit=None)
+        full = build_org(project_dir, home=home, stock_limit=None, include_gates=True)
     else:
         full = build_org(project_dir, home=home)
     stock = full.get("stock") if isinstance(full.get("stock"), dict) else {}
@@ -277,6 +277,9 @@ def _build_overview_item(entry: dict[str, Any], home: Path) -> dict[str, Any]:
             "sources": _failed_sources(READ_ERROR_MESSAGE),
         }
     sources = org.get("sources") if isinstance(org.get("sources"), dict) else _failed_sources(READ_ERROR_MESSAGE)
+    # The overview counts only legacy stations.
+    station_sources = _failed_sources("")
+    sources = {k: v for k, v in sources.items() if k in station_sources}
     if not _source_ok(sources, "court") or not _source_ok(sources, "issues"):
         return {
             "id": entry["id"],

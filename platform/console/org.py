@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import time
 from typing import Any
 
+from .card_facts import build_facts, load_court
+from .cards_source import read_cards
+from .git_facts import read_git
 from .github import load_issues, load_latest_release
 from .sources import (
     clean_court_text,
     load_code_runs,
-    load_court,
+    make_err,
     load_runner,
     minutes_since,
 )
@@ -49,6 +53,7 @@ def build_org(
     home: Path | str | None = None,
     now: float | datetime | None = None,
     stock_limit: int | None = STOCK_PAGE_SIZE,
+    include_gates: bool | None = None,
 ) -> dict[str, Any]:
     project_path = Path(project_dir).expanduser().resolve()
     home_path = Path(home).expanduser().resolve() if home is not None else Path.home().resolve()
@@ -62,10 +67,29 @@ def build_org(
     station_map = court["stations"] if court else dict(DEFAULT_STATIONS)
     censors = court["censors"] if court else []
 
-    issues, issues_status = load_issues(repo)
-    version, release_status = load_latest_release(repo)
-    runs_by_ticket, runs_status = load_code_runs(project_path, home_path, home_str)
-    runner_current, runner_status = load_runner(repo, home_path, home_str)
+    # Keep the legacy station view for callers with no local checkout.
+    if include_gates is None:
+        include_gates = (project_path / ".git").exists() or bool(court and (
+            court["record_forms"] or court["hold_label"] or court["records"] != [15, 18]))
+    extra_sources = {}
+    with ThreadPoolExecutor(2) as pool:
+        if include_gates and court:
+            graph = pool.submit(read_cards, repo, court["record_forms"])
+            git = pool.submit(read_git, project_path, now_ts)
+        issues, issues_status = load_issues(repo)
+        version, release_status = load_latest_release(repo)
+        runs_by_ticket, runs_status = load_code_runs(project_path, home_path, home_str)
+        runner_current, runner_status = load_runner(repo, home_path, home_str)
+
+        if include_gates and court:
+            snapshot, extra_sources["cards"] = graph.result()
+            local, git_sources = git.result()
+            extra_sources.update(git_sources)
+            if snapshot and set(snapshot[0]) != {i["number"] for i in issues}:
+                snapshot = None
+                extra_sources["cards"] = make_err("讀取期間票的清單有變動")
+        elif include_gates:
+            extra_sources = dict.fromkeys(("cards", "git", "worktrees"), court_status)
 
     teams = [
         {
@@ -124,6 +148,16 @@ def build_org(
             continue
         card_issues.append(issue)
 
+    details = {}
+    if include_gates and court:
+        try:
+            details = build_facts(card_issues, snapshot, local, court, runs_by_ticket,
+                                  runner_current, home_path, duplicate_ids, now_ts)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            extra_sources["activity"] = make_err("無法完整讀取工作階段")
+            details = build_facts(card_issues, snapshot, local, court, {}, None,
+                                  home_path, duplicate_ids, now_ts)
+
     person_session_ts: dict[str, float] = {}
     cards: list[dict[str, Any]] = []
     stock_cards: list[dict[str, Any]] = []
@@ -148,6 +182,9 @@ def build_org(
             person_session_ts,
             minutes_since,
         )
+        if issue["number"] in details:
+            fields = details[issue["number"]]
+            card.update(fields, round=card["round"], round19=fields["round"])
         if is_conflict:
             conflicts.append(issue["id"])
         if card["waits_for_owner"]:
@@ -174,6 +211,7 @@ def build_org(
             "release": release_status,
             "code_runs": runs_status,
             "runner": runner_status,
+            **extra_sources,
         },
         "needs_owner": needs_owner,
         "conflicts": conflicts,
