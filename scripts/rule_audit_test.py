@@ -179,3 +179,18 @@ class AuditTests(unittest.TestCase):
         result = self.run_cli({RIV: None, ERP: fixture()}, 2)
         self.assertIn(RIV, result.stderr)
         self.assertIn(ERP, result.stdout)
+
+    def test_branch_findings(self):
+        body = "Ticket: RIV-001, refs #1.\nTicket: RIV-002, refs #2.\n## Who wrote it\ncodex (m)"
+        messages = ["RIV-001\nWritten by: codex (m)", "RIV-002\nChanged in review by: claude (m)"]
+        first = review(executor="codex")
+        first["body"] = first["body"].replace("\n", "\nTicket: RIV-001\n")
+        repo = fixture(body, [first, review()], messages)
+        result = self.check(repo, "self-review", "no-review")
+        self.assertEqual([r["ticket"] for r in result["findings"]], ["RIV-001", "RIV-002"])
+        last = review("changes needed", "gemini", 11)
+        last["body"] = last["body"].replace("\n", "\nTicket: RIV-002\n")
+        earlier = dict(last, body=last["body"].replace("changes needed", "pass"),
+                       created_at=first["created_at"])
+        self.check(fixture(body, [last, first, earlier], messages),
+                   "self-review", "merged-on-changes-needed")

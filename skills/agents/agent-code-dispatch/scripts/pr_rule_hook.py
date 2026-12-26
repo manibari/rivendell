@@ -434,10 +434,10 @@ def main():
             if directory is None:
                 # No repo to read: deny a push that can reach the default branch.
                 if target(args, "main", "main"):
-                    reason = ("每張票走一個 PR，不直接推 main。這個指令先切到一個還不存在的資料夾，看不出推送的是哪個 repo；"
-                              "請把推送單獨下成一個指令，推票的分支並執行 sk pr open。 / One PR per ticket. "
+                    reason = ("每個分支走一個 PR，不直接推 main。這個指令先切到一個還不存在的資料夾，看不出推送的是哪個 repo；"
+                              "請把推送單獨下成一個指令，推工作分支並執行 sk pr open。 / One PR per branch. "
                               "This command changes to a directory that does not exist yet, so the repo of the "
-                              "push is unknown. Run the push as its own command: push the ticket branch and run sk pr open.")
+                              "push is unknown. Run the push as its own command: push the work branch and run sk pr open.")
                     log(f"{now} unknown-repo - 0 {mask(command)[:300]}")
                     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                       "permissionDecision": "deny", "permissionDecisionReason": reason}},
@@ -452,9 +452,9 @@ def main():
             if not result:
                 continue
             repo, branch, count = result
-            reason = (f"每張票走一個 PR，不直接推 main。已擋下 {count} 個提交，請推送票的分支並執行 sk pr open。"
-                      f" / One PR per ticket. No direct pushes to main. Blocked {count} commits. "
-                      "Push the ticket branch and run sk pr open.")
+            reason = (f"每個分支走一個 PR，不直接推 main。已擋下 {count} 個提交，請推送工作分支並執行 sk pr open。"
+                      f" / One PR per branch. No direct pushes to main. Blocked {count} commits. "
+                      "Push the work branch and run sk pr open.")
             log(f"{now} {mask(repo)} {mask(branch)} {count} {mask(command)[:300]}")
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                               "permissionDecision": "deny", "permissionDecisionReason": reason}},

@@ -51,9 +51,9 @@ the tickets instead of being hand-maintained beside them. Pairs with
    pointing at a delivery that lists the ticket in `work_ids` and has a version,
    `verified_on`, evidence sources and a deployment record. "已合入 main" is
    `review` (待驗收). **發版不等於驗收** — say so in the roadmap header.
-5. **The merge moves the ticket, and the merge makes a version.** Set the ticket to
-   `review` and release its version in the same merge flow (`spine-versioning`, "The
-   merge flow for one ticket"). TWstock (2026-11-02): 13 merged tickets stayed
+5. **The branch merge makes one version.** Set each ticket to
+   `review` and list all its tickets in the version in the same merge flow (`spine-versioning`, "The
+   merge flow for one branch"). TWstock (2026-11-02): 13 merged tickets stayed
    `in_progress`, so 版本紀錄 listed 10 of the 23 tickets that waited for release.
 6. **Each ticket names its module when it is created.** The module is a box on the
    開發藍圖. The blueprint reads the module's tickets, and the ticket shows its place
@@ -238,7 +238,8 @@ ticket and closed. The differences from the rules:
   2026-12-24 (RIV-055) 「我不可能自己合併驗收，這樣完全無法動作」
   「所以後來才會走列點審查制」「驗收也走列點審查，通過就由 AI 關票」.
   The owner reads the nightly audit and samples. Merge and close need no owner OK.
-  Use `sk pr merge --ticket RIV-NNN --pr N` after cross review. An executor who
+  Use `sk pr merge --ticket RIV-NNN --pr N` after cross review. Repeat `--ticket` for each ID.
+  For several tickets, put `Ticket: <ID>` after each reviewer identity. An executor who
   wrote no part of the ticket runs `sk tickets accept RIV-NNN --file F --pr N`
   after release. Follow agent-code-dispatch steps 5c and 6b. Start with
   `Reviewer: <executor> (<model>)` or `Acceptor: <executor> (<model>)`.
@@ -252,7 +253,9 @@ ticket and closed. The differences from the rules:
   tools stop; they do not use the snapshot as the source.
 - The deliveries ledger stays in Git. A nightly step copies the close date to `verified_on`.
 - The repo is public: no customer name, key or customer amount in a ticket.
-- Each ticket merges through one pull request with a cross review; nobody pushes to main
+- Use one pull request per branch. Review and accept each ticket separately.
+  Owner 2026-12-26 「可以，改成每個 branch 一個 PR」 replaces 2026-12-23 「每張票走一個 PR」.
+  Group one subject. Give each schema change or hotfix its own branch. Nobody pushes to main
   (`agent-code-dispatch`, steps 5c and 6).
 - One metadata set for each issue, complete and in agreement (owner 2026-12-23, on
   ChimesERP: 「issue 的寫法沒有統一」「這個沒做好我沒辦法管理」「這還不夠 critical 嗎」). Claude's

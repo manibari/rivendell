@@ -210,6 +210,14 @@ class TicketTests(unittest.TestCase):
                 self.assertIn(error, self.command(*args, code=1))
                 self.assertFalse(json.loads(self.db.read_text())["writes"])
 
+    def test_accept_ticket_line(self):
+        args = self.acceptance()
+        self.form.write_text(self.text.replace("\n-", "\nTicket: RIV-002\n-"))
+        self.assertIn("RIV-001", self.command(*args, code=1))
+        self.assertFalse(json.loads(self.db.read_text())["writes"])
+        self.form.write_text(self.text.replace("\n-", "\nTicket: RIV-001\n-"))
+        self.command(*args)
+
     def test_accept_pr(self):
         args = self.acceptance()
         self.ledger.write_text("")
