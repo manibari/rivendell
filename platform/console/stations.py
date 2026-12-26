@@ -109,14 +109,16 @@ def find_team_by_labels(teams: list[dict[str, Any]], labels: list[str]) -> dict[
 
 
 def classify_runs(
-    ticket_runs: list[dict[str, Any]], teams: list[dict[str, Any]],
+    ticket_runs: list[dict[str, Any]], teams: list[dict[str, Any]], label_team: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Split the runs into writer runs and QA runs. The team of the label decides; without it, the last writer does."""
     team: dict[str, Any] | None = None
     writer_runs: list[dict[str, Any]] = []
     qa_runs: list[dict[str, Any]] = []
     last_writer_finished = False
     for run in ticket_runs:
-        if team is not None and last_writer_finished and run["executor"] == team["qa"]["executor"]:
+        checker = label_team or team
+        if checker is not None and last_writer_finished and run["executor"] == checker["qa"]["executor"]:
             qa_runs.append(run)
             continue
         writer_runs.append(run)
@@ -192,7 +194,7 @@ def place_card(
     has_owner_flag = label_key("owner:decide") in label_set
 
     label_team = find_team_by_labels(teams, issue["labels"])
-    run_team, writer_runs, qa_runs, last_writer_finished = classify_runs(ticket_runs, teams)
+    run_team, writer_runs, qa_runs, last_writer_finished = classify_runs(ticket_runs, teams, label_team)
     last_writer = writer_runs[-1] if writer_runs else None
     live_writer_runs = [run for run in writer_runs if run["live"]]
     live_qa_runs = [run for run in qa_runs if run["live"]]
