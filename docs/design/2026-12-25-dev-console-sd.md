@@ -314,7 +314,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | `status:review` | 10. It means "in main, waits for acceptance" |
 | `status:release` | 15 |
 
-"Where a card is, from its records" has the full order. The labels are its rule 14: a record always wins.
+"Where a card is, from its records" has the full order. The labels are its rule 15: a record always wins.
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -374,7 +374,8 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 - **Gate 7 holds only a card that somebody writes now.** All other work waits at gate 6, also the work of a session that stopped. Owner 2026-12-27:
   「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day 2 of the 82 had a writer.
 - "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
-  changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). A run that only reads, for example a scout, is not a writer.
+  changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). When the run record says that the run
+  ended, only a change after that end counts as the second proof. A session that is known to be stopped is thus never a writer. A run that only reads, for example a scout, is not a writer.
 - A card that gate 9, 10, 12, 14, 17 or 18 returns goes to gate 6 and stands first. The dispatcher gives it to the same team
   first; the session of the developer continues there. The card shows 退回重做 and its round.
 - After two returns the card leaves its branch (see "Card, branch, main, version").
@@ -407,24 +408,28 @@ The first rule that is true decides.
 |---|---|---|
 | 1 | Somebody works on it now | The gate of that work: 7 for a writer, 8 for its test run, 9 for a review, 10 for an acceptance, 12 or 13 for the merge program. A run with another purpose does not count |
 | 2 | Open pull request, still a draft | 6, 寫到一半 |
-| 3 | Open pull request; the newest acceptance failed | 6, 退回重做 |
+| 3 | Open pull request; the newest acceptance failed, and no commit came after it | 6, 退回重做 |
 | 4 | Open pull request; the newest acceptance has open items and no failed one | 10 |
-| 5 | Open pull request; for at least one model, its newest review says "changes needed" | 6, 退回重做 |
-| 6 | Open pull request; no review | 9 |
+| 5 | Open pull request; for at least one model, its newest review says "changes needed", and no commit came after it | 6, 退回重做 |
+| 6 | Open pull request; no review, or a commit after a failed result of gate 9, 10 or 12 with no review after it | 9 |
 | 7 | Open pull request; review passed, no acceptance | 10 |
-| 8 | Open pull request; review and acceptance passed | 11 while another card of the branch did not pass, else 12 |
-| 9 | In main; the newest acceptance failed | 6, 退回重做 |
-| 10 | In main; no acceptance, or one with open items | 10 |
-| 11 | In main; accepted | The first gate from 14 to 18 that the project records and that has no pass for this card. After 18: 19 |
-| 12 | A drawing with no answer of the owner | 5 |
-| 13 | The owner agreed to the drawing | 6 |
-| 14 | A station label, except `status:in-progress` | The gate in the label table ("Each fact and its GitHub feature") |
-| 15 | A record that gate 3 passed | 4 |
-| 16 | None of these, also `status:in-progress` alone | 3 |
+| 8 | Open pull request; the newest result of gate 12 is a failed test or a conflict, and no commit came after it | 6, 退回重做 |
+| 9 | Open pull request; review and acceptance passed | 11 while another card of the branch did not pass, else 12 |
+| 10 | In main; the newest acceptance failed | 6, 退回重做 |
+| 11 | In main; no acceptance, or one with open items | 10 |
+| 12 | In main; accepted | The first gate from 14 to 18 that the project records and that has no pass for this card. After 18: 19 |
+| 13 | A drawing with no answer of the owner | 5 |
+| 14 | The owner agreed to the drawing | 6 |
+| 15 | A station label, except `status:in-progress` | The gate in the label table ("Each fact and its GitHub feature") |
+| 16 | A record that gate 3 passed | 4 |
+| 17 | None of these, also `status:in-progress` alone | 3 |
 
 "The project records" a gate when `.sk/court.json` names it in the list `records`. Without the list: 15 and 18. A gate that the project
 does not record never holds a card; the page shows 沒有紀錄 there. Thus today 14, 16 and 17 hold no card, and a card with no
-version stands at 15. A return from gate 14, 17 or 18 is a failed record: the card stands at 6 until a newer merge.
+version stands at 15. No program records these three gates yet, so a card at 18 today has no proof of them: the page shows 沒有紀錄 at each one and never
+「過了」. The owner saw this on the real tickets on 2026-12-27 (「目前看起來正確」). The ticket that builds the program of a gate also adds the gate to
+`records`; from then on a card cannot pass it without a pass. A return from gate 14, 17 or 18 is a failed record: the card stands at 6 until a newer merge.
+A new commit after a failed result of gate 9, 10 or 12 needs a new review and a new acceptance: the card then stands at 9.
 A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
 names in `.sk/court.json`. "In main" means that a commit on main names the ticket. Git on main proves three more records: the last commit of the ticket (7), its merge (13) and the version of that merge (15).
 Each program leaves one such comment on the issue at its gate.
