@@ -314,7 +314,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | `status:review` | 10. It means "in main, waits for acceptance" |
 | `status:release` | 15 |
 
-"Where a card is, from its records" has the full order. The labels are only in its rules 15 to 18. A record of the same gate always wins.
+"Where a card is, from its records" has the full order. The labels are only in its rules 12 and 16 to 18. A record of the same gate always wins.
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -368,7 +368,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | 五、上線 | 15 出版本 | dispatcher | It has a version number | Does it again | version | `sk release` |
 | | 16 部署 | dispatcher | The deployment succeeded | The version before | version | No |
 | | 17 上線檢查 | dispatcher | The site answers with the correct version | The version before, then 6 | version | No |
-| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault: the version before, then 6. Other faults are new tickets at 1 | card | No |
+| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault that this version brought: the version before, then 6. Other faults are new tickets at 1 | card | No |
 | | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
 - **Gate 7 holds only a card that somebody writes now.** All other work waits at gate 6, also the work of a session that stopped. Owner 2026-12-27:
@@ -409,8 +409,8 @@ work; a merge of main into the branch and a release commit are not work commits.
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
 A result of gate 12 is also not current after main or the branch changed: the branch is tested again.
-"Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault. It is current until a work
-commit or a newer merge of the ticket. At gate 14 and 18, an old fault, a new need, and at gate 18 also a fault that is not severe, is a new ticket at gate 1; the result of the card is then a pass.
+"Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault that this version brought. It is current until a work
+commit or a newer merge of the ticket. At gates 14 and 18 all other faults and each new need are new tickets at gate 1, and the result of the card is a pass. A severe fault that was there before this version is also a new ticket, with `priority:high`: the version before has it too, so going back does not help.
 
 The first rule that is true decides.
 
@@ -427,12 +427,12 @@ The first rule that is true decides.
 | 9 | Open pull request | 12 |
 | 10 | In main; no current acceptance, or one with open items | 10 |
 | 11 | In main | The first gate from 14 to 18 that the project records and that has no pass after the merge. After 18: 19 |
-| 12 | The newest drawing has no answer of the owner | 5 |
-| 13 | The owner said no to the newest drawing | 4 |
-| 14 | The owner agreed to the newest drawing, or gate 4 has a pass that says that the card has no screen | 6 |
-| 15 | A label of gate 6 or later in the label table | The gate of that label |
-| 16 | The newest result of gate 3, from its record or else its label, is a pass | 4 |
-| 17 | The newest result of gate 3 is a return | 2 |
+| 12 | The newest result of the gates 3, 4 and 5 is a return of gate 3 or 4 | 2 |
+| 13 | The newest drawing has no answer of the owner | 5 |
+| 14 | The owner said no to the newest drawing | 4 |
+| 15 | The owner agreed to the newest drawing, or gate 4 has a pass that says that the card has no screen | 6 |
+| 16 | A label of gate 6 or later in the label table | The gate of that label |
+| 17 | Gate 3 has a pass, from its record or else its label | 4 |
 | 18 | None of these, also `gate:waiting` or `status:in-progress` alone | 3 |
 
 "Open pull request" comes before "in main": a ticket that was merged and has a new open pull request is in its next round.

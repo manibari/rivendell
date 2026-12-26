@@ -58,8 +58,8 @@ flowchart TD
     G14 -.->|An old fault or a new need: a new ticket| G1
     G14 -->|Yes| G15
     G17 -->|No: the version before| G6
-    G18 -->|Severe: the version before| G6
-    G18 -.->|Not severe, or a new need: a new ticket| G1
+    G18 -->|A severe fault of this version: the version before| G6
+    G18 -.->|Another fault or a new need: a new ticket| G1
 ```
 
 A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A returned card stands first at gate 6.
