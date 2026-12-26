@@ -314,7 +314,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | `status:review` | 10. It means "in main, waits for acceptance" |
 | `status:release` | 15 |
 
-"Where a card is, from its records" has the full order. The labels are only its rules 14 to 17. A record of the same gate always wins.
+"Where a card is, from its records" has the full order. The labels are only in its rules 15 to 18. A record of the same gate always wins.
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -396,8 +396,8 @@ The first rule that is true decides.
 | 5 | 排隊 | All others. The card says what it waits for |
 
 
-At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a writer stops, the card goes to gate 6. When a test, a review,
-an acceptance or a merge stops, the card stays at its gate. In both cases the program starts it again one time; after the second stop it is 卡住 there.
+At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a writer stops, the card goes to gate 6. The tests of gate 8 run in the session
+of the writer, so they stop with it. When a review or an acceptance stops, the card stays at gate 9 or 10. A merge that stops goes back to gate 12. In each case the program starts it again one time; after the second stop it is 卡住 there.
 The owner gets messages for 卡住, 等你 and 結案 only.
 
 ### Where a card is, from its records
@@ -409,8 +409,8 @@ work; a merge of main into the branch and a release commit are not work commits.
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
 A result of gate 12 is also not current after main or the branch changed: the branch is tested again.
-"Failed" at gate 14, 17 or 18 means a fault of this merge that stops the release, or a severe fault on the live site. It is current until a work
-commit or a newer merge of the ticket. An old fault, a new need, or a fault on the live site that is not severe is a new ticket at gate 1; the result of the card is then a pass.
+"Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault. It is current until a work
+commit or a newer merge of the ticket. At gate 14 and 18, an old fault, a new need, and at gate 18 also a fault that is not severe, is a new ticket at gate 1; the result of the card is then a pass.
 
 The first rule that is true decides.
 
@@ -427,12 +427,13 @@ The first rule that is true decides.
 | 9 | Open pull request | 12 |
 | 10 | In main; no current acceptance, or one with open items | 10 |
 | 11 | In main | The first gate from 14 to 18 that the project records and that has no pass after the merge. After 18: 19 |
-| 12 | A drawing with no answer of the owner | 5 |
-| 13 | The owner agreed to the drawing, or gate 4 has a pass that says that the card has no screen | 6 |
-| 14 | A label of gate 6 or later in the label table | The gate of that label |
-| 15 | The newest result of gate 3, from its record or else its label, is a pass | 4 |
-| 16 | The newest result of gate 3 is a return | 2 |
-| 17 | None of these, also `gate:waiting` or `status:in-progress` alone | 3 |
+| 12 | The newest drawing has no answer of the owner | 5 |
+| 13 | The owner said no to the newest drawing | 4 |
+| 14 | The owner agreed to the newest drawing, or gate 4 has a pass that says that the card has no screen | 6 |
+| 15 | A label of gate 6 or later in the label table | The gate of that label |
+| 16 | The newest result of gate 3, from its record or else its label, is a pass | 4 |
+| 17 | The newest result of gate 3 is a return | 2 |
+| 18 | None of these, also `gate:waiting` or `status:in-progress` alone | 3 |
 
 "Open pull request" comes before "in main": a ticket that was merged and has a new open pull request is in its next round.
 "The project records" a gate when `.sk/court.json` names it in the list `records`. Without the list: 15 and 18. The list is only for gates 8 and 14 to 18:
