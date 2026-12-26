@@ -422,7 +422,7 @@ The first rule that is true decides.
 | Order | Fact | Gate |
 |---|---|---|
 | 1 | Somebody works on it now | The gate of that work: 7 for a writer, 8 for its test run, 9 for a review, 10 for an acceptance, and for each other gate the work that the table of the 19 gates names there (for example 12 and 13 the merge program, 14 the system QA, 16 the deployment). A run with a purpose that is not in that table does not count |
-| 2 | Its writer stopped with no result, and no work commit came after that | 6, 寫到一半 |
+| 2 | Its writer stopped with no result, and after that came no work commit and no writer run that ended well | 6, 寫到一半 |
 | 3 | A current result of gate 8, 9, 10, 12, 14, 17 or 18 is "failed" | 6, 退回重做 |
 | 4 | Open pull request, still a draft | 6, 寫到一半 |
 | 5 | Open pull request; the project records gate 8, and there is no current pass of it | 8 |
