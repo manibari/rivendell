@@ -125,7 +125,7 @@ def load_court(project_path: Path, home_str: str = "") -> tuple[dict[str, Any] |
         raw = json.loads(court_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, NotADirectoryError):
         return None, make_err("找不到 .sk/court.json")
-    except json.JSONDecodeError:
+    except ValueError:  # Bad JSON or bytes that are not UTF-8.
         return None, make_err("court.json 格式錯誤")
     except OSError:
         return None, make_err("無法讀取 .sk/court.json")
@@ -241,7 +241,7 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
             continue
         try:
             run_data = json.loads(run_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             unreadable += 1
             continue
         if not isinstance(run_data, dict):
@@ -267,7 +267,7 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
                     summary_data = loaded_summary
                 else:
                     unreadable += 1
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 unreadable += 1
 
         ticket_raw = run_data.get("ticket") or (summary_data.get("ticket") if summary_data else "")
@@ -301,7 +301,7 @@ def load_runner(repo: str, home_path: Path, home_str: str) -> tuple[dict[str, An
         return None, dict(OK)
     try:
         raw = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None, make_err("無法讀取 runner state.json")
     if not isinstance(raw, dict):
         return None, make_err("runner state.json 格式錯誤")

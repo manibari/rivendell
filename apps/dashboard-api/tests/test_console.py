@@ -395,6 +395,15 @@ class ConsoleApiTest(unittest.TestCase):
         for path in ("/api/console/projects", "/api/console/overview"):
             self.assertNotIn("fakeRoute987", self.client.get(path, headers=self.owner_headers).text)
 
+    def test_court_file_that_is_not_utf8_does_not_break_the_pages(self) -> None:
+        folder = self.home / "Code" / "Personal" / "bad-bytes" / ".sk"
+        folder.mkdir(parents=True)
+        (folder / "court.json").write_bytes(b"\xff\xfe{}")
+        for path in ("/api/console/projects", "/api/console/overview", "/api/console/bad-bytes/stock"):
+            self.assertEqual(self.client.get(path, headers=self.owner_headers).status_code, 200, path)
+        res = self.client.get("/api/console/bad-bytes/org", headers=self.owner_headers)
+        self.assertEqual(res.json()["sources"]["court"], {"ok": False, "reason": "court.json 格式錯誤"})
+
 
 if __name__ == "__main__":
     unittest.main()

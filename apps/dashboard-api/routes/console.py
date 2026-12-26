@@ -68,7 +68,7 @@ def _display_path(path: Path, home: Path) -> str:
 def _display_name(court_path: Path, fallback: str) -> str:
     try:
         raw = json.loads(court_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return str(mask(fallback))
     if isinstance(raw, dict):
         name = raw.get("project")
@@ -83,7 +83,7 @@ def _load_registered_projects(home: Path) -> dict[str, dict[str, Any]]:
     registry_path = home / ".claude" / "projects.json"
     try:
         raw = json.loads(registry_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return {}
     if not isinstance(raw, dict):
         return {}
