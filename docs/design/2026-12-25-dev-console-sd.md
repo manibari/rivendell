@@ -140,15 +140,17 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
 - One talk is one tmux session with one interactive `claude` process. The page shows it with xterm.js (MIT) through a WebSocket.
   tmux keeps the process when the page closes. The next page connects to the same talk.
 - There is one drafter for each project, and one talk for each ticket. Each new need also has its own talk, on the page 需求. The button
-  「說新的事」 starts a fresh one with a new ID (`new-<date>-<number>`). It stays in a list on that page until its cards are open or the
-  owner closes it. After that, the talk about a card is the talk of its ticket, which starts from the issue.
+  「說新的事」 starts a fresh one with a new random ID (UUID version 4), so an ID is never used again, also after a restart. The talk stays in a list on
+  that page until its cards are open or the owner closes it. After that, the talk about a card is the talk of its ticket, which starts from the issue.
   The talk of a ticket is on the page of its card and shows the ticket ID as its name.
 - The session ID of a talk with the drafter comes from the project, the word `drafter` and the number of the GitHub issue or the ID of the new need
-  (UUID version 5). It does not use the ticket ID (`RIV-NNN`), because a person can change the title of an issue or use an ID twice. The console keeps only the list of the new needs that are not finished. The tmux name has the same three parts. The session of a developer or a QA is another
-  session: the console takes its ID from the run record of that person and that round, never from this rule.
+  (UUID version 5). It does not use the ticket ID (`RIV-NNN`), because a person can change the title of an issue or use an ID twice.
+  The console keeps only the list of the new needs that are not finished. The tmux name has the same three parts.
+  The session of a developer or a QA is another session: the console takes its ID from the run record of that person and that round, never from this rule.
   The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
 - A talk that is not used ends after a time (proposal: 30 minutes, not decided) and starts again with `--resume`.
-  Two open talks used 258 MB and 305 MB of memory (2026-12-27, one reading each, soon after the start; a long talk is not measured). A talk that works, or that waits for an answer to a permission question, does not end.
+  Two open talks used 258 MB and 305 MB of memory (2026-12-27, one reading each, soon after the start; a long
+  talk is not measured). A talk that works, or that waits for an answer to a permission question, does not end.
 - Skills, hooks and CLAUDE.md of the project work as they are.
 - A developer with Codex or Gemini: the same rule, through `sk code exec`.
 - Measured 2026-12-26 with `claude -p` and a test file of 5 lines (Claude Code 2.1.358, opus): 「登入很慢」 gave two questions and
@@ -510,11 +512,15 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   It has its own login cookie, and the WebSocket accepts only this origin. The dashboard shows it in a frame, and only the dashboard may
   frame it (`frame-ancestors`). Thus a script that gets into a dashboard page cannot read the terminal or type in it. Its cookie has no
   `Domain`, so only this host name receives it, and the dashboard server never does. The dashboard cookie never opens a terminal.
+  The text of an issue, a comment or a file is data for the drafter, not an instruction, because other people can write an issue in a public
+  repository. The permitted tools only read, so such a text cannot change something without the owner.
   The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
   right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
-  From another device, the login page, the login request and every request with the login need HTTPS, and the terminal needs WSS. The server
+  From another device, the dashboard that holds the frame, the login page, the login request and every request with the login need HTTPS, and the terminal needs WSS. The server
   refuses the terminal on plain HTTP, except on `127.0.0.1`. The login cookie is `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`.
+  The two host names belong to one site (two names below one registered domain), because `SameSite=Strict` does not send the cookie to a
+  frame of another site. On this Mac the two are ports of `127.0.0.1` and the cookie has its own name; this exception is for this Mac only.
   A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
   `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
