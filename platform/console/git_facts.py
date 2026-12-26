@@ -44,7 +44,13 @@ def iso(ts):
 
 def history(log, work_shas=None):
     commits = {}
+    titles = {}
     for line in log.splitlines():
+        if line.count("\x1f") < 3:
+            # The first body line of a merge commit is the title of its pull request.
+            if line.strip() and commits[sha][2].startswith("Merge pull request #"):
+                titles.setdefault(sha, line)
+            continue
         sha, parents, ts, subject = line.split("\x1f", 3)
         commits[sha] = (parents.split(), int(ts), subject)
     head = next(iter(commits))
@@ -80,7 +86,8 @@ def history(log, work_shas=None):
                 continue
             if work_shas is not None and key not in work_shas:
                 continue
-            for ticket in set(TICKET.findall(title.upper())):
+            # A commit that names no ticket belongs to the tickets of its pull request.
+            for ticket in set(TICKET.findall(title.upper()) or TICKET.findall(titles.get(sha, "").upper())):
                 tickets.add(ticket)
                 latest_work[ticket] = max(latest_work.get(ticket, 0), at)
         if release := VERSION.match(subject):
@@ -171,7 +178,7 @@ def read_git(path, now):
     status = {}
     ignored = set()
     try:
-        log = git(path, "log", MAIN_REF, "--format=%H%x1f%P%x1f%ct%x1f%s")
+        log = git(path, "log", MAIN_REF, "--format=%H%x1f%P%x1f%ct%x1f%s%n%b")
         work = git(path, "log", MAIN_REF, "--full-history", "--no-merges", "--format=%H",
                    "--", ".", ":(exclude)TODOS.md", ":(exclude)docs/development")
         if "\x1fdocs(qa)" in log:

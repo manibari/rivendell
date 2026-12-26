@@ -120,6 +120,19 @@ class RevisionTest(unittest.TestCase):
         self.assertEqual([(r["note"], timestamp(r)) for r in rows["RIV-1"] if r["gate"] == 15],
                          [("v1.0.0", 50)])
 
+    def test_pull_request_title_names_the_tickets(self):
+        lines = ["m\x1fa c\x1f40\x1fMerge pull request #4 from x/topic",
+                 "fix: three gaps (RIV-1, RIV-2)", "", "found with RIV-9",
+                 "c\x1fb\x1f30\x1ffix: own work (RIV-3)", "refs #8, RIV-8",
+                 "b\x1fa\x1f20\x1ffix: work that names no ticket", "", "a\x1f\x1f10\x1finitial", ""]
+        rows, merged, _ = history("\n".join(lines))
+        self.assertEqual(merged, {"RIV-1": 40, "RIV-2": 40, "RIV-3": 40})
+        self.assertEqual({r["pr"] for key in merged for r in rows[key] if r["gate"] == 13}, {4})
+        self.assertEqual([timestamp(r) for r in rows["RIV-1"] if r["gate"] == 7], [20])
+        # Each commit names its ticket: the title adds nothing.
+        rows, merged, _ = history("\n".join(lines[:6] + lines[8:]))
+        self.assertEqual(set(merged), {"RIV-3"})
+
     def test_closed_time(self):
         f = Facts(created=T, closed=T+180, history=[record(3)])
         self.assertEqual(times(f, T+600)["open_minutes"], 3)
