@@ -366,7 +366,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | 四、合併 | 12 合併前測試 | dispatcher | Each card has a current pass of gates 9 and 10, newest main is added with no conflict, and the tests pass | The cards that caused it: 6, first in the queue. The others: 11 | branch | `sk pr merge` checks it |
 | | 13 合併 | dispatcher | It is in main | 12 | branch | `sk pr merge` |
 | | 14 整體 QA | system QA | The whole system works | A fault of this merge: it is reverted, then 6. An old fault or a new need goes to the drafter | branch | No |
-| 五、上線 | 15 出版本 | dispatcher | The release is published. Its number was given at the merge | Does it again | version | `sk release` |
+| 五、上線 | 15 出版本 | dispatcher | main has the version that holds the card: its tag or its release commit. The number was given at the merge | Does it again | version | `sk release` |
 | | 16 部署 | dispatcher | The deployment succeeded | The version before, then again | version | No |
 | | 17 上線檢查 | dispatcher | The site answers with the correct version | The version before, then 6 | version | No |
 | | 18 上線後 QA | system QA | Each card is walked on the live site (in a project that records this gate; without the list `records` it does) | A severe fault that this version brought: the version before, then 6. Other faults go to the drafter | card | No |
@@ -375,7 +375,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 - **Gate 7 holds only a card that somebody writes now.** All other work that is ready for a writer waits at gate 6, also the work of a writer that stopped. Owner 2026-12-27:
   「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day 2 of the 82 had a writer.
 - "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
-  changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). When the run record says that the run
+  changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). The branch must name exactly this ticket; a branch of several cards proves nothing for one card, there only the run record counts. When the run record says that the run
   ended, only a change after that end counts as the second proof. A session that is known to be stopped is thus never a writer. A run that only reads, for example a scout, is not a writer.
 - The column "Not passed" says where a card goes. A card that goes to gate 6 because a check failed stands first there; a card whose writer only stopped keeps its normal place. At the first return the dispatcher gives it to the
   same team, and the session continues; at the second return a team with another model gets it, with a new session. The card shows 退回重做 and its round. A card whose writer only stopped shows 寫到一半; that is no return.
@@ -398,7 +398,7 @@ The first rule that is true decides.
 
 
 At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a writer stops, the card goes to gate 6. The tests of gate 8 run in the session
-of the writer, so they stop with it. For the stop count the gates 7 and 8 are one, and 12 and 13 are one, and a card with commits, no session and no pull request waits at 6, also when gate 8 is recorded. When a review or an acceptance stops, the card stays at gate 9 or 10; on a draft it goes to 6 as each unfinished card. A merge that stops goes back to gate 12. In each case the program starts it again one time; after the second stop it is 卡住 there.
+of the writer, so they stop with it. For the stop count the gates 7 and 8 are one, and 12 and 13 are one, and commits with no session and no pull request never put a card at 8. When a review or an acceptance stops, the card stays at gate 9 or 10; on a draft it goes to 6 as each unfinished card. A merge that stops goes back to gate 12. In each case the program starts it again one time; after the second stop it is 卡住 there.
 The owner gets messages for 卡住, 等你 and 結案 only.
 
 ### Where a card is, from its records
@@ -410,7 +410,9 @@ The console computes the gate from GitHub and the run records. It never guesses 
 
 A result of gate 8, 9, 10 or 12 is **current** when no work commit of the ticket came after it. A work commit names the ticket and changes the
 work; a merge of main into the branch, a release commit, and a commit that
-changes only the ticket list or the delivery list (`TODOS.md`, `docs/development/`) are not work commits. Such a commit in main also does not put the ticket "in main". A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
+changes only the ticket list or the delivery list (`TODOS.md`, `docs/development/`) are not work commits. Such a commit in main also does not put the ticket "in main".
+A commit that is only on a branch, with no open pull request of the ticket, counts as work only when it is not of the type `docs` and is newer than the last merge of the ticket.
+(On 2026-12-27 ChimesERP had 3,376 commits with evidence of the QA on one branch, and old branches of work that never came to main. Without this limit 139 cards stood at a wrong gate.) For a ticket with no merge, the rules 14 to 21 decide. A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
 A pass of gate 12 is also not current after main or the branch changed, or after the merge stopped or was refused: the branch is tested again. A failure of gate 12 stays current until a work commit of the card (or as the next lines say), or until the card moves to another branch.
@@ -436,7 +438,7 @@ The first rule that is true decides.
 | 8 | Open pull request; another card of the branch is before gate 11, or the pull request is still a draft | 11 |
 | 9 | Open pull request; a current pass of gate 12 | 13 |
 | 10 | Open pull request | 12 |
-| 11 | A work commit that is not in main and is newer than the last merge of the ticket (or the ticket has no merge) | 6, 寫到一半 |
+| 11 | The ticket was merged before, and a newer work commit is not in main | 6, 寫到一半 |
 | 12 | In main; no current acceptance, or one with open items | 10 |
 | 13 | In main | The first gate from 14 to 18 that the project records and that has no pass after the merge. After 18: 19 |
 | 14 | N is a return of gate 3 or 4. With no N, the label `gate:returned` is that return | 2 |
@@ -470,6 +472,7 @@ Owner 2026-12-27: 「我要在票上加一個時間功能」, 「現在先這樣
 - The time of a step is the time from the record before it to its own record. The first step starts when the issue was created. Work and waiting are together; the records cannot
   separate them. The page says so.
 - The list of the 19 gates shows the month, day, hour and minute when each gate was passed (owner 2026-12-27: 「幾月幾號幾點完成」).
+- The steps go by the time of the records, not by the number of the gate: today the version comes before the system QA, and each minute counts one time only.
 - A gate with no record adds its time to the next gate that has one. For the same reason 在這一關 can start too early when the gate before left no record; it is never too short.
 - With no record at all, 開票到現在 still shows, and the other two say 沒有紀錄. They do not show 0.
 - A card on a page shows 在這一關. The page of a card shows the three times and the record with the hour and the minute.
