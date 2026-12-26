@@ -427,7 +427,7 @@ The first rule that is true decides.
 | 9 | Open pull request | 12 |
 | 10 | In main; no current acceptance, or one with open items | 10 |
 | 11 | In main | The first gate from 14 to 18 that the project records and that has no pass after the merge. After 18: 19 |
-| 12 | The newest result of the gates 3, 4 and 5 is a return of gate 3 or 4 | 2 |
+| 12 | The newest result of the gates 3, 4 and 5 is a return of gate 3 or 4. With no record of these gates, the label `gate:returned` is that return | 2 |
 | 13 | The newest drawing has no answer of the owner | 5 |
 | 14 | The owner said no to the newest drawing | 4 |
 | 15 | The owner agreed to the newest drawing, or gate 4 has a pass that says that the card has no screen | 6 |
@@ -586,8 +586,7 @@ Owner 2026-12-26: 「總覽就是我有多少票，現在在哪裡，最上面�
 | 票現在在哪 | The five parts and their 19 gates. Each one has its number and its cards | Records of the card, labels |
 
 - The numbers of the 19 gates add up to 還沒做完. The page never shows two different totals.
-- The stock shows as a number at gate 3 or 6. A click opens the list. Gate 3 has three groups there: still valid, similar to another
-  one, not touched for 30 days.
+- The stock shows as a number at gate 3 or 6. A click opens the list. Gate 3 has the four groups of the stock page (see "Hundreds of cards").
 - No stages, no "N left to the goal" and no forecast date. Owner: 「你這個設計絕對不行，這個是在已經有確定的框架下才能搞的」
   「實際上，大多數專案的框架不是這樣的」. The tickets of a project grow while the work goes on.
 - Tested in the mockup with 2 and with 10 teams at 4 widths.
