@@ -17,6 +17,8 @@ DEPLOY_LOGS = {"ChimesERP": "Library/Logs/chimeserp/nightly-deploy.log"}
 # Between the name and the value there can be more names, auth schemes and keys ("secret API_KEY: Bearer value"): they are
 # hidden together with the value. An object or a list is hidden to its closing bracket, a value in quotes to its closing
 # quote; with no closing mark, to the end. A plain value is one word: with more words it has no end mark.
+# Known gaps (RIV-082): a list whose quoted value ends with an escaped backslash before the quote, and a plain value after
+# a label in brackets (password=[label]value). The part after the bracket stays visible.
 _NAMES = r"(?:password|token|secret|api[_-]?key|authorization|bearer)"
 _START = r"(?i)(?<![a-z0-9])(" + _NAMES + r"""\b(?:\\*["']?\s*[:=]\s*|\s+))"""
 _LINKS = (r"""(?=((?:(?:\\*["'][\w.-]+\\*["']|[^\s,;:="'{\[]+)\s*[:=]+\s*"""  # keys, each with its : or =
