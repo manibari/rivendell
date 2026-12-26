@@ -8,6 +8,7 @@ from test_fixtures import OrgFixtureTestCase
 from console.card_facts import activity, build_facts
 from console.gates import Facts, describe, gate, state, times
 from console.git_facts import iso, read_git
+from console.records import parse_comment
 from console.stations import DEFAULT_STATIONS
 
 
@@ -22,17 +23,18 @@ class RulesTest(unittest.TestCase):
             self.assertEqual(gate(f)[0], g)
             self.assertEqual(state(f, g, T), "處理中")
 
-    def test_02_writer_stopped(self):
+    def test_03_writer_stopped(self):
         f = Facts(stopped=(7, 8), pr=1)
         card = describe({1: f}, T)[1]
         self.assertEqual((card["gate"], card["state19"]), (6, "卡住"))
         self.assertIn("寫到一半", card["why"])
 
-    def test_03_current_failure(self):
+    def test_02_current_failure(self):
         for g in (8, 9, 10, 12, 14, 17, 18):
             f = Facts(history=[record(g, "fail")], pr=1, draft=True)
             self.assertEqual(gate(f)[0], 6)
             self.assertIn("退回重做", gate(f)[1])
+            self.assertIn("退回重做", gate(replace(f, stopped=(7,)))[1])
             self.assertIn("寫到一半", gate(replace(f, work=T+61))[1])
 
     def test_04_incomplete_draft(self):
@@ -53,8 +55,12 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(gate(f)[0], 10)
 
     def test_08_draft_or_sibling(self):
-        for records in ((), (8,)):
-            self.assertEqual(gate(replace(self.checked, draft=True, recorded=records))[0], 11)
+        draft = replace(self.checked, draft=True)
+        self.assertEqual(gate(draft)[0], 11)
+        draft.recorded = (8,)
+        self.assertEqual(gate(draft)[0], 6)
+        draft.history.append(record(8))
+        self.assertEqual(gate(draft)[0], 11)
         self.assertEqual(describe({1: self.checked, 2: Facts(pr=1)}, T)[1]["gate"], 11)
 
     def test_09_checked(self):
@@ -64,10 +70,11 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(gate(self.ready)[0], 12)
 
     def test_11_unmerged_work(self):
-        for merged in (0, T-1):
-            f = Facts(work=T, merged=merged, recorded=(8,), label=11)
-            self.assertEqual(gate(f)[0], 6)
-            self.assertIn("寫到一半", gate(f)[1])
+        f = Facts(work=T, merged=T-1, recorded=(8,), label=11)
+        self.assertEqual(gate(f)[0], 6)
+        self.assertIn("寫到一半", gate(f)[1])
+        self.assertEqual(gate(replace(f, merged=0))[0], 8)
+        self.assertEqual(gate(Facts(work=T))[0], 3)
         for work in (T, T-1):
             self.assertEqual(gate(Facts(work=work, merged=T))[0], 10)
 
@@ -90,6 +97,12 @@ class RulesTest(unittest.TestCase):
     def test_16_drawing(self):
         self.assertEqual(gate(Facts(history=[record(5, "sent")], label=12))[0], 5)
 
+    def test_16_screen_form(self):
+        form = dict(head="Design:", gate=4, result="pass", screen=True)
+        r = parse_comment(dict(createdAt=iso(T), body="Design: ready"), [form])
+        card = describe({1: Facts(history=[r], label=12)}, T)[1]
+        self.assertEqual((card["gate"], card["state19"]), (5, "等你"))
+
     def test_17_rejected_drawing(self):
         self.assertEqual(gate(Facts(history=[record(5, "fail")], label=11))[0], 4)
 
@@ -100,9 +113,9 @@ class RulesTest(unittest.TestCase):
     def test_19_labels(self):
         for label in range(9, 13):
             f = Facts(label=label, recorded=(8,), history=[record(8)])
-            self.assertEqual(gate(replace(f, moved=T+61))[0], 8)
+            self.assertEqual(gate(replace(f, moved=T+61))[0], 10 if label == 10 else 8)
             self.assertEqual(gate(f)[0], label)
-        f = Facts(label=15, recorded=(18, 14, 16), history=[record(14)])
+        f = Facts(label=15, recorded=(8, 18, 14, 16), history=[record(14)])
         self.assertEqual(gate(f)[0], 16)
         f.history.extend([record(16), record(18)])
         self.assertEqual(gate(f)[0], 19)
@@ -131,7 +144,11 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(times(f, T+3600), dict(open_minutes=10, here_minutes=10,
                                                longest=dict(gate=3, minutes=10)))
         f.history = []
-        self.assertEqual(times(f, T+3600), dict(open_minutes=10, here_minutes=10, longest=None))
+        self.assertEqual(times(f, T+3600), dict(open_minutes=10, here_minutes=None, longest=None))
+
+    def test_merge_stops_share_count(self):
+        self.assertEqual(state(Facts(stopped=(12, 13)), 12, T), "卡住")
+        self.assertEqual(state(Facts(stopped=(10, 13)), 12, T), "排隊")
 
 
 class InputTest(OrgFixtureTestCase):
@@ -148,7 +165,7 @@ class InputTest(OrgFixtureTestCase):
             local, status = read_git(self.project, T)
         self.assertTrue(status["git"]["ok"])
         self.assertEqual(local[1], {"RIV-1": 50})
-        self.assertEqual(set(local[0]), {"RIV-1", "RIV-6", "RIV-7"})
+        self.assertEqual(set(local[0]), {"RIV-1"})
         self.assertIn(":(exclude)TODOS.md", git.call_args_list[1].args)
         self.assertIn(":(exclude)docs/development", git.call_args_list[1].args)
         self.assertEqual(git.call_args_list[2].args[1:6],
@@ -160,7 +177,42 @@ class InputTest(OrgFixtureTestCase):
         snapshot = ({4: dict(history=[record(9, "fail")])}, {"RIV-4": pr})
         court = dict(teams=[], stations=DEFAULT_STATIONS, records=[], hold_label="")
         cards = build_facts(issues, snapshot, local, court, {}, None, self.home, set(), T)
-        self.assertEqual([c["gate"] for c in cards.values()], [10, 3, 3, 6, 3, 6, 6])
+        self.assertEqual([c["gate"] for c in cards.values()], [10, 3, 3, 6, 3, 3, 3])
+
+    def test_branch_work_after_merge(self):
+        main = f"m\x1f\x1f{int(T)}\x1ffeat: RIV-1"
+        for title, offset, counts in (
+            ("docs(qa): evidence for RIV-1", 120, False),
+            ("docs: RIV-1", 120, False),
+            ("fix: RIV-1", -1, False),
+            ("fix: RIV-1", 0, False),
+            ("fix: RIV-1", 120, True),
+        ):
+            with self.subTest(title=title, offset=offset):
+                branch = f"\0b\x1f{int(T)+offset}\x1f{title}\n\nsrc/file.py\n"
+                with patch("console.git_facts.git", side_effect=[main, "m", branch, ""]):
+                    local, _ = read_git(self.project, T)
+                rows = local[0]["RIV-1"]
+                self.assertEqual(sum(r["gate"] == 7 for r in rows), 1 + counts)
+                issues = [dict(number=1, id="RIV-1", labels=[])]
+                snapshot = ({1: dict(history=[record(10)])}, {})
+                court = dict(teams=[], stations=DEFAULT_STATIONS, records=[15], hold_label="")
+                cards = build_facts(issues, snapshot, local, court, {}, None, self.home, set(), T+180)
+                self.assertEqual(cards[1]["gate"], 6 if counts else 15)
+
+    def test_docs_in_open_pr_still_count(self):
+        title = "docs: RIV-1"
+        branch = f"\0b\x1f{int(T)+120}\x1f{title}\n\nREADME.md\n"
+        with patch("console.git_facts.git", side_effect=["a\x1f\x1f10\x1finit", "a", branch, ""]):
+            local, _ = read_git(self.project, T)
+        commit = dict(oid="b", committedDate=iso(T+120), messageHeadline=title,
+                      parents=dict(totalCount=1))
+        pr = dict(number=1, isDraft=False, updatedAt=iso(T+120), commits=[commit])
+        issues = [dict(number=1, id="RIV-1", labels=[])]
+        snapshot = ({1: dict(history=[record(9, "fail")])}, {"RIV-1": pr})
+        court = dict(teams=[], stations=DEFAULT_STATIONS, records=[], hold_label="")
+        cards = build_facts(issues, snapshot, local, court, {}, None, self.home, set(), T+180)
+        self.assertEqual(cards[1]["gate"], 9)
 
     def test_refused_run(self):
         data = dict(purpose="merge", result="refused", exit=0, ended_at=iso(T+180))

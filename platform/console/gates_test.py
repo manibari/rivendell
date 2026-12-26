@@ -22,8 +22,8 @@ class GateTest(unittest.TestCase):
         ready = [review, accept]
         for index, (f, expected) in enumerate([
             (Facts(active=7, stopped=(7,)), 7),
-            (Facts(stopped=(7,), pr=1), 6),
             (Facts(history=[record(9, "fail")], pr=1, draft=True), 6),
+            (Facts(stopped=(7,), pr=1), 6),
             (Facts(pr=1, draft=True), 6),
             (Facts(pr=1, recorded=(8,)), 8),
             (Facts(pr=1, merged=T), 9),
@@ -31,7 +31,7 @@ class GateTest(unittest.TestCase):
             (Facts(pr=1, history=ready, waiting=True), 11),
             (Facts(pr=1, history=ready+[record(12)]), 13),
             (Facts(pr=1, history=ready), 12),
-            (Facts(work=T), 6),
+            (Facts(work=T, merged=T-1), 6),
             (Facts(merged=T), 10),
             (Facts(merged=T, history=ready), 15),
             (Facts(history=[record(5), record(4, "fail")]), 2),
@@ -45,7 +45,7 @@ class GateTest(unittest.TestCase):
         ], 1):
             with self.subTest(rule=index):
                 self.assertEqual(gate(f)[0], expected)
-                if index == 3:
+                if index == 2:
                     self.assertIn("退回重做", gate(f)[1])
         self.assertEqual(gate(Facts(history=[record(4, note="無畫面")]))[0], 6)
         self.assertEqual(gate(Facts(history=[record(3, "fail")], label=4))[0], 2)

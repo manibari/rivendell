@@ -120,7 +120,7 @@ def writers(path, now):
     return active
 
 
-def branch_history(log, rows):
+def branch_history(log, rows, merged):
     # Keep the IDs of list-only commits so PR headlines cannot add them back.
     ignored = set()
     latest = {}
@@ -130,11 +130,12 @@ def branch_history(log, rows):
         if not any(p and p != "TODOS.md" and not p.startswith("docs/development/") for p in paths):
             ignored.add(sha)
             continue
-        if WORK.match(title):
+        if WORK.match(title) and not re.match(r"^docs(?:\([^)]*\))?!?:", title, re.I):
             for ticket in TICKET.findall(title.upper()):
                 latest[ticket] = max(latest.get(ticket, 0), int(stamp))
     for ticket, at in latest.items():
-        rows[ticket].append(row(iso(at), 7, "開發", "", "pass", "分支已提交程式"))
+        if ticket in merged and at > merged[ticket]:
+            rows[ticket].append(row(iso(at), 7, "開發", "", "pass", "分支已提交程式"))
     return ignored
 
 
@@ -154,7 +155,7 @@ def read_git(path, now):
     try:
         branches = git(path, "log", "--branches", "--remotes", "--not", "origin/main",
                        "--no-merges", "--no-renames", "--name-only", "--format=%x00%H%x1f%ct%x1f%s")
-        ignored = branch_history(branches, rows)
+        ignored = branch_history(branches, rows, merged)
     except errors:
         status["git"] = make_err("無法完整讀取本機的分支紀錄")
     try:

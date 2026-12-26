@@ -98,11 +98,11 @@ def gate(f):
     passed = {r["gate"] for r in rows if r["result"] == "pass"}
     if f.active in ACTIVE:
         return f.active, ACTIVE[f.active]
-    if any(g in (7, 8) for g in f.stopped):
-        return 6, "寫到一半，等待重新派工"
     if any(r["gate"] in RETURNS and r["result"] == "fail"
            and (not r.get("cards") or f.ticket in r["cards"]) for r in rows):
         return 6, "退回重做，等待優先派工"
+    if any(g in (7, 8) for g in f.stopped):
+        return 6, "寫到一半，等待重新派工"
     reviews = {r["model"]: timestamp(r) for r in rows if r["gate"] == 9 and r["result"] == "pass"}
     pending = any(start >= max(f.work, f.moved) and
                   start > (reviews.get(model, 0) if model else max(reviews.values(), default=0))
@@ -111,11 +111,12 @@ def gate(f):
         review_due = (pending or 9 in f.stopped or 9 not in passed
                       or any(r["gate"] == 9 and r["result"] != "pass" for r in rows))
         acceptance_due = 10 not in passed or 10 in f.stopped
+        tests_due = 8 in f.recorded and 8 not in passed
         if f.draft:
-            if review_due or acceptance_due:
+            if tests_due or review_due or acceptance_due:
                 return 6, "寫到一半，合併請求仍是草稿"
             return 11, "等待合併請求結束草稿狀態"
-        if 8 in f.recorded and 8 not in passed:
+        if tests_due:
             return 8, WAITS[8]
         if review_due:
             return 9, WAITS[9]
@@ -126,7 +127,7 @@ def gate(f):
         if 12 in passed:
             return 13, WAITS[13]
         return 12, WAITS[12]
-    if f.work > f.merged:
+    if f.merged and f.work > f.merged:
         return 6, "寫到一半，尚未提出合併請求"
     if not f.merged and f.stopped:
         g = 12 if f.stopped[-1] == 13 else f.stopped[-1]
@@ -153,11 +154,14 @@ def gate(f):
             if result == "fail":
                 return 4, "畫面未獲同意，等待重新設計"
             return 6, WAITS[6]
-        if g == 4 and result == "pass" and newest["note"] == "無畫面":
-            return 6, WAITS[6]
+        if g == 4 and result == "pass":
+            if newest.get("screen") is True:
+                return 5, WAITS[5]
+            if newest["note"] == "無畫面":
+                return 6, WAITS[6]
     if f.label and f.label >= 6:
         g = f.label
-        if 9 <= g <= 12 and 8 in f.recorded and 8 not in passed:
+        if g in (9, 11, 12) and 8 in f.recorded and 8 not in passed:
             g = 8
         if g == 15:
             g = release_gate(f, passed)
@@ -167,8 +171,12 @@ def gate(f):
     return 3, WAITS[3]
 
 
+def stop_group(g):
+    return {8: 7, 13: 12}.get(g, g)
+
+
 def repeated_stop(f):
-    return any(count >= 2 for count in Counter(7 if g == 8 else g for g in f.stopped).values())
+    return any(count >= 2 for count in Counter(map(stop_group, f.stopped)).values())
 
 
 def state(f, g, now):
@@ -206,7 +214,7 @@ def times(f, now):
         number, seconds = total.most_common(1)[0]
         longest = dict(gate=number, minutes=int(seconds // 60))
     return dict(open_minutes=int(max(0, end - f.created) // 60),
-                here_minutes=int(max(0, end - here) // 60), longest=longest)
+                here_minutes=int(max(0, end - here) // 60) if records else None, longest=longest)
 
 
 def round_number(f):

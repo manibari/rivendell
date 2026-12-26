@@ -90,6 +90,8 @@ def parse_comment(comment, forms=()):
         if form.get("screen") is False:
             note = "無畫面"
         record = row(at, form["gate"], form.get("who", "專案"), "", result, note)
+        if form.get("screen") is True:
+            record["screen"] = True
         if form["gate"] == 12 and result == "fail":
             cards = re.search(r"^Cards:[ \t]*(.+)$", text, re.M)
             if cards:

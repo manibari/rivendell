@@ -2,7 +2,7 @@
 import json
 import re
 
-from .gates import ACTIVE, Facts, describe, label_gate, timestamp
+from .gates import ACTIVE, Facts, describe, label_gate, stop_group, timestamp
 from .git_facts import TICKET, WORK
 from .records import settings
 from .sources import load_court as base_court, make_err, parse_iso_timestamp
@@ -84,7 +84,7 @@ def activity(f, runs, runner, change, home, court, labels):
             continue
         if g in (9, 10, 12, 13) and start < f.moved:
             continue
-        group = 7 if g == 8 else g
+        group = stop_group(g)
         if success:
             stops = [stop for stop in stops if stop != group]
             continue
