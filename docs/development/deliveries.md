@@ -695,3 +695,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-080-1227",
+  "title": "主控台的對話改成網頁裡真的 Claude Code",
+  "version": "0.23.2",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-080"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/109"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.23.1",
+    "kind": "patch",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/109"
+  }
+}
+```
