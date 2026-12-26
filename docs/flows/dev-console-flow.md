@@ -9,7 +9,7 @@ Mockup: `apps/dashboard-web/mockups/dev-console/console.html`. Design: `docs/des
 
 The owner opens the console on the list of all projects: one row for each project. A click opens the 總覽 of that project: three
 numbers (還沒做完, 等你處理, 這週做完), the cards that the owner follows, then the 19 gates in five parts: 需求, 準備, 開發, 合併, 上線.
-The records on GitHub say at which gate a card is.
+The records on GitHub, and on this Mac the run records and the worktrees, say at which gate a card is.
 
 ## Main path
 
@@ -52,7 +52,7 @@ flowchart TD
     G8 -->|No, and no session| G6
     G9 -->|No| G6
     G10 -->|No| G6
-    G11 -->|All cards of the branch passed| G12
+    G11 -->|All cards of the branch passed,<br/>and it is not a draft| G12
     G12 -->|No: the cards that caused it| G6
     G12 -->|No: the other cards wait| G11
     G14 -->|A fault of this merge: revert it| G6
