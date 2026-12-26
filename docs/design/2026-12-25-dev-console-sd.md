@@ -362,7 +362,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 9 互審 | another maker | Each item passes | 6, first in the queue | card | `sk pr review` |
 | | 10 逐條驗收 | QA | Each acceptance item has evidence | 6, first in the queue | card | No (RIV-070) |
 | | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10 | Waits | card | No (RIV-070) |
-| 四、合併 | 12 合併前測試 | dispatcher | Tests pass with the newest main | 6, first in the queue | branch | `sk pr merge` checks it |
+| 四、合併 | 12 合併前測試 | dispatcher | Newest main is added with no conflict, and the tests pass | The cards that caused it: 6, first in the queue. The others: 11 | branch | `sk pr merge` checks it |
 | | 13 合併 | dispatcher | It is in main | 12 | branch | `sk pr merge` |
 | | 14 整體 QA | system QA | The whole system works | A fault of this merge: it is reverted, then 6. An old fault or a new need goes to the drafter | branch | No |
 | 五、上線 | 15 出版本 | dispatcher | It has a version number | Does it again | version | `sk release` |
@@ -506,7 +506,7 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
 | 3, gate | One session for each card, 3 at the same time. A card with no pass does not go on |
 | 7, developer | 1 card in work for each team; no next card while 2 cards of that team wait at gate 9 or 10 |
 | 10, QA | 1 card in check for each team, the others wait; a waiting card is a fault only after 30 min with no check in that team. The model is not the model that wrote the card |
-| 12 and 13, merge | One branch at a time: newest main, tests, merge. The next one waits for the result of the system QA (open proposal 3). No branch with a card that did not pass. When only newest main was added and there was no conflict, the program writes `sk/qa` again on the new commit after the tests pass. A conflict goes to gate 6 |
+| 12 and 13, merge | One branch at a time: newest main, tests, merge. The next one waits for the result of the system QA (open proposal 3). No branch with a card that did not pass. When only newest main was added and there was no conflict, the program writes `sk/qa` again on the new commit after the tests pass. The program finds a conflict at gate 12, when it adds newest main; that is a failed result of gate 12. A merge that GitHub refuses at gate 13 goes back to gate 12, which then finds the conflict |
 | 14, system QA | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code. The model is not the model that wrote the card |
 | 15 to 19 | Version, deployment, health check, QA on the live site, close. When the project records gate 14, no card without its pass |
 

@@ -53,7 +53,8 @@ flowchart TD
     G9 -->|No| G6
     G10 -->|No| G6
     G11 -->|All cards of the branch passed| G12
-    G12 -->|No| G6
+    G12 -->|No: the cards that caused it| G6
+    G12 -->|No: the other cards wait| G11
     G14 -->|A fault of this merge: revert it| G6
     G14 -.->|An old fault or a new need: the drafter writes a new ticket| G1
     G14 -->|Yes| G15
