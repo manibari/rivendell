@@ -371,7 +371,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault that this version brought: the version before, then 6. Other faults are new tickets at 1 | card | No |
 | | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
-- **Gate 7 holds only a card that somebody writes now.** All other work waits at gate 6, also the work of a session that stopped. Owner 2026-12-27:
+- **Gate 7 holds only a card that somebody writes now.** All other work that is ready for a writer waits at gate 6, also the work of a writer that stopped. Owner 2026-12-27:
   「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day 2 of the 82 had a writer.
 - "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
   changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). When the run record says that the run
@@ -437,7 +437,7 @@ The first rule that is true decides.
 
 "Open pull request" comes before "in main": a ticket that was merged and has a new open pull request is in its next round.
 "The project records" a gate when `.sk/court.json` names it in the list `records`. Without the list: 15 and 18. The list is only for gates 8 and 14 to 18:
-one of these that the project does not record never holds a card. No program records 8, 14, 16 and 17 yet, so today they hold no waiting card, and a card after them has no proof of them:
+one of these that the project does not record never holds a card that waits. Work that runs now is different: rule 1 shows it at each gate, also there. No program records 8, 14, 16 and 17 yet, so today they hold no waiting card, and a card after them has no proof of them:
 the page shows 沒有紀錄 at each one and never 「過了」. The owner saw this on the real tickets on 2026-12-27 (「目前看起來正確」). The ticket that
 builds the program of a gate also adds the gate to `records`; from then on a card cannot pass it without a pass.
 A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
@@ -543,7 +543,7 @@ Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合�
   | Written, no pass of gate 3 | 3 審票 | 還沒審過 |
   | "In progress", but no session and no record | 3 審票 | 標「進行中」，但找不到程式，重新審票 |
   | Ready, no team is free | 6 派工 | 等派工 |
-  | Returned, nobody writes it | 6 派工 | 退回重做, with the reason |
+  | Returned from gate 8 or later, nobody writes it | 6 派工 | 退回重做, with the reason |
 
   A ticket from before gate 3 has no pass, so it stands there. The program does not guess a pass.
 - The gate takes a ticket from the stock only when a reviewer is free, and the dispatcher gives a card out only when a team has a free place. New stock does not make the flow longer.
