@@ -11,7 +11,9 @@ Valid executor names: `codex`, `gemini`, `claude`, `qwen`.
 These rules apply to both the cross review comment and the acceptance comment (`parse_form` and `EVIDENCE` in `scripts/pr_flow.py`).
 
 - Put the identity line first. Do not put a heading, a list marker, or prose before it.
-- Put only item lines between the identity line and the ending line. Do not add headings, prose, or dividers. Put any writer confirmation inside an item line.
+- The optional second line is `Ticket: <ID>`. It must match the ticket under review or acceptance.
+  Require it for each review on a PR with several tickets. Keep it optional for acceptance.
+- After the identity and optional ticket, put only items before the ending line. Do not add headings, prose, or dividers. Put any writer confirmation inside an item line.
 - Format each item line as `- [pass] <item> — <evidence>` or `- [fail] <item> — <evidence>`.
 - Use the long dash (`—`, U+2014) with one space on each side (` — `). Do not use `-`, `--`, or `–`.
 - Use lowercase `pass` or `fail` inside the brackets.
@@ -109,10 +111,29 @@ Refused layouts:
 | Two `- [pass] forms — ...` lines | Repeated item name (`forms`). |
 | `- [fail] forms — missing table in review-form.md` with `Acceptance: pass` | Passing acceptance cannot contain a `[fail]` item. |
 
+Example review for one ticket on a shared branch:
+
+```text
+Reviewer: codex (gpt-6.3-astra, reasoning medium)
+Ticket: RIV-070
+- [pass] scope — `git show abc1234` covers the ticket.
+- [pass] guards — `check_pr_ticket` checks the ID.
+- [pass] tests — `python3 -m unittest scripts/pr_flow_test.py` passed.
+- [pass] claims — `git diff --stat` matches the file list.
+- [pass] possible bugs — `parse_form` rejects duplicate items.
+Verdict: pass
+```
+
 ## 3. Pull Request Body
 
 Rules (`check_pr_ticket`, `writers`, `writer_names`, and `CLOSING` in `scripts/pr_flow.py`):
 
+- For several tickets use form A once per ticket on separate lines. For example,
+  `Ticket: RIV-070, refs #94.` then `Ticket: RIV-071, refs #95.`. Use form B only for one ticket.
+  Name all affected IDs in each work commit. Include the writer and model.
+  After two failed rounds, split any commit that mixes passed and failed tickets.
+  Start a new branch from main. Cherry-pick only the commits for tickets that passed.
+  Open a new PR for those tickets and review the new branch again.
 - Ticket line, form A: `Ticket: <TICKET>` or `Ticket: <TICKET>, refs #<n>.` (exact `Ticket:` prefix; when `refs #<n>.` is present, include the comma, space, and trailing period).
 - Ticket line, form B: a standalone `refs #<n>` line (case-insensitive) anywhere in the body, plus `<TICKET>` as a standalone token in the first 10 lines.
 - No issue-closing keywords: do not use `closes #N`, `fixes #N`, or `resolves #N` (`CLOSING` in `scripts/pr_flow.py:21`).
