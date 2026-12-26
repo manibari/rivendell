@@ -602,7 +602,7 @@ and read the log beside the output at `review.md.log`. For a Claude review, writ
 
 Two lanes (owner 2026-12-23: 「請大家後續用 github 當標準版控，開發流程與 QA 基本上要走完全套」
 「正式的晚上跑，hotfix 但沒碰到資料流或是權限的可以做區域審查完後上」). Both lanes use one pull
-request, the cross review of step 5c and the identity lines.
+request per branch, the cross review of step 5c and the identity lines.
 
 | Lane | Which ticket | Review | When |
 |---|---|---|---|
@@ -625,36 +625,43 @@ Claude's reading, not yet confirmed by the owner:
 - The fast lane can merge in the day.
 
 - All items pass: tell the user the result. Commit only if the user asks.
-- In every repo, each ticket merges through one pull request. Nobody pushes to main: not
-  a ticket's commits, not a release commit, not a snapshot. Owner 2026-12-23: 「每張票走
-  一個 PR，連到它的 issue，不再直接推 main」, then 「這太重要了，請務必讓所有目前在開發中的
-  流程都要加入」. The rule is also in the global CLAUDE.md. A ticket that is not merged yet
-  follows it from now; a merged ticket is not done again. Where the tickets are not GitHub
+- Use one pull request per branch. Group tickets on one subject. Merge the whole branch.
+  Owner 2026-12-26 「通常是多個 ticket 對到一個 branch」「如果是一對一，那我就不用 branch 了啊」「可以，改成每個 branch 一個 PR」.
+  Proposal only: 5 tickets at most, one day at most. Give each schema change or hotfix its own branch.
+  Review and accept each ticket separately. Give the branch one version. List all its tickets.
+  Use feature if any ticket is a feature. Keep ChimesERP's own release flow until its own ticket changes it.
+  Never push work, releases or snapshots to main.
+  Former owner rule 2026-12-23: 「每張票走一個 PR，連到它的 issue，不再直接推 main」, then 「這太重要了，請務必讓所有目前在開發中的
+  流程都要加入」. The global CLAUDE.md also recorded that rule. A ticket that is not merged yet
+  follows the new rule now; a merged ticket is not done again. Where the tickets are not GitHub
   issues (a tracker in the product), the pull request names the ticket ID, and the review
-  goes to the pull request and to the ticket's record in that tracker. Where the repo has
-  its own release command, use it in place of `scripts/release.py` in step 6.
+  goes to the pull request and to the ticket's record in that tracker.
+  If a repo has its own release command, keep its flow in step 6 until its own ticket changes it.
   The main session (Claude) does each step, in this order:
   1. Do the review gate of step 5b on the worktree (scope, guards, language, tests).
-  2. Commit on the ticket branch, with the `Written by:` line. Push the branch.
-  3. Open the pull request. The body has: the ticket ID and, when the ticket is a GitHub
-     issue, `refs #<issue>`; what
-     changes; who wrote it, with the model; the tests; "Review: in the comments".
+  2. Name each affected ticket in the commit. Include `Written by:` and the model. Push the branch.
+  3. Open the PR. List one ticket per line, e.g. `Ticket: RIV-070, refs #94.` for GitHub. Describe changes, tests and writers with models.
+     Include "Review: in the comments". Repeat `--ticket` for open, release and merge.
      Do not write `closes`, `fixes` or `resolves` before the issue number: GitHub would
      close the issue at the merge, before acceptance. Only the owner could close
      under the 2026-12-23 rule.
-     For GitHub tickets, this command pushes the ticket branch and opens the PR
-     (steps 2 and 3). Omit `--footer-file` when there is no footer.
+     For GitHub, this pushes and opens the PR (steps 2 and 3). Omit `--footer-file` without a footer.
 
          sk pr open --ticket "$ticket" --writer "$writer" --summary-file summary.md --tests "$tests" --footer-file footer.md
 
-  4. Run the cross review of step 5c on the pushed branch. Post it (step 5c, last item).
+  4. Run step 5c for each ticket on the pushed branch. Post it (step 5c, last item).
+     For a shared PR, put `Ticket: <ID>` directly below the reviewer identity.
   5. `Verdict: changes needed`: fix, commit, push, and run the cross review again on the
      new commits. The reviewer of a fix is not the writer of that fix.
-  6. After `Verdict: pass`, merge `origin/main` into
-     the ticket branch first, so VERSION is current. A merge that changes the ticket's
-     own files is pushed and goes back to step 4. Do this for any new commit
-     except subjects starting with `release: ` or `docs: ticket snapshot after `. Run the
-     cross-module tests of step 5b item 4 on this tree; a failure goes back to step 5. Then record the commit
+     After two failed rounds, defer the failed ticket to the next branch. First split
+     any commit that mixes passed and failed tickets. Start a new branch from main.
+     Cherry-pick only the passed tickets' commits. Open a new PR and review that branch again.
+  6. After all tickets pass, merge `origin/main` into the work branch to update VERSION.
+     On a shared PR, exempt only verified clean merges of two parents. Push other merges
+     with ticket IDs and writers. Repeat step 4 for affected tickets on each new commit
+     unless local Git verifies that a `release: ` or `docs: ticket snapshot after ` commit
+     changes only the files in step 7. Run the cross-module tests of step 5b item 4 on
+     this tree. On failure, return to step 5. Then record the commit
      (`BASE=$(git rev-parse HEAD)`) and run the release on the branch
      (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
      snapshot are commits of the same pull request.
@@ -666,9 +673,9 @@ Claude's reading, not yet confirmed by the owner:
      `sk pr merge --ticket "$ticket" --pr "$pr"` (formerly `gh pr merge --merge`).
      Use `--dry-run` to inspect the checks (exit 0 on pass, 1 on failure). It works in any repo from the current
      directory, using that repo's ticket pattern in `scripts/gate-repos.json` (or `[A-Z][A-Z0-9]*-\d+` when unlisted).
-     The PR body must have a `Ticket: <ID>` line, or a `refs #<n>` line with the ticket ID in the first 10 lines. Each writer needs a different executor
-     to review their part. Two writers need two distinct reviewers. Each reviewer's
-     latest comment must pass after the last non-exempt commit. Then update the local main from origin. If main moved
+     For one ticket the PR body must have a `Ticket: <ID>` line, or a `refs #<n>` line with the ticket ID in the first 10 lines. Each writer needs a different executor
+     to review their part. Two writers on one ticket need two distinct reviewers. Each reviewer's
+     latest review for that ticket must pass after its last non-exempt commit. Then update the local main from origin. If main moved
      between the release and the merge and GitHub reports a conflict, stop and tell the
      user: the ticket already has its version, so the release does not run a second time.
 - A small defect: fix it yourself and say what you fixed.
@@ -683,8 +690,8 @@ Claude's reading, not yet confirmed by the owner:
   day before.)
 - (Before 2026-12-23 the merge was local and went to main by a push. The flow above
   replaces the push; the versioning rules below stay.) The 2026-12-23 rule required owner approval. After the itemized review passes, do the merge flow of `spine-versioning` ("The
-  merge flow for one ticket"): ticket to `review`, one new version, the release record,
-  the blueprint, generated data, then push the ticket branch and merge through the pull request. (2026-10-28 to 11-01: ChimesERP and TWstock
+  merge flow for one branch"): each ticket to `review`, one new version, the release record,
+  the blueprint, generated data, then push the work branch and merge through the pull request. (2026-10-28 to 11-01: ChimesERP and TWstock
   merged tickets with no new version, and the developer pages disagreed.)
 - Write the review record in the body of the merge commit, so that git keeps who
   checked the ticket and how. When the ticket merges through a PR, put the same
@@ -699,7 +706,7 @@ Claude's reading, not yet confirmed by the owner:
       - Tests: <command> -> <result>
       - Fix rounds: 0
 
-- After the push, remove the ticket's worktree and its local branch with
+- After the push and branch merge, remove the branch worktree and its local branch with
   `~/.claude/skills/session-away-guard/scripts/worktree_rm.py --branch <path>` (`sk worktree rm`). It keeps a
   worktree that a process uses or that has uncommitted tracked changes, and a branch that main does not hold.
   It does not stop for a confirmation (owner 2026-11-29 「改成不跳確認」); `git worktree remove --force` in a
@@ -780,7 +787,7 @@ proxy starts on the first qwen run and keeps running; stop it with `proxy stop`.
   Each entry in `scripts/gate-repos.json` sets a repo's `ticket` pattern and gated `actions`
   (`merge`, `close`, `approve`); the legacy list form gates all three. For `close` outside
   rivendell, the hook directs the user to that repo's own acceptance tool (`sk tickets accept`
-  is rivendell only). Both merge and acceptance with `--pr` require a PR body line like
+  is rivendell only). For one ticket, both merge and acceptance with `--pr` require a PR body line like
   `Ticket: RIV-055, refs #68.`, or a `refs #<n>` line with the ticket ID in the first 10 lines.
 - Repo-level `scripts/pr_flow.py`: runs `sk pr open` (rivendell only), `sk pr review`,
   `sk pr post`, and `sk pr merge` in the current repo.

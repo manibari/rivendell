@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from scripts import pr_flow
+from scripts.pr_flow_branch_test import release_commits
 from scripts.tickets_test import install_fake, issue
 
 
@@ -188,7 +189,7 @@ class MergeTests(unittest.TestCase):
             if args[:2] == ["pr", "view"]:
                 return self.pr
             if args[1].endswith("/commits"):
-                return [[dict(sha="abc", commit=self.commit)]]
+                return [[dict(sha=self.pr["headRefOid"], commit=self.commit)]]
             self.assertTrue(args[1].endswith("/71/comments"))
             return [self.comments]
 
@@ -287,9 +288,11 @@ class MergeTests(unittest.TestCase):
         self.commit["committer"]["date"] = self.comments[0]["created_at"]
         self.refused("latest commit")
         self.pr["body"] += "\n## Who wrote it\nclaude (m)"
+        commits = release_commits(self)
+        for self.commit["message"], self.pr["headRefOid"] in commits[2:]:
+            self.refused("latest commit")
         self.args.dry_run = True
-        for subject in ("release: 1", "docs: ticket snapshot after 1"):
-            self.commit["message"] = subject
+        for self.commit["message"], self.pr["headRefOid"] in commits[:2]:
             pr_flow.merge(self.args)
         self.merge.assert_not_called()
         self.assertEqual(self.output.call_count, 10)

@@ -7,7 +7,7 @@ description: >
   TRIGGER when: adding version / changelog / release notes / 更新歷程 / 版本號 /
   bump / "顯示版本" to a product; setting up release hygiene; OR right after someone
   says "I'll remember to bump next time" (that's the signal to install the gate).
-  Owner rule 2026-10-31: one version for each merged ticket (feature = MINOR, any
+  Owner rule 2026-12-26: one version for each merged branch (feature = MINOR, any
   other ticket = PATCH), made in the merge flow right after the merge, recorded
   with its ticket, and checked by a local pre-push gate (ChimesERP ERP-357, ERP-358).
   SKIP when: a published library with its own semantic-release tooling; a throwaway
@@ -28,21 +28,23 @@ mechanical gate**. chimesflow's version stuck for 4 releases (silent `sed` no-op
 `~/code/ChimesFlow/CHANGELOG.md` + `version.ts`, `~/code/Family-Fiscal/backend/db.py`
 (`release_items`).
 
-## The rule: one version for each merged ticket (owner, 2026-10-31)
+## The rule: one version for each merged branch (owner, 2026-12-26)
 
-This rule replaces "one version for each release batch" in every product.
+Owner 2026-12-26 「可以，改成每個 branch 一個 PR」 replaces 2026-12-23 「每張票走一個 PR」.
+List all tickets in one version. Review and accept each ticket separately.
+A repo with its own release command (ChimesERP) keeps its flow until its own ticket changes it.
+The 2026-10-31 rule replaced "one version for each release batch" in every product.
+It gave each merged ticket a version directly after its merge commit. It said "Two tickets merged together get two versions, in merge order."
 
 | Part | When |
 |------|------|
-| MINOR | The merged ticket is a feature: a new or changed function for users |
-| PATCH | Any other merged ticket: bug fix, documents, tests, operations |
+| MINOR | At least one ticket is a feature: a new or changed function for users |
+| PATCH | No ticket is a feature: bug fix, documents, tests, operations |
 | MAJOR | Only the owner decides. Record the owner's words |
 
-- The release is a step of the merge flow, directly after the merge commit of the
-  ticket. Commits on the ticket branch do not change the version.
-- Two tickets merged together get two versions, in merge order.
-- The version and the ticket point to each other. The release record lists the
-  ticket. The ticket and the blueprint module show the version (`spine-dev-center`).
+- Make one release in the merge flow. Ordinary work commits do not change the version.
+- Link the release and each ticket in both directions. Show the version on each ticket
+  and blueprint module (`spine-dev-center`).
 
 Why: with "one version for each batch", nobody decided when a batch ended, so the
 version did not move. ChimesERP stayed at 0.1.0 with 162 unreleased deliveries. The
@@ -50,18 +52,22 @@ owner then set 0.1.1 to 0.96.0 after the fact, one version for each of 137 deliv
 (2026-10-31). TWstock released 0.1.0 on 2026-10-28, then merged six PRs (#29 to #34)
 with no new version.
 
-## The merge flow for one ticket
+## The merge flow for one branch
 
-Do these steps after the owner approves the merge, in this order, in the same
+For rivendell, follow agent-code-dispatch step 6. Prepare the release on the branch
+after all reviews pass. Repeat `--ticket` for each ID. Push the branch and tag.
+Merge by PR. Never push to main.
+
+For the original owner-approved flow, do these steps in order in the same
 session. If you skip a step, the developer pages disagree with each other.
 
-1. Merge the ticket branch into main.
-2. Set the ticket to `review` (待驗收). Merged is not done (`spine-roadmap` rule 4).
-3. Make the release: the next version from the ticket kind, a CHANGELOG section that
-   cites the ticket ID, the version file, and the tag `v<version>`.
-4. Record the release with its ticket in the tracker, or in `deliveries.md` in the
+1. Merge the branch into main by pull request.
+2. Set each ticket to `review` (待驗收). Merged is not done (`spine-roadmap` rule 4).
+3. Make the release: the next version from all ticket kinds, a CHANGELOG section that
+   cites each ticket ID, the version file, and the tag `v<version>`.
+4. Record the release with all tickets in the tracker, or in `deliveries.md` in the
    light tier. The 版本與交付 page reads this record.
-5. If the ticket adds a module or changes one, change the blueprint file in the same
+5. If any ticket adds a module or changes one, change the blueprint file in the same
    release (`spine-dev-center`).
 6. Make generated developer data again on main, in the release commit. Do not commit
    generated data on ticket branches. Two branches that change it conflict (TWstock
@@ -101,7 +107,7 @@ machine). Do both if you want belt + suspenders.
 
 **Install the hook, not only the CI step.** A CI check does nothing when CI does not
 run. ChimesERP's `check_version.py` ran only in GitHub CI, and that CI was not running
-(ERP-358). With one version for each merged ticket, compare with the newest tag, not
+(ERP-358). With one version for each merged branch, compare with the newest tag, not
 with the remote branch:
 
 - `scripts/check_version.py --since-tag`: code changed since the newest `v*` tag and
@@ -116,7 +122,7 @@ with the remote branch:
 
 Yellow-Chick's bump rules came before the 2026-10-31 rule. Its gate and its validator
 still apply. Its batch rule ("one batch takes only the highest level", "commits do not
-bump") is replaced by one version for each merged ticket.
+bump") is replaced by one version for each merged branch.
 
 **Yellow-Chick's practice** (its bump table of 2026-09-26, MINOR revised 09-28). Use
 the rule at the top for when to bump. Keep this table for the evidence that its
@@ -131,7 +137,7 @@ validator asks for:
 - MINOR resets PATCH; MAJOR resets both.
 - Commits on a ticket branch, dev-complete and local tests do not bump. Restarting the same
   build is not a release. Release = QA passed → service reloaded → version + page
-  verified → local tag. "Every independently-acceptable segment ships a version."
+  verified → local tag. Historical wording: "Every independently-acceptable segment ships a version."
 - **Hotfix needs a ticket** (`HOTFIX-*`, see [[spine-roadmap]]) and a PATCH release with
   a tag; a delivery record links the ticket via `work_ids`. Commit + CHANGELOG alone is
   rejected. First case: `HOTFIX-OAUTH-QUOTA` → `0.5.2`.
@@ -161,7 +167,7 @@ for products with a runtime version + generated API schema.
 
 - **One version string, one source of truth** (`version.ts` `APP_VERSION`, or a
   `__version__` / `VERSION`), surfaced in the **UI footer** so a stale bump is visible.
-- SemVer-ish `MAJOR.MINOR.PATCH`, bumped **once for each merged ticket**, not for
+- SemVer-ish `MAJOR.MINOR.PATCH`, bumped **once for each merged branch**, not for
   each commit and not for each batch.
 - A changelog with newest-first dated entries.
 
@@ -185,15 +191,15 @@ for products with a runtime version + generated API schema.
   new value to verify.
 - **One source of truth for the version, not N**: chimesflow had the number in `version.ts`
   AND in roadmap migrations → they drifted. Pick one canonical place; derive the rest.
-- **Bump per merged ticket, not per batch and not per commit.** A batch has no clear end,
+- **Bump per merged branch, not per batch and not per commit.** A batch has no clear end,
   so its version never comes (ChimesERP 0.1.0 with 162 unreleased deliveries; TWstock
   0.1.0 after six merged PRs). A commit is too small; the changelog becomes noise.
 - **A release that is not recorded is not on the page.** ChimesERP's tracker had
   `record_release` but no route, so 版本與交付 showed 0 releases while main was at
   0.96.0 (ERP-357). After the first release, open the page and find the version and
-  its ticket.
+  its tickets.
 - **A stuck version: give each delivery its version after the fact.** Go through the
-  deliveries in merge order, one version each, from the ticket kind. Keep the older
+  deliveries in merge order. Use one version per branch from all ticket kinds. Keep the older
   tags. Record the releases with a script that has a dry run (ChimesERP
   `scripts/backfill_releases.py`, 0.1.1 to 0.96.0).
 - **dev-changelog ≠ user-changelog**: terse repo log vs curated in-app "更新歷程". Mixing

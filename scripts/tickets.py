@@ -259,6 +259,9 @@ def accept(row, args):
         raise ValueError("票須開啟、待驗收且有版本 / Expected open review ticket with version")
     text = args.file.read_text()
     executor, passed, count = pr_flow.parse_form(text, acceptance=True)
+    label = pr_flow.form_ticket(text)
+    if label and label != row["id"]:
+        raise ValueError(f"{label} 驗收票號不符 / Expected Ticket: {row['id']}")
     if count < criteria_count(row["note"]):
         raise ValueError("驗收項目不足 / Too few acceptance items")
     if args.pr is None:
