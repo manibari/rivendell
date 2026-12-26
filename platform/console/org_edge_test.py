@@ -246,6 +246,21 @@ class OrgEdgeRulesTest(OrgFixtureTestCase):
         for name in (gate, release, team):
             self.assertNotIn(name, json.dumps(org, ensure_ascii=False))
 
+    def test_a_run_of_another_executor_is_not_the_work_of_the_labeled_team(self) -> None:
+        self.write_issues([
+            make_issue(92, "RIV-492", "QAX", "Label of team 1, QA run of team 2", labels=["status:qa", "team:1"]),
+            make_issue(93, "RIV-493", "DVX", "Label of team 1, gemini writes", labels=["status:in-progress", "team:1"]),
+        ])
+        self.add_finished_run("20261225-110000-gemini-492", "RIV-492", "gemini", 40)
+        self.add_live_run("20261225-115000-codex-492", "RIV-492", "codex", 10)
+        self.add_live_run("20261225-115500-gemini-493", "RIV-493", "gemini", 5)
+        org = self.run_build()
+        qa_card, dev_card, team = card_by_id(org, "RIV-492"), card_by_id(org, "RIV-493"), team_by_id(org, "team-1")
+        self.assertEqual((qa_card["person"], qa_card["session_id"], qa_card["minutes"]), ("claude-1", None, None))
+        self.assertIsNone(team["qa"]["session"])
+        self.assertEqual((dev_card["team"], dev_card["state"], dev_card["minutes"]), ("team-1", "working", 5))
+        self.assertIsNone(team["dev"]["session"])
+
 
 if __name__ == "__main__":
     unittest.main()

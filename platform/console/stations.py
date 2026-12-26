@@ -138,12 +138,11 @@ def pick_live_qa_run(
     ticket_runs: list[dict[str, Any]],
     team: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    if live_qa_runs:
-        return live_qa_runs[-1]
     if team is None:
         return None
+    # The label can name another team than the last writer. A run of another executor is not the work of this QA.
     qa_executor = team["qa"]["executor"]
-    matched = [run for run in ticket_runs if run["live"] and run["executor"] == qa_executor]
+    matched = [run for run in live_qa_runs or ticket_runs if run["live"] and run["executor"] == qa_executor]
     return matched[-1] if matched else None
 
 
@@ -218,7 +217,9 @@ def place_card(
     def _bind_dev_live(active_run: dict[str, Any]) -> None:
         nonlocal card_team, card_person, minutes, session_id, started_by, model
         active_team = label_team or find_team_by_dev(teams, active_run["executor"])
-        target_dev = active_team["dev"] if active_team is not None else None
+        # The card shows the run that works. The person gets it only when the run has the executor of that person.
+        same = active_team is not None and active_team["dev"]["executor"] == active_run["executor"]
+        target_dev = active_team["dev"] if same else None
         minutes, session_id, started_by, model = attach_session(
             target_dev, active_run, issue["id"], now_ts, person_session_ts, minutes_fn,
         )
