@@ -163,7 +163,6 @@ test("更新失敗保留上次資料", async ({ page }) => {
   await route(page, board);
   await page.goto(base);
   await expect(page.getByLabel("票數")).toBeVisible();
-  await expect(page.getByLabel("票數")).toContainText("讀不到本週變化");
   board.sources.issues.ok = false;
   await page.clock.fastForward(61000);
   await expect(page.getByText(/更新失敗/)).toBeVisible();

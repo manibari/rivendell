@@ -91,7 +91,7 @@ function ProjectPage({ project, part, number }: Params) {
   const current = parts.find(p => detail ? p.gates.includes(detail.gate) : p.slug === part);
   const cards = [...board.cards].sort((a, b) => priority(a) - priority(b));
   const nav: Pick<typeof parts[number], "slug" | "name" | "gates">[] = [{ slug: "", name: "總覽", gates: [] }, ...parts];
-  return <main className="min-w-0 space-y-5 text-sm [overflow-wrap:anywhere]">
+  return <div className="min-w-0 space-y-5 text-sm [overflow-wrap:anywhere]">
     <header className="space-y-3 border-b border-border pb-1">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">{board.project}</h1>
@@ -117,7 +117,7 @@ function ProjectPage({ project, part, number }: Params) {
     {number ? detail ? <CardView card={detail} base={base} /> : <p>找不到這張票</p>
       : part ? current ? <PartView part={current} cards={cards} base={base} /> : <p>找不到這個部分</p>
       : <Overview board={board} cards={cards} base={base} />}
-  </main>;
+  </div>;
 }
 
 export default function Project() {
