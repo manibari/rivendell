@@ -1,0 +1,3 @@
+# Only for the tests: starlette.testclient needs httpx2, three test files are written for pytest.
+httpx2==2.16.2
+pytest==9.1.1
