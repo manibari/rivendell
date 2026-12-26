@@ -24,7 +24,7 @@ The quotes above are the first words of the owner. Later decisions changed them;
 | developer | 開發 | Does the cards of its team |
 | QA | QA | Checks one card of its team |
 | system QA | 整體 QA | Checks the whole system after each merge |
-| stock | 還沒排進來 | Open tickets that are not in the flow |
+| stock | 還沒審, 停住 | Open tickets that nobody works on: written but not checked, or "in progress" with no session |
 | session | session | The memory behind a person for one card |
 
 A person stays. A session belongs to one card and ends with it.
@@ -186,6 +186,8 @@ Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講�
 3. It writes 「我的理解」 and the cards that it plans to open. The owner corrects it in the talk, or agrees.
 4. One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
    them after the button. Thus the rule does not depend on the model.
+   One exception: a new need from the system QA. The console opens that issue without the button, because the owner said so.
+   The limit of 3 waiting cards does not stop it.
 
 ## A new project
 
@@ -263,7 +265,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 
 | Station | Label |
 |---|---|
-| Stock | none of the labels below, or `status:in-progress` with no session and no `owner:decide` (a fault that the stock line counts) |
+| Stock: at 審票 with no label, at 開發 when it says "in progress" | none of the labels below, or `status:in-progress` with no session and no `owner:decide` (a fault that the stock line counts) |
 | The drafter | `gate:returned`. A plan that is not agreed is not an issue yet |
 | The gate | `gate:waiting` |
 | 開發: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
@@ -353,6 +355,11 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
 | 合併上線, system QA | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code. The model is not the model that wrote the card |
 | 合併上線, release | Version, deployment, health check, close. No card without the pass of the system QA |
 
+- The system QA finds two kinds of things. A fault of this merge (an acceptance item, an old function, access, data, speed) stops the
+  release. A new need, or an old fault that this merge did not make, does not stop it: the program sends it to 需求 by itself
+  (owner 2026-12-26: 「你的整體QA 玩一定會有新的需求，自動拋到需求處寫票啊」). The drafter looks for the same ticket first, writes the
+  issue with a link to the merge and the label `from:system-qa`, and the gate checks it as every other one. The owner is asked
+  only when the drafter cannot decide it. The number is on 合併上線, so the owner sees what came back.
 - A fault that the system QA finds goes back to the team, and the QA checks the repair again. It repairs nothing.
 - 15 cards at most from merge to live. At the limit the dispatcher assigns no new card.
 - `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
@@ -381,9 +388,17 @@ Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合�
 
 - Flow and stock are two things. A card is in the flow when it has a station label or `owner:decide`, except `status:in-progress`
   with no session and no `owner:decide`. A plan (an issue with sub-issues) and the pinned issue 「每日重點」 are neither. All other
-  open issues are stock. The board shows the flow. Its first place, 還沒排進來, shows the stock: the count, and how many say "in progress" with no
-  session.
-- The dispatcher takes a card from the stock only when a team has a free place. New stock does not make the flow longer.
+  open issues are stock. The stock has no place of its own before 需求: these tickets are written already (owner: 「票都寫好了，還沒排進來，這應該要在開發端卡住吧」
+  「是沒審，還是還沒輪到」「都不該在需求前面啊」). The console says which one it is:
+
+  | The ticket | Stands at | Shown as |
+  |---|---|---|
+  | Written, no pass of the gate | 審票 | 還沒審 |
+  | Passed the gate, no team is free | 開發 | 審過了，還沒輪到 |
+  | "In progress", but no session works on it | 開發 | 停住，沒人在做 |
+
+  A ticket from before the gate has no pass, so it stands at 審票. The program does not guess a pass.
+- The gate takes a ticket from the stock only when a reviewer is free, and the dispatcher gives a card out only when a team has a free place. New stock does not make the flow longer.
 - The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
 - The drafter checks the first three groups and gives one proposal for 20 cards. The owner agrees one time, then GitHub changes.
   A card whose number is in a commit on main is not finished by that fact; the QA checks it before it closes.
@@ -416,10 +431,11 @@ Owner 2026-12-26: 「總覽就是我有多少票，現在在哪裡，最上面�
 | Part | Shows | Source |
 |---|---|---|
 | Three numbers | 還沒做完: all open tickets, and the change of this week. 等你處理: cards with `owner:decide`, stalled, or with no system QA. 這週做完: closed as completed in 7 days, and the live version | Issues; deployment |
-| 票現在在哪 | Five places from left to right: 還沒排進來, 需求, 審票, 開發, 合併上線. Each one has its number and its cards | Station labels |
+| 票現在在哪 | Four places from left to right: 需求, 審票, 開發, 合併上線. Each one has its number and its cards | Station labels |
 
-- The numbers of the five places add up to 還沒做完. The page never shows two different totals.
-- 還沒排進來 shows its four groups with their numbers, not single tickets. "In progress with no session" is first.
+- The numbers of the four places add up to 還沒做完. The page never shows two different totals.
+- The stock shows as numbers, not as single tickets: 審票 has three groups (still valid, similar to another one, not touched for
+  30 days), and 開發 has 停住 and 還沒輪到. A click opens the list.
 - 開發 shows for each team: its name, its branch, one bar for each card, and how many passed. With 3 teams or less, also the
   cards that did not pass yet. With more teams, one row for each team.
 - No stages, no "N left to the goal" and no forecast date. Owner: 「你這個設計絕對不行，這個是在已經有確定的框架下才能搞的」

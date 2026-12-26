@@ -7,7 +7,7 @@ Mockup: `apps/dashboard-web/mockups/dev-console/console.html`. Design: `docs/des
 ## The first page
 
 The owner opens the console on the list of all projects: one row for each project. A click opens the 總覽 of that project: three
-numbers (還沒做完, 等你處理, 這週做完), then where the tickets are: 還沒排進來, 需求, 審票, 開發, 合併上線. GitHub holds the station.
+numbers (還沒做完, 等你處理, 這週做完), then where the tickets are: 需求, 審票, 開發, 合併上線. GitHub holds the station.
 
 ## Main path
 
@@ -32,6 +32,8 @@ flowchart TD
     V -->|Yes, the whole branch| M[合併上線 1: the program<br/>merges into main]
     M --> Q{合併上線 2, system QA:<br/>is the whole system correct?}
     Q -->|No: revert the merge| K
+    Q -.->|A new need: by itself,<br/>it does not stop the release| G2[需求: the drafter writes the ticket]
+    G2 --> H
     Q -->|Yes| R[合併上線 3: the program<br/>releases, live, card closed]
     R --> O[The page shows the live version]
 ```
@@ -43,7 +45,7 @@ flowchart TD
 | 審票 | Three 審票員 with their cards | the one that the owner selects |
 | 開發 | One row for each team, with its branch and its cards in four columns | nobody; a click opens one team, and there the owner selects its developer or its QA |
 | 合併上線 | Three steps: merge, system QA, live | the system QA, when the owner selects it. The other steps are a program |
-| 還沒排進來 | The open tickets that are not in the flow, in four groups | the drafter, who gives one proposal for 20 cards |
+| 還沒審, or 停住 | The open tickets that nobody works on, in four groups | the drafter, who gives one proposal for 20 cards |
 | 設定 | The models of each person, which cards a team takes, 加一組 | nobody |
 | A card | The page of its step, with the card marked, its issue, pull request, version and labels | the session that holds the card |
 
@@ -54,5 +56,6 @@ flowchart TD
 - Each project has its own people, rules and chat. The page shows one project at a time.
 - Orange means one thing: the owner must do something. On the list of projects it marks the project.
 - A card that waits for the owner stays at its station with the flag `owner:decide`. 需求 lists all of them, with the question, the choices and a link to the ticket.
-- The numbers of the five places on 總覽 add up to 還沒做完.
+- The numbers of the four places on 總覽 add up to 還沒做完.
+- A written ticket never stands before 需求. Not checked: at 審票. Passed and no free team, or stopped: at 開發.
 - On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 需求 it is the one of the drafter.
