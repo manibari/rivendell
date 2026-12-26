@@ -46,6 +46,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.24.0 — 主控台讀得到 GitHub 上每張票在哪一關、誰在做 — 2026-12-27
+
+- RIV-064 CONSOLE-ORG-API: a read-only API returns the offices, the people and their tickets of one project (e5ccf56)
+
 ## 0.23.2 — 主控台的對話改成網頁裡真的 Claude Code — 2026-12-27
 
 - RIV-080 CONSOLE-TERMINAL: the console shows the real Claude Code in the page (1d7243c)
