@@ -51,8 +51,9 @@ LICENSED_SKILLS = frozenset({"office-docx", "office-pdf", "office-pptx", "office
 
 def local_skills() -> set[str]:
     """Names of the skills in the library, plus the licensed ones that the repo cannot hold."""
-    skills_dir = Path(os.environ.get("RIVENDELL_SKILLS_DIR", str(ROOT / "skills")))
-    return {p.parent.name for p in skills_dir.glob("*/*/SKILL.md")} | LICENSED_SKILLS
+    override = os.environ.get("RIVENDELL_SKILLS_DIR")
+    found = {p.parent.name for p in Path(override or ROOT / "skills").glob("*/*/SKILL.md")}
+    return found if override else found | LICENSED_SKILLS
 
 
 def validate() -> list[str]:
