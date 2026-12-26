@@ -194,6 +194,20 @@ class ConsoleApiTest(unittest.TestCase):
             self.assertEqual(self.client.get("/api/console/rivendell/org", headers=self.owner_headers).status_code, 200)
             self.assertEqual(self._issue_call_count(), 2)
 
+    def test_stock_page_keeps_gate_fields_when_graphql_fails(self) -> None:
+        issues = [{"number": i, "title": f"ABC-{i} Task", "labels": []} for i in range(1, 53)]
+        self.gh_data.write_text(json.dumps([issues]), encoding="utf-8")
+        org = self.client.get("/api/console/rivendell/org", headers=self.owner_headers).json()
+        page = self.client.get("/api/console/rivendell/stock?offset=50", headers=self.owner_headers).json()
+        self.assertEqual(page["read_at"], org["read_at"])
+        self.assertFalse(page["sources"]["cards"]["ok"])
+        self.assertEqual(len(page["items"]), 2)
+        for card in page["items"]:
+            self.assertEqual((card["gate"], card["state19"]), (3, "排隊"))
+            self.assertIn("沒有紀錄", card["why"])
+            self.assertEqual(card["history"], [])
+            self.assertIsNone(card["time"]["open_minutes"])
+
     def test_stock_route_pages_from_cache_caps_limit_and_exposes_read_at_and_sources(self) -> None:
         stock_issues = [
             make_issue(idx, f"RIV-{idx:04d} STK: Stock {idx}", f"zh: 庫存 {idx}\nmodule: mod-{idx % 3}\nversion: -", ["status:in-progress"] if idx <= 2 else [])

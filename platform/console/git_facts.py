@@ -1,0 +1,127 @@
+"""Read local Git data. Do not update remote refs or the index."""
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+import os
+import re
+import subprocess
+
+from .records import row
+from .sources import OK, make_err
+
+TICKET = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b", re.I)
+WORK = re.compile(r"^(feat|fix|perf|refactor)\b")
+VERSION = re.compile(r"^(?:chore\(release\)|release):?.*?(v?\d+\.\d+\.\d+)")
+
+
+def git(path, *args):
+    return subprocess.run(["git", "--no-optional-locks", *args], cwd=path, timeout=6,
+                          env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+                          capture_output=True, check=True, text=True, errors="replace").stdout
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
+
+def history(log):
+    commits = {}
+    for line in log.splitlines():
+        sha, parents, ts, subject = line.split("\x1f", 3)
+        commits[sha] = (parents.split(), int(ts), subject)
+    head = next(iter(commits))
+    main = []
+    while head in commits:
+        main.append(head)
+        parents = commits[head][0]
+        head = parents[0] if parents else None
+    seen = set(main)
+    rows = defaultdict(list)
+    merged = {}
+    latest_work = {}
+    for sha in reversed(main):
+        parents, stamp, subject = commits[sha]
+        pending = list(parents[1:])
+        group = [sha]
+        while pending:
+            key = pending.pop()
+            if key in seen or key not in commits:
+                continue
+            seen.add(key)
+            group.append(key)
+            pending.extend(commits[key][0])
+        tickets = set()
+        version = None
+        for key in group:
+            links, at, title = commits[key]
+            if match := VERSION.match(title):
+                version = max(version or (0, ""), (at, match[1]))
+                continue
+            if len(links) > 1 and key != sha:
+                continue
+            ids = set(TICKET.findall(title.upper()))
+            tickets.update(ids)
+            if WORK.match(title) and len(links) < 2:
+                for ticket in ids:
+                    latest_work[ticket] = max(latest_work.get(ticket, 0), at)
+        for ticket in tickets:
+            merged[ticket] = stamp
+            rows[ticket].append(row(iso(stamp), 13, "合併", "", "pass", "已合併至主分支"))
+            if version:
+                rows[ticket].append(row(iso(max(stamp, version[0])), 15, "出版本", "", "pass", version[1]))
+    for ticket, at in latest_work.items():
+        rows[ticket].append(row(iso(at), 7, "開發", "", "pass", "已提交程式"))
+    return rows, merged, commits[main[0]][1]
+
+
+def tree_change(path):
+    changed = int(git(path, "log", "-1", "--format=%ct"))
+    files = iter(git(path, "status", "--porcelain", "-z").split("\0"))
+    for entry in files:
+        if not entry:
+            continue
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(files, None)
+        file = Path(path, entry[3:])
+        try:
+            changed = max(changed, file.lstat().st_mtime)
+        except FileNotFoundError:
+            if file.parent.exists():
+                changed = max(changed, file.parent.stat().st_mtime)
+    return changed
+
+
+def writers(path, now):
+    trees = {}
+    for line in git(path, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            tree = line[9:]
+        if line.startswith("branch refs/heads/") and (ids := TICKET.findall(line.upper())):
+            if Path(tree).is_dir():
+                trees[tree] = ids
+    active = {}
+    with ThreadPoolExecutor(8) as pool:
+        for tree, ts in zip(trees, pool.map(tree_change, trees)):
+            if 0 <= now - ts < 1200:
+                for ticket in trees[tree]:
+                    active[ticket] = max(active.get(ticket, 0), ts)
+    return active
+
+
+def read_git(path, now):
+    errors = (OSError, subprocess.SubprocessError, ValueError, OverflowError, StopIteration)
+    status = {}
+    try:
+        rows, merged, main = history(git(path, "log", "origin/main", "--format=%H%x1f%P%x1f%ct%x1f%s"))
+        status["git"] = dict(OK)
+    except errors:
+        rows, merged, main = {}, {}, 0
+        status["git"] = make_err("無法讀取本機的主分支紀錄")
+    try:
+        changes = writers(path, now)
+        status["worktrees"] = dict(OK)
+    except errors:
+        changes = {}
+        status["worktrees"] = make_err("無法讀取工作目錄的變更")
+    return (rows, merged, main, changes), status
