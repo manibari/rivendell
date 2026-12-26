@@ -284,7 +284,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 |---|---|---|
 | Card | Issue | One subject. The number of GitHub is the key; the ID in the title is the name |
 | One plan of the drafter with 2 or more cards | Parent issue with sub-issues | The parent has no station. It closes when all its cards are closed |
-| Feature, bug, other | Issue type `Feature`, `Bug`, `Task` | Decides the full line or the short line together with 資料流 and 權限 |
+| Feature, bug, other | Issue type `Feature`, `Bug`, `Task` | Each card takes the same gates. A fix that touches no 資料流 and no 權限 is the short line: its tests cover its own area only, and it can merge by day |
 | A card that needs another one first | "Blocked by" link | The dispatcher does not assign a card with an open blocker |
 | Station | Label, one station label (`gate:*` or `status:*`) at most | Table below |
 | Team | Label `team:1`, `team:2` | Models have no GitHub account, so not the assignee |
@@ -314,9 +314,8 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | `status:review` | 10. It means "in main, waits for acceptance" |
 | `status:release` | 15, or another gate from 14 to 19 as rule 19 says |
 
-"Where a card is, from its records" has the full order. The labels are only in its rules 14 and 19 to 21. The order of the rules decides: the records of the gates 2 to 5 (rules 14 to 18) come before each label; rule 20, a pass of gate 3 alone, comes after the label of a later gate.
-An old card with a label of a later gate and no record of gate 3 keeps the gate of its label; it does not go back to 審票. A new card cannot get such a label without a pass of gate 3, because the programs refuse it.
-A label also proves the gates before it that leave no record today: `status:queued` proves gate 4, and `status:release` proves the acceptance.
+Labels are the weakest evidence. They are for old cards from before the records, so they need no proof, and they count only where the rules in
+"Where a card is, from its records" name them. For a new card the programs refuse a label of a later gate without the passes before it. A return of the gate always leaves its comment `Gate:`, so the label `gate:returned` alone counts only for a card with no record.
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -356,11 +355,11 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | 一、需求 | 1 釐清需求 | drafter | The owner agrees with 我的理解. A need from the system QA does not need this | Asks again | talk | No (RIV-067, RIV-081) |
 | | 2 開票 | drafter | The issue has acceptance items | Writes again | card | `scripts/tickets.py` |
 | | 3 審票 | gate | The five questions pass | 2 | card | `sk gate` |
-| 二、準備 | 4 系統設計 | developer | It says which data changes and who may see it; with a screen, the drawing is on the issue | 2 | card | No (a person or Claude does it) |
+| 二、準備 | 4 系統設計 | developer | It says which data changes and who may see it; with a screen, the drawing is on the issue | The ticket is not clear: 2. Something is missing: stays | card | No (a person or Claude does it) |
 | | 5 看畫面 | owner | The owner says yes. A card with no screen skips it | 4 | card | No (a person or Claude shows it) |
 | | 6 派工 | dispatcher | A team starts the card | Waits for a team | card | No (RIV-070) |
 | 三、開發 | 7 寫程式 | developer | The change is committed | The same developer continues; a session that stopped: 6 | card | `sk code exec` |
-| | 8 測試 | developer | All tests pass, and the developer opened the pull request (not a draft) | 7 while the same session continues, else 6 | card | Tests of the project |
+| | 8 測試 | developer | All tests pass, and the developer opened the pull request (not a draft) | 7 while the same session repairs it now, else 6 | card | Tests of the project |
 | | 9 互審 | another maker | Each item passes | 6, first in the queue | card | `sk pr review` |
 | | 10 逐條驗收 | QA | Each acceptance item has evidence | 6, first in the queue | card | No (RIV-070) |
 | | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10, and the pull request is not a draft | Waits | card | No (RIV-070) |
@@ -378,7 +377,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 - "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
   changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). When the run record says that the run
   ended, only a change after that end counts as the second proof. A session that is known to be stopped is thus never a writer. A run that only reads, for example a scout, is not a writer.
-- The column "Not passed" says where a card goes. A card that did not pass a check comes back to gate 6 and stands first there; a card whose writer only stopped keeps its normal place. At the first return the dispatcher gives it to the
+- The column "Not passed" says where a card goes. A card that goes to gate 6 because a check failed stands first there; a card whose writer only stopped keeps its normal place. At the first return the dispatcher gives it to the
   same team, and the session continues; at the second return a team with another model gets it, with a new session. The card shows 退回重做 and its round. A card whose writer only stopped shows 寫到一半; that is no return.
 - Gate 4 leaves a record that says if the card has a screen. Gate 4 always needs the design (which data changes, who may see it). With a screen, the drawing must also be on the issue. Without one, the card goes to 6.
 - After two returns the card leaves its branch (see "Card, branch, main, version").
@@ -399,10 +398,13 @@ The first rule that is true decides.
 
 
 At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a writer stops, the card goes to gate 6. The tests of gate 8 run in the session
-of the writer, so they stop with it. For the stop count the gates 7 and 8 are one, and a card with commits, no session and no pull request waits at 6, also when gate 8 is recorded. When a review or an acceptance stops, the card stays at gate 9 or 10; on a draft it goes to 6 as each unfinished card. A merge that stops goes back to gate 12. In each case the program starts it again one time; after the second stop it is 卡住 there.
+of the writer, so they stop with it. For the stop count the gates 7 and 8 are one, and 12 and 13 are one, and a card with commits, no session and no pull request waits at 6, also when gate 8 is recorded. When a review or an acceptance stops, the card stays at gate 9 or 10; on a draft it goes to 6 as each unfinished card. A merge that stops goes back to gate 12. In each case the program starts it again one time; after the second stop it is 卡住 there.
 The owner gets messages for 卡住, 等你 and 結案 only.
 
 ### Where a card is, from its records
+
+**The table of rules below is the only source for the gate of a card.** The table of the 19 gates and the flow diagram say what the people and the
+programs do next; the label table and the stock table only give names. When a sentence somewhere else seems to say something different, this table is right.
 
 The console computes the gate from GitHub and the run records. It never guesses a gate that has no record: such a gate shows 沒有紀錄.
 
@@ -411,8 +413,8 @@ work; a merge of main into the branch, a release commit, and a commit that
 changes only the ticket list or the delivery list (`TODOS.md`, `docs/development/`) are not work commits. Such a commit in main also does not put the ticket "in main". A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
-A pass of gate 12 is also not current after main or the branch changed, or after the merge stopped or was refused: the branch is tested again. A failure of gate 12 stays current until a work commit, or until the card moves to another branch.
-A failure of gate 12 names the cards that caused it. Only these are "failed"; the other cards of the branch wait at gate 11 for them, until each of these has a work commit or left the branch. When the
+A pass of gate 12 is also not current after main or the branch changed, or after the merge stopped or was refused: the branch is tested again. A failure of gate 12 stays current until a work commit of the card (or as the next lines say), or until the card moves to another branch.
+A failure of gate 12 names the cards that caused it. Only these are "failed"; the other cards of the branch wait at gate 11 for them, until each of these has a work commit or left the branch; then rule 8 decides as always. When the
 cause is not known, all cards of the branch are "failed", and a work commit of one of them ends the failure for all.
 "Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault that this version brought. It is current until a work
 commit or a newer merge of the ticket. At gates 14 and 18 all other faults and each new need go to the drafter, and the result of the card is a pass. The drafter works on them at gate 1 as on each need, but without the question to the owner, and writes a new issue at gate 2. From then on the new issue has its own way. A severe fault that was there before this version also goes to the drafter, and its issue gets `priority:high`: the version before has it too, so going back does not help.
@@ -452,7 +454,7 @@ one of these that the project does not record never holds a card that waits. Wor
 the page shows 沒有紀錄 at each one and never 「過了」. The owner saw this on the real tickets on 2026-12-27 (「目前看起來正確」). The ticket that
 builds the program of a gate also adds the gate to `records`; from then on a card cannot pass it without a pass.
 A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
-names in `.sk/court.json` (a fixed start of the first line, or words that the first line must contain). "In main" means that a work commit of the ticket, or the merge of its branch, is on main. Git on main proves three more records: the last commit of the ticket (7), its merge (13) and the first version that holds that merge (15).
+names in `.sk/court.json` (a fixed start of the first line, or words that the first line must contain). "In main" means that a work commit of the ticket, or the merge of its branch, is on main. Git on main proves three more records: the last commit of the ticket (7), its merge (13) and the first version that holds that merge (15: its tag, or its release commit in a project that makes no tags).
 Each program leaves one such comment on the issue at its gate.
 
 ### The time of a card
@@ -469,7 +471,7 @@ Owner 2026-12-27: 「我要在票上加一個時間功能」, 「現在先這樣
   separate them. The page says so.
 - The list of the 19 gates shows the month, day, hour and minute when each gate was passed (owner 2026-12-27: 「幾月幾號幾點完成」).
 - A gate with no record adds its time to the next gate that has one. For the same reason 在這一關 can start too early when the gate before left no record; it is never too short.
-- With no record at all, the page says that there is no record. It does not show 0.
+- With no record at all, 開票到現在 still shows, and the other two say 沒有紀錄. They do not show 0.
 - A card on a page shows 在這一關. The page of a card shows the three times and the record with the hour and the minute.
 
 ### How the owner follows a card
@@ -562,7 +564,7 @@ Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合�
   | A result "failed" put it back | 6 派工 | 退回重做, with the reason |
   | Its writer stopped, or its work is not ready for review | 6 派工 | 寫到一半 |
 
-  A ticket from before gate 3 with no pass, no label of a later gate, no pull request and no work commit stands there. The program does not guess a pass.
+  The program does not guess a pass.
 - The gate takes a ticket from the stock only when a reviewer is free, and the dispatcher gives a card out only when a team has a free place. New stock does not make the flow longer.
 - The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
 - The drafter checks the first three groups and gives one proposal for 20 cards. The owner agrees one time, then GitHub changes.

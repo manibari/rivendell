@@ -30,7 +30,7 @@ flowchart TD
     end
     subgraph P3[三、開發]
         G7[7 寫程式<br/>developer] --> G8{8 測試<br/>developer}
-        G8 -->|No, the same session continues| G7
+        G8 -->|No, the same session repairs it now| G7
         G8 -->|Yes| G9{9 互審<br/>another maker}
         G9 -->|Yes| G10{10 逐條驗收<br/>QA}
         G10 -->|Yes| G11[11 等同組的票<br/>dispatcher]
@@ -66,8 +66,8 @@ flowchart TD
     G18 -.->|Another fault or a new need: the drafter writes a new ticket| G1
 ```
 
-The diagram says where each card goes. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that did not pass a check
-comes back to gate 6 and stands first there; a card whose writer only stopped keeps its normal place.
+The diagram says where each card goes. A dotted line is a new ticket: the card itself goes on to the next gate. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that goes to gate 6
+because a check failed stands first there; a card whose writer only stopped keeps its normal place.
 
 ## Side paths (not often)
 
@@ -84,7 +84,7 @@ comes back to gate 6 and stands first there; a card whose writer only stopped ke
 
 - Each project has its own people, rules and chat. The page shows one project at a time.
 - Orange means one thing: the owner must do something. On the list of projects it marks the project.
-- A card that waits for the owner stays at its gate: at gate 5 because its drawing has no answer, at each other gate with the flag `owner:decide`. 需求 lists all cards with the state 等你, with the question, the choices and a link to the ticket.
+- A card that waits for the owner stays at its gate: at gate 5 because its drawing has no answer, at each other gate with the flag `owner:decide`. The order of the states applies: a held card or a card in work is not 等你. 需求 lists all cards with the state 等你, with the question, the choices and a link to the ticket.
 - The numbers of the gates 2 to 19 on 總覽 add up to 還沒做完. Gate 1 counts talks that have no ticket yet.
 - A written ticket never stands before 需求. The ordered rules of the design ("Where a card is, from its records") decide its gate.
 - On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 需求 it is the one of the drafter.
