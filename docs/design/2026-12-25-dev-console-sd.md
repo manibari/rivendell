@@ -372,7 +372,8 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 18 上線後 QA | system QA | Each card is walked on the live site (in a project that records this gate; without the list `records` it does) | A severe fault that this version brought: the version before, then 6. Other faults go to the drafter | card | No |
 | | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
-- **Gate 7 holds only a card that somebody writes now.** All other work that is ready for a writer waits at gate 6, also the work of a writer that stopped. Owner 2026-12-27:
+- **Gate 7 holds only a card that somebody writes now.** All other work that is ready for a writer waits at gate 6, also the work of a writer that stopped.
+  Work is ready for a writer when its ticket passed gate 3; begun work on a ticket with no pass waits at gate 3 (open point 9). Owner 2026-12-27, about the cards that stood at 寫程式:
   「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day 2 of the 82 had a writer.
 - "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
   changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). The branch must name exactly this ticket; a branch of several cards proves nothing for one card, there only the run record counts. A live run record of any gate comes before the proof from the worktree; of two live runs, the one that started last decides. When the run record says that the run
@@ -414,7 +415,7 @@ changes only the ticket list or the delivery list (`TODOS.md`, `docs/development
 whose title starts with `docs(qa)` and that changes only files below `docs/` or pictures, in a pull request, on a branch and in main. With a program file in it, it is work. Such a commit in main also does not put the ticket "in main".
 A commit that is only on a branch, with no open pull request of the ticket, counts as work only when it is newer than the last merge of the ticket, if there is one.
 (On 2026-12-27 ChimesERP had 3,376 commits with evidence of the QA on one branch, and old branches of work that never came to main. Without this limit 139 cards stood at a wrong gate.) For a ticket with no merge, the rules 14 to 22 decide:
-work that somebody began on a ticket that the gate never checked does not take it past gate 3. This is a choice of the design. The owner saw the page with this result on 2026-12-27 and said
+work that somebody began on a ticket that the gate never checked does not take it past gate 3. This is a choice of the design (open point 9). The owner saw the page with this result on 2026-12-27 and said
 「目前看起來正確」 about the page as a whole, not about these cards. A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
@@ -553,6 +554,9 @@ Open, not decided by the owner:
 8. The gates 14, 16, 17 and 18 have no program. The ticket that builds one also decides, and writes here: where the cards with no fault go
    when a merge or a version is taken back, which passes end then, how the limit of 15 cards counts the cards that are still in work, and which of the two
    people of the system QA checks a card. Until then the rules above use the records that exist (today 13, 15 and 18).
+9. A ticket that the gate never checked, but with begun work on a branch: at 3 (now) or at 6? At 3, no team continues work on a ticket that nobody checked.
+   At 6, the dispatcher could give out an unchecked ticket. On 2026-12-27 a comparison moved 106 cards of ChimesERP from 3 to 6; some of them
+   had only evidence of the QA. The owner was asked on 2026-12-27.
 
 ## Hundreds of cards
 
