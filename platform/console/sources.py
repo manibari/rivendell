@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 from typing import Any
 
@@ -20,6 +21,14 @@ OK = {"ok": True, "reason": ""}
 UNCLASSIFIED_MODULE = "未分類"
 EVENTS_MAX_LINES = 20
 RETRY_EVENTS_RE = re.compile(r"^events\.retry(\d+)\.jsonl$")
+
+
+def optional_stat(path: Path) -> os.stat_result | None:
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        return None
+    return path.stat() if stat.S_ISLNK(entry.st_mode) else entry
 
 
 def make_err(reason: str) -> dict[str, Any]:
@@ -185,10 +194,7 @@ def load_court(project_path: Path, home_str: str = "") -> tuple[dict[str, Any] |
 
 
 def _events_sort_key(path: Path) -> tuple[int, int, str]:
-    try:
-        mtime_ns = path.stat().st_mtime_ns
-    except OSError:
-        mtime_ns = -1
+    mtime_ns = path.stat().st_mtime_ns
     matched = RETRY_EVENTS_RE.fullmatch(path.name)
     retry_num = int(matched.group(1)) if matched else (0 if path.name == "events.jsonl" else -1)
     return (mtime_ns, retry_num, path.name)
@@ -196,12 +202,13 @@ def _events_sort_key(path: Path) -> tuple[int, int, str]:
 
 def read_executor_session(folder: Path, home_str: str) -> tuple[str | None, bool]:
     try:
-        candidates = [path for path in folder.glob("events*.jsonl") if path.is_file()]
+        candidates = [path for path in folder.iterdir()
+                      if path.match("events*.jsonl") and stat.S_ISREG(path.stat().st_mode)]
+        newest = max(candidates, key=_events_sort_key, default=None)
     except OSError:
         return None, True
-    if not candidates:
+    if newest is None:
         return None, False
-    newest = max(candidates, key=_events_sort_key)
     try:
         with newest.open("r", encoding="utf-8", errors="replace") as handle:
             for line_index, raw_line in enumerate(handle):
@@ -223,11 +230,12 @@ def read_executor_session(folder: Path, home_str: str) -> tuple[str | None, bool
 
 def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     runs_dir = home_path / ".local" / "state" / "sk" / "code-runs"
-    if not runs_dir.exists():
-        return {}, dict(OK)
-    if not runs_dir.is_dir():
-        return {}, make_err("code-runs 路徑不是目錄")
     try:
+        entry = optional_stat(runs_dir)
+        if entry is None:
+            return {}, dict(OK)
+        if not stat.S_ISDIR(entry.st_mode):
+            return {}, make_err("code-runs 路徑不是目錄")
         folders = sorted(runs_dir.iterdir(), key=lambda path: path.name)
     except OSError:
         return {}, make_err("無法讀取 code-runs 目錄")
@@ -237,9 +245,9 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
     unreadable = 0
     for folder in folders:
         run_path = folder / "run.json"
-        if not folder.is_dir() or not run_path.exists():
-            continue
         try:
+            if not stat.S_ISDIR(folder.stat().st_mode) or optional_stat(run_path) is None:
+                continue
             run_data = json.loads(run_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             unreadable += 1
@@ -258,17 +266,18 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
             continue
 
         summary_path = folder / "summary.json"
-        has_summary = summary_path.exists()
         summary_data: dict[str, Any] | None = None
-        if has_summary:
-            try:
+        try:
+            has_summary = optional_stat(summary_path) is not None
+            if has_summary:
                 loaded_summary = json.loads(summary_path.read_text(encoding="utf-8"))
                 if isinstance(loaded_summary, dict):
                     summary_data = loaded_summary
                 else:
                     unreadable += 1
-            except (OSError, ValueError):
-                unreadable += 1
+        except (OSError, ValueError):
+            unreadable += 1
+            has_summary = True
 
         ticket_raw = run_data.get("ticket") or (summary_data.get("ticket") if summary_data else "")
         if not isinstance(ticket_raw, str) or not ticket_raw.strip():
@@ -297,9 +306,9 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
 
 def load_runner(repo: str, home_path: Path, home_str: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     state_path = home_path / ".local" / "state" / "sk" / "runner" / "state.json"
-    if not state_path.exists():
-        return None, dict(OK)
     try:
+        if optional_stat(state_path) is None:
+            return None, dict(OK)
         raw = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None, make_err("無法讀取 runner state.json")
