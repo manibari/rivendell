@@ -8,8 +8,9 @@ import re
 import subprocess
 
 from .records import row
-from .sources import OK, make_err
+from .sources import OK, make_err, mask
 
+MAIN_REF = "origin/main"
 TICKET = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b", re.I)
 WORK = re.compile(r"^(?!Merge\b|chore\(release\)|release\b)", re.I)
 VERSION = re.compile(r"^(?:chore\(release\)|release):?.*?(v?\d+\.\d+\.\d+)")
@@ -19,6 +20,21 @@ def git(path, *args):
     return subprocess.run(["git", "--no-optional-locks", *args], cwd=path, timeout=6,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
                           capture_output=True, check=True, text=True, errors="replace").stdout
+
+
+def read_main_version(path, sources):
+    try:
+        if git(path, "ls-tree", "--name-only", MAIN_REF, "--", "VERSION").strip():
+            version = git(path, "show", MAIN_REF + ":VERSION").strip()
+            if version:
+                return mask(version)
+        tags = git(path, "tag", "--merged", MAIN_REF, "--sort=-creatordate")
+        for tag in tags.splitlines():
+            if re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?", tag):
+                return mask(tag)
+    except (OSError, subprocess.SubprocessError):
+        sources["git"] = make_err("無法讀取本機的主分支版本")
+    return None
 
 
 def iso(ts):
@@ -103,7 +119,7 @@ def tree_change(path):
     return changed
 
 
-def writers(path, now):
+def writers(path, now, names=None):
     trees = {}
     for line in git(path, "worktree", "list", "--porcelain").splitlines():
         if line.startswith("worktree "):
@@ -111,6 +127,8 @@ def writers(path, now):
         if line.startswith("branch refs/heads/") and (ids := TICKET.findall(line.upper())):
             if len(set(ids)) == 1 and Path(tree).is_dir():
                 trees[tree] = ids[0]
+                if names is not None:
+                    names[ids[0]] = line[len("branch refs/heads/"):] if ids[0] not in names else None
     active = {}
     with ThreadPoolExecutor(8) as pool:
         for tree, ts in zip(trees, pool.map(tree_change, trees)):
@@ -152,11 +170,11 @@ def read_git(path, now):
     status = {}
     ignored = set()
     try:
-        log = git(path, "log", "origin/main", "--format=%H%x1f%P%x1f%ct%x1f%s")
-        work = git(path, "log", "origin/main", "--full-history", "--no-merges", "--format=%H",
+        log = git(path, "log", MAIN_REF, "--format=%H%x1f%P%x1f%ct%x1f%s")
+        work = git(path, "log", MAIN_REF, "--full-history", "--no-merges", "--format=%H",
                    "--", ".", ":(exclude)TODOS.md", ":(exclude)docs/development")
         if "\x1fdocs(qa)" in log:
-            qa = git(path, "log", "origin/main", "--grep=^docs(qa)", *FILE_LOG)
+            qa = git(path, "log", MAIN_REF, "--grep=^docs(qa)", *FILE_LOG)
             file_history(qa, ignored)
         rows, merged, main = history(log, set(work.splitlines()) - ignored)
         status["git"] = dict(OK)
@@ -165,15 +183,16 @@ def read_git(path, now):
         status["git"] = make_err("無法讀取本機的主分支紀錄")
     latest = {}
     try:
-        branches = git(path, "log", "--branches", "--remotes", "--not", "origin/main",
+        branches = git(path, "log", "--branches", "--remotes", "--not", MAIN_REF,
                        *FILE_LOG)
         latest = file_history(branches, ignored)
     except errors:
         status["git"] = make_err("無法完整讀取本機的分支紀錄")
     try:
-        changes = writers(path, now)
+        names = {}
+        changes = writers(path, now, names)
         status["worktrees"] = dict(OK)
     except errors:
-        changes = {}
+        changes = names = {}
         status["worktrees"] = make_err("無法讀取工作目錄的變更")
-    return (rows, merged, main, changes, ignored, latest), status
+    return (rows, merged, main, changes, ignored, latest, names), status

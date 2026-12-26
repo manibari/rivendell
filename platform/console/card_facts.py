@@ -5,7 +5,7 @@ import re
 from .gates import ACTIVE, Facts, describe, label_gate, passed_three, stop_group, timestamp
 from .git_facts import TICKET, WORK, iso
 from .records import row, settings
-from .sources import load_court as base_court, make_err, parse_iso_timestamp
+from .sources import load_court as base_court, make_err, mask, parse_iso_timestamp
 from .stations import classify_runs, find_team_by_labels
 
 PURPOSES = {"writer": 7, "write": 7, "dev": 7, "code": 7, "test": 8, "tests": 8,
@@ -135,6 +135,8 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
     rows, merges, main, changes, *extra = local
     ignored = extra[0] if extra else set()
     latest = extra[1] if len(extra) > 1 else {}
+    branches = extra[2] if len(extra) > 2 else {}
+    links = {}
     facts = {}
     for issue in issues:
         number = issue["number"]
@@ -151,6 +153,20 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
         f.work = max((timestamp(r) for r in history if r["gate"] == 7), default=0)
         matches = [pulls[k] for k in (f"#{number}", ticket) if k in pulls]
         pr = max(matches, key=lambda p: p.get("createdAt") or p["updatedAt"], default=None)
+        # A merged request is a link only. It must not affect the open request rules.
+        merged = next((r for r in reversed(history) if r["gate"] == 13 and r.get("pr")), {})
+        linked = pr or merged
+        linked_number = pr["number"] if pr else merged.get("pr")
+        branch = linked.get("headRefName")
+        if not pr and linked_number:
+            branch = next((p.get("headRefName") for p in node.get("previous", [])
+                           if p.get("number") == linked_number), None)
+        elif not pr:
+            branch = branches.get(ticket)
+        links[number] = dict(branch=mask(branch) if branch else None, pr=None, created_at=node.get("createdAt"))
+        if linked_number:
+            links[number]["pr"] = dict(number=linked_number, branch=links[number]["branch"],
+                                       url=mask(f"https://github.com/{court.get('repo', '')}/pull/{linked_number}"))
         if pr:
             previous = pr.get("previous", []) + [p for p in matches if p is not pr]
             f.moved = move_time(dict(pr, previous=previous), history, node, ticket)
@@ -169,4 +185,12 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
         activity(f, runs.get(ticket, []), runner if runner and runner["ticket"] == ticket else None,
                  changes.get(ticket, 0), home, court, labels)
         facts[number] = f
-    return describe(facts, now)
+    result = describe(facts, now)
+    for number, card in result.items():
+        card.update(links[number])
+        previous = facts[number].created
+        for record in card["history"]:
+            at = timestamp(record)
+            record["elapsed_minutes"] = int((at - previous) // 60) if previous and at >= previous else None
+            previous = at
+    return result

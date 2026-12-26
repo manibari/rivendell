@@ -49,6 +49,21 @@ class CardFactsTest(OrgFixtureTestCase):
         with patch("console.org.read_git", return_value=(self.local, {"git": OK, "worktrees": OK})):
             return self.run_build({"GRAPH": str(self.graph)})
 
+    def test_merged_link_does_not_need_an_open_request(self):
+        merged = dict(at=NOW.isoformat(), gate=13, result="pass", pr=15, note="", model="", who="")
+        self.local = ({"RIV-102": [merged]}, {}, 0, {})
+        org = self.build([[self.node(1), self.node(2)]])
+        card = next(c for c in org["cards"] + org["stock"]["items"] if c["number"] == 2)
+        self.assertEqual(card["pr"]["number"], 15)
+        self.assertEqual(card["history"][0]["elapsed_minutes"], 0)
+
+    def test_branch_and_pull_request(self):
+        org = self.build([[self.node(1), self.node(2)]])
+        card = org["cards"][0]
+        self.assertEqual(card["branch"], "team-1/topic")
+        self.assertEqual(card["pr"], dict(number=12, branch=card["branch"],
+                                          url=f"https://github.com/{org['repo']}/pull/12"))
+
     def test_paging_and_mask(self):
         secret = "secretExample123456"
         body = f"Reviewer: x (m)\n- [fail] token={secret}\nVerdict: changes needed"

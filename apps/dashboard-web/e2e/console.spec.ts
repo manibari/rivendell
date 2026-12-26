@@ -1,0 +1,213 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { Board, Card } from "../src/lib/console";
+
+const base = "/dev/console/rivendell";
+const at = "2026-12-25T02:04:00Z";
+
+function ticket(number: number, gate: number): Card {
+  return {
+    number, id: "ABC-" + number, title: "整理流程 " + number, zh: "",
+    gate, state19: gate === 5 ? "等你" : gate === 7 ? "處理中" : gate === 8 ? "暫緩" : "排隊",
+    why: "等待檢查", person: "開發", team: null, model: "模型甲", round19: 2,
+    created_at: at, time: { open_minutes: 51, here_minutes: 12, longest: { gate: 3, minutes: 22 } },
+    branch: "topic/example", url: "https://github.com/example/demo/issues/" + number,
+    pr: { number: 90, branch: "topic/example", url: "https://github.com/example/demo/pull/90" },
+  };
+}
+
+function fixture(): Board {
+  return {
+    project: "測試專案", read_at: at, live_version: "v3", main_version: "0.25.0",
+    opened_7d: 9, done_7d: 4, closed_7d: 6,
+    sources: { issues: { ok: true }, cards: { ok: true } },
+    cards: Array.from({ length: 18 }, (_, i) => ticket(i + 2, i + 2)),
+  };
+}
+
+async function route(page: Page, data = fixture()) {
+  await page.route("**/api/console/**", async request => {
+    const url = new URL(request.request().url());
+    if (url.pathname.includes("/missing/")) return request.fulfill({ status: 404 });
+    const number = Number(url.pathname.split("/").pop());
+    const card = data.cards.find(c => c.number === number);
+    const history = [{ at, gate: 3, who: "審票員", model: "模型乙", result: "pass", note: "五題都過" }];
+    await request.fulfill({ json: card ? { ...card, history, read_at: at } : data });
+  });
+}
+
+test("專案、總數、各關和連結", async ({ page }) => {
+  const board = fixture();
+  await route(page, board);
+  await page.goto(base);
+  await expect(page.getByRole("link", { name: "主控台" })).toHaveAttribute("href", base);
+  const metrics = page.getByLabel("票數");
+  await expect(metrics.locator("b")).toHaveText(["18", "1", "4"]);
+  await expect(metrics).toContainText("這週多 3 張");
+  await expect(metrics).toContainText("線上 v3");
+  await expect(page.locator("main header")).toContainText("main 0.25.0");
+  await expect(page.locator("main header")).toContainText("線上 v3");
+  const gates = page.locator("[data-gate]");
+  await expect(gates).toHaveCount(19);
+  await expect(gates.first()).toContainText("還沒有紀錄");
+  const counts = await gates.locator("a[href*='#g'] > strong").allTextContents();
+  expect(counts).toHaveLength(18);
+  expect(counts.reduce((n, t) => n + Number(t), 0)).toBe(18);
+  await expect(page.locator('[data-gate="5"]')).toHaveClass(/border-status-warn/);
+  await expect(page.locator('[data-gate="8"]')).not.toHaveClass(/status-warn/);
+  await page.locator('[data-gate="10"] a').first().click();
+  await expect(page).toHaveURL(/build#g10$/);
+  await expect(page.locator("#g10")).toBeInViewport();
+  board.project = "其他專案";
+  await page.goto("/dev/console/another");
+  await expect(page.getByRole("heading", { name: "其他專案" })).toBeVisible();
+  await page.goto("/dev/console/missing");
+  await expect(page.getByText("找不到這個專案")).toBeVisible();
+});
+
+test("沒有部署時顯示主分支版本", async ({ page }) => {
+  const board = fixture();
+  board.live_version = null;
+  await route(page, board);
+  await page.goto(base);
+  await expect(page.locator("main header")).toContainText("main 0.25.0");
+  await expect(page.getByLabel("票數")).toContainText("main 0.25.0");
+  await expect(page.locator("main")).not.toContainText("線上版本沒有紀錄");
+  board.main_version = null;
+  await page.reload();
+  await expect(page.getByLabel("票數")).toContainText("版本沒有紀錄");
+});
+
+test("依狀態排序，同狀態先看退回的票，其餘保留原順序", async ({ page }) => {
+  const board = fixture();
+  const states: Card["state19"][] = ["暫緩", "排隊", "排隊", "卡住", "處理中", "等你", "處理中"];
+  board.cards = states.map((state19, i) => ({ ...ticket(10 - i, 6), state19 }));
+  board.cards[6].why = "退回重做";
+  await route(page, board);
+  await page.goto(base);
+  const preview = page.locator('[data-gate="6"]');
+  await expect(preview.locator('a[href*="/card/"]')).toContainText(["ABC-5", "ABC-4"]);
+  const more = preview.getByRole("link", { name: /還有 5 張/ });
+  await expect(more).toHaveAccessibleName(/還有 5 張\s*點開看/);
+  await more.click();
+  const column = page.locator("#g6");
+  await expect(column.locator(":scope > p > span")).toHaveText(["在做 2", "在等 2", "卡住 1", "等你 1", "暫緩 1"]);
+  await column.getByRole("button", { name: "還有 1 張" }).click();
+  const order = ["ABC-5", "ABC-4", "ABC-6", "ABC-7", "ABC-9", "ABC-8", "ABC-10"];
+  await expect(column.locator("a")).toContainText(order);
+  await page.getByRole("searchbox").fill("整理流程");
+  await expect(page.locator('main header a[href*="/card/"]')).toContainText(order.slice(0, 6));
+});
+
+test("五個部分、關卡條件與狀態", async ({ page }) => {
+  await route(page);
+  for (const [slug, number] of [["need", 2], ["prepare", 6], ["build", 10], ["merge", 14], ["live", 16]] as const) {
+    await page.goto(base + "/" + slug);
+    const column = page.locator("#g" + number);
+    for (const name of ["誰做", "過關", "不過", "在做 0", "在等 1"]) {
+      await expect(column).toContainText(name);
+    }
+    await expect(column.locator(":scope > p > span")).toHaveText(["在做 0", "在等 1"]);
+    if (number !== 2) await expect(column).toContainText("程式還沒做");
+    if (number === 10) await expect(page.locator("#g8")).toContainText("暫緩 1");
+    if (number === 2) await expect(page.locator("#g1")).toContainText("還沒有紀錄");
+  }
+});
+
+test("搜尋、紀錄、連結與追蹤", async ({ page }) => {
+  await route(page);
+  await page.goto(base);
+  const search = page.getByRole("searchbox");
+  for (const query of ["ABC-14", "14", "流程 14"]) {
+    await search.fill(query);
+    await expect(page.locator("header").getByRole("link", { name: /ABC-14/ })).toBeVisible();
+  }
+  await page.locator("header").getByRole("link", { name: /ABC-14/ }).click();
+  const article = page.locator("article");
+  await expect(article.locator("ol").first().locator("li")).toHaveCount(19);
+  await expect(article.locator("li").first()).toContainText("沒有紀錄");
+  await expect(article.locator("li").nth(2)).toContainText(/過了\s*12\/\d+ \d\d:\d\d/);
+  await expect(article.locator("li").nth(2)).toContainText("模型乙");
+  for (const text of ["第 14 關", "第 2 輪", "等待檢查", "51 分鐘", "12 分鐘", "22 分鐘", "五題都過", "topic/example"]) {
+    await expect(article).toContainText(text);
+  }
+  await expect(article.getByText("GitHub", { exact: true })).toHaveAttribute("href", /issues\/14$/);
+  await expect(article.getByText("PR #90")).toHaveAttribute("href", /pull\/90$/);
+  await page.getByRole("button", { name: "追蹤這張" }).click();
+  await page.getByLabel("專案流程").getByText("總覽").click();
+  await expect(page.getByLabel("你在追蹤")).toContainText("ABC-14");
+  await page.reload();
+  await expect(page.getByLabel("你在追蹤")).toContainText("ABC-14");
+});
+
+test("來源失敗不把缺值當零", async ({ page }) => {
+  const board = fixture();
+  board.sources.cards.ok = false;
+  board.sources.weekly = { ok: false };
+  board.done_7d = null;
+  board.closed_7d = null;
+  await route(page, board);
+  await page.goto(base);
+  await expect(page.getByText(/讀不到 GitHub 留言/)).toBeVisible();
+  await expect(page.getByLabel("票數").locator("b").last()).toHaveText("—");
+  await expect(page.getByLabel("票數")).toContainText("讀不到本週變化");
+  board.sources.issues.ok = false;
+  await page.reload();
+  await expect(page.getByText(/讀不到 GitHub 的票/)).toBeVisible();
+  await expect(page.getByLabel("票數")).toHaveCount(0);
+  await expect(page.locator("[data-gate]")).toHaveCount(0);
+});
+
+test("更新失敗保留上次資料", async ({ page }) => {
+  const board = fixture();
+  await page.clock.install();
+  await route(page, board);
+  await page.goto(base);
+  await expect(page.getByLabel("票數")).toBeVisible();
+  await expect(page.getByLabel("票數")).toContainText("讀不到本週變化");
+  board.sources.issues.ok = false;
+  await page.clock.fastForward(61000);
+  await expect(page.getByText(/更新失敗/)).toBeVisible();
+  await expect(page.getByLabel("票數").locator("b").first()).toHaveText("18");
+});
+
+test("大量票可在三秒內操作並展開", async ({ page }) => {
+  const board = fixture();
+  board.cards = Array.from({ length: 900 }, (_, i) => ticket(i + 1, 6));
+  await route(page, board);
+  await page.goto(base);
+  const preview = page.locator('[data-gate="6"]');
+  await expect(preview).toContainText("還有 898 張");
+  await expect(preview.locator('a[href*="/card/"]')).toHaveCount(2);
+  const start = Date.now();
+  await page.goto(base + "/prepare");
+  const column = page.locator("#g6");
+  await expect(column.getByRole("link")).toHaveCount(6);
+  await column.getByRole("button", { name: "還有 894 張" }).click();
+  expect(Date.now() - start).toBeLessThan(3000);
+  await expect(column.locator("a")).toHaveCount(900);
+  await column.locator("a").last().click();
+  await expect(page).toHaveURL(/card\/900$/);
+});
+
+for (const width of [375, 768, 1024, 1440]) {
+  test(`寬度 ${width} 不會左右捲動`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const board = fixture();
+    board.cards[5].title = "長".repeat(120);
+    await route(page, board);
+    for (const suffix of ["", "/build", "/card/7"]) {
+      await page.goto(base + suffix);
+      await expect(page.getByLabel("專案流程")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  });
+}
+
+test("沒登入會導向登入頁", async ({ page, context }) => {
+  await context.clearCookies();
+  const response = await context.request.get("/api/console/rivendell/cards");
+  expect(response.status()).toBe(401);
+  await page.goto(base);
+  await expect(page).toHaveURL(/\/login(?:\?|$)/);
+  await expect(page.getByLabel("票數")).toHaveCount(0);
+});
