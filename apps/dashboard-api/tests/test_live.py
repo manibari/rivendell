@@ -332,6 +332,20 @@ class LiveBoardTest(unittest.TestCase):
         self.assertEqual(board.mask("ghp_" + "c" * 16), "***")
         self.assertEqual(board.mask("/path/" + "d" * 32), "/path/***")
 
+    def test_mask_hides_the_value_after_a_scheme_a_prefix_or_quotes(self):
+        for text in ("TOKEN: Bearer demoValue", "token=Bearer demoValue", "Authorization: Bearer demoValue",
+                     "Authorization: Basic demoValue", "TOKEN Bearer demoValue", "secret: token: demoValue",
+                     "bearer: demoValue", "GITHUB_TOKEN=demoValue", "client_secret: demoValue", "api-key: demoValue",
+                     '{"token": "demoValue"}', "{'access_token': 'demoValue'}", 'password: "x demoValue y"',
+                     '"Authorization": "Bearer demoValue"', "curl -H 'Authorization: Bearer demoValue'",
+                     "token:Bearer:demoValue", "Bearer\tdemoValue"):
+            with self.subTest(text=text):
+                self.assertNotIn("demoValue", board.mask(text))
+                self.assertIn("***", board.mask(text))
+        for text in ("used_tokens: 512", "tokenizer: fast", "bearer", "TOKEN:", "/tokens page", "secretary: Ann"):
+            with self.subTest(text=text):
+                self.assertEqual(board.mask(text), text)
+
     def test_transcript_blob_uses_next_timestamp_for_tool_and_reply(self):
         sid = "12345678-aaaa-4bbb-8ccc-123456789abc"
         self.write_session(sid)

@@ -13,7 +13,11 @@ from typing import Any
 
 TAIL_BYTES = 512 * 1024
 DEPLOY_LOGS = {"ChimesERP": "Library/Logs/chimeserp/nightly-deploy.log"}
-SECRET = re.compile(r"(?i)\b(password|token|secret|api_key|bearer)\b(\s*[:=]\s*|\s+)([^\s,;]+)")
+# A name of a secret, then its value. The name can have a prefix (GITHUB_TOKEN) or quotes (JSON). An auth scheme or a
+# second name after it ("TOKEN: Bearer value") belongs to the name. A value in quotes is hidden to its closing quote.
+SECRET = re.compile(r"""(?i)(?<![a-z0-9])(password|token|secret|api[_-]?key|authorization|bearer)\b"""
+                    r"""(["']?\s*[:=]\s*|\s+)((?:["']?(?:bearer|basic|token|secret)\b["']?(?:\s*[:=]\s*|\s+))*)"""
+                    r"""("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""")
 PREFIXED_VALUE = re.compile(r"(?<![A-Za-z0-9_])(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA|eyJ)[A-Za-z0-9_.-]{16,}")
 LONG_VALUE = re.compile(r"[A-Za-z0-9_]{32,}")
 RUN_NAME = re.compile(r"^\d{8}-\d{6}-(qwen|codex|gemini)-(.+)$")
@@ -22,7 +26,7 @@ WORKTREE = re.compile(r"^(.*?)/(?:\.worktrees|\.claude/worktrees)/[^/]+(?:/.*)?$
 
 def mask(value: Any) -> Any:
     if isinstance(value, str):
-        value = SECRET.sub(lambda m: m.group(1) + m.group(2) + "***", value)
+        value = SECRET.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + "***", value)
         return LONG_VALUE.sub("***", PREFIXED_VALUE.sub("***", value))
     return value
 
