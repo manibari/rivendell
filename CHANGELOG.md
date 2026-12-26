@@ -44,6 +44,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.23.1 — 主控台設計改成新版：一般用語、四站總覽、調度、設定頁 — 2026-12-26
+
+- RIV-079 CONSOLE-DESIGN-V2: the console design uses plain names, shows the organization as a flow, and has a settings page (c42b291)
+
 ## 0.23.0 — 每個 branch 一個 PR，每張票各自審查 — 2026-12-26
 
 - RIV-078 BRANCH-PR: one pull request for each branch, with one itemized review for each ticket (d457891)

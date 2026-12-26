@@ -673,3 +673,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-079-1226",
+  "title": "主控台設計改成新版：一般用語、四站總覽、調度、設定頁",
+  "version": "0.23.1",
+  "delivered_on": "2026-12-26",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-079"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/107"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.23.0",
+    "kind": "patch",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/107"
+  }
+}
+```
