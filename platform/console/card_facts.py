@@ -2,9 +2,9 @@
 import json
 import re
 
-from .gates import ACTIVE, Facts, describe, label_gate, stop_group, timestamp
-from .git_facts import TICKET, WORK
-from .records import settings
+from .gates import ACTIVE, Facts, describe, label_gate, passed_three, stop_group, timestamp
+from .git_facts import TICKET, WORK, iso
+from .records import row, settings
 from .sources import load_court as base_court, make_err, parse_iso_timestamp
 from .stations import classify_runs, find_team_by_labels
 
@@ -50,6 +50,7 @@ def activity(f, runs, runner, change, home, court, labels):
     _, _, qa, _ = classify_runs(runs, court["teams"], find_team_by_labels(court["teams"], labels))
     ended = 0
     events = []
+    live = []
     for run in runs:
         folder = home / ".local/state/sk/code-runs" / run["folder"]
         path = folder / "run.json"
@@ -62,8 +63,7 @@ def activity(f, runs, runner, change, home, court, labels):
         if g == 9 and start:
             f.reviews[model] = max(start, f.reviews.get(model, 0))
         if run["live"]:
-            if f.active != 8 or g != 7:
-                f.active = g
+            live.append((start, g))
             continue
         summary = folder / "summary.json"
         if run["finished"]:
@@ -98,9 +98,12 @@ def activity(f, runs, runner, change, home, court, labels):
         stops.append(group)
     if runner and runner["live"]:
         data = json.loads((home / ".local/state/sk/runner/state.json").read_text())
-        running = purpose(data.get("current") or {}, None, 7)
-        if f.active != 8 or running != 7:
-            f.active = running or f.active
+        current = data.get("current") or {}
+        if running := purpose(current, None, 7):
+            start = parse_iso_timestamp(current.get("started_at") or runner.get("started_at"))
+            live.append((start or 0, running))
+    if live:
+        f.active = max(live, key=lambda run: (run[0], run[1] == 8))[1]
     if not f.active and change > ended:
         f.active = 7
     f.stopped = tuple(stops)
@@ -131,6 +134,7 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
     nodes, pulls = snapshot or ({}, {})
     rows, merges, main, changes, *extra = local
     ignored = extra[0] if extra else set()
+    latest = extra[1] if len(extra) > 1 else {}
     facts = {}
     for issue in issues:
         number = issue["number"]
@@ -158,6 +162,10 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
                 if (commit.get("oid") not in ignored and commit["parents"]["totalCount"] < 2 and WORK.match(title)
                         and ticket in TICKET.findall(title.upper())):
                     f.work = max(f.work, parse_iso_timestamp(commit["committedDate"]))
+        elif (at := latest.get(ticket, 0)) > f.merged and (f.merged or passed_three(history, f.label)):
+            history.append(row(iso(at), 7, "開發", "", "pass", "分支已提交程式"))
+            history.sort(key=timestamp)
+            f.work = max(f.work, at)
         activity(f, runs.get(ticket, []), runner if runner and runner["ticket"] == ticket else None,
                  changes.get(ticket, 0), home, court, labels)
         facts[number] = f

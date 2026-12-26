@@ -7,7 +7,7 @@ from gates_test import T, record
 from test_fixtures import OrgFixtureTestCase
 from console.card_facts import activity, build_facts
 from console.gates import Facts, describe, gate, state, times
-from console.git_facts import iso, read_git
+from console.git_facts import iso, read_git, writers
 from console.records import parse_comment
 from console.stations import DEFAULT_STATIONS
 
@@ -182,8 +182,8 @@ class InputTest(OrgFixtureTestCase):
     def test_branch_work_after_merge(self):
         main = f"m\x1f\x1f{int(T)}\x1ffeat: RIV-1"
         for title, offset, counts in (
-            ("docs(qa): evidence for RIV-1", 120, False),
-            ("docs: RIV-1", 120, False),
+            ("docs(qa): evidence for RIV-1", 120, True),
+            ("docs: RIV-1", 120, True),
             ("fix: RIV-1", -1, False),
             ("fix: RIV-1", 0, False),
             ("fix: RIV-1", 120, True),
@@ -192,12 +192,12 @@ class InputTest(OrgFixtureTestCase):
                 branch = f"\0b\x1f{int(T)+offset}\x1f{title}\n\nsrc/file.py\n"
                 with patch("console.git_facts.git", side_effect=[main, "m", branch, ""]):
                     local, _ = read_git(self.project, T)
-                rows = local[0]["RIV-1"]
-                self.assertEqual(sum(r["gate"] == 7 for r in rows), 1 + counts)
                 issues = [dict(number=1, id="RIV-1", labels=[])]
                 snapshot = ({1: dict(history=[record(10)])}, {})
                 court = dict(teams=[], stations=DEFAULT_STATIONS, records=[15], hold_label="")
                 cards = build_facts(issues, snapshot, local, court, {}, None, self.home, set(), T+180)
+                rows = cards[1]["history"]
+                self.assertEqual(sum(r["gate"] == 7 for r in rows), 1 + counts)
                 self.assertEqual(cards[1]["gate"], 6 if counts else 15)
 
     def test_docs_in_open_pr_still_count(self):
@@ -222,3 +222,73 @@ class InputTest(OrgFixtureTestCase):
         activity(f, [run], None, 0, self.home, dict(teams=[]), [])
         self.assertEqual(gate(f)[0], 12)
         self.assertEqual(f.stopped, ())
+
+    def test_branch_needs_gate_three(self):
+        branch = f"\0b\x1f{int(T)+120}\x1ffix: RIV-1\n\nsrc/file.py\n"
+        with patch("console.git_facts.git", side_effect=["a\x1f\x1f10\x1finit", "a", branch, ""]):
+            local, _ = read_git(self.project, T)
+        court = dict(teams=[], stations=DEFAULT_STATIONS, records=[], hold_label="")
+        for history, labels, expected in (([], [], 3), ([record(3)], [], 6), ([], ["gate:passed"], 6)):
+            issues = [dict(number=1, id="RIV-1", labels=labels)]
+            snapshot = ({1: dict(history=history, createdAt=iso(T))}, {})
+            card = build_facts(issues, snapshot, local, court, {}, None, self.home, set(), T+180)[1]
+            self.assertEqual(card["gate"], expected)
+            if expected == 3:
+                self.assertEqual(card["history"], [])
+                self.assertIsNone(card["time"]["here_minutes"])
+            else:
+                self.assertIn("寫到一半", card["why"])
+                self.assertEqual(card["history"][-1]["gate"], 7)
+
+    def test_qa_paths_on_main_branch_and_pr(self):
+        files = "docs/report.md\na.png\nb.jpg\nc.jpeg\nd.webp\ne.gif"
+        court = dict(teams=[], stations=DEFAULT_STATIONS, records=[], hold_label="")
+        issues = [dict(number=1, id="RIV-1", labels=["gate:passed"])]
+        for prefix, paths, work in (("docs(qa)", files, False), ("docs(qa)", files+"\nsrc/x.py", True),
+                                    ("docs", files, True)):
+            title = prefix + ": RIV-1"
+            stamp = int(T)+120
+            log = f"\0b\x1f{stamp}\x1f{title}\n\n{paths}\n"
+            main = f"b\x1f\x1f{stamp}\x1f{title}"
+            calls = [main, "b"] + ([log] if prefix == "docs(qa)" else []) + ["", ""]
+            with patch("console.git_facts.git", side_effect=calls):
+                local, status = read_git(self.project, T)
+            self.assertTrue(status["git"]["ok"])
+            self.assertEqual("RIV-1" in local[1], work)
+            with patch("console.git_facts.git", side_effect=["a\x1f\x1f10\x1finit", "a", log, ""]):
+                local, _ = read_git(self.project, T)
+            commit = dict(oid="b", committedDate=iso(stamp), messageHeadline=title, parents=dict(totalCount=1))
+            pr = dict(number=1, isDraft=False, updatedAt=iso(stamp), commits=[commit])
+            for pulls, expected in (({}, 6 if work else 4), ({"RIV-1": pr}, 9 if work else 10)):
+                snapshot = ({1: dict(history=[record(9)])}, pulls)
+                card = build_facts(issues, snapshot, local, court, {}, None, self.home, set(), T+180)[1]
+                self.assertEqual(card["gate"], expected)
+
+    def test_version_is_not_a_step(self):
+        history = [record(10), record(13, minutes=2), record(15, minutes=9)]
+        f = Facts(created=T, merged=T+120, history=history)
+        card = describe({1: f}, T+600)[1]
+        self.assertEqual(card["history"][-1]["gate"], 15)
+        self.assertEqual(card["time"], dict(open_minutes=10, here_minutes=8, longest=dict(gate=18, minutes=8)))
+        self.assertIsNone(times(Facts(created=T, history=[record(15)]), T+600)["longest"])
+
+    def test_worktree_names_one_ticket(self):
+        for name, expected in (("RIV-1-RIV-2", {}), ("RIV-1", {"RIV-1": T})):
+            log = f"worktree {self.project}\nbranch refs/heads/{name}\n"
+            with patch("console.git_facts.git", return_value=log), patch("console.git_facts.tree_change", return_value=T):
+                self.assertEqual(writers(self.project, T), expected)
+
+    def test_latest_live_run_before_worktree(self):
+        def run(g, start):
+            self.write_run(str(g), dict(gate=g))
+            return dict(folder=str(g), executor="dev", live=True, finished=False, started_ts=start)
+
+        for runs, expected in (([run(8, T+1), run(7, T)], 8), ([run(8, T), run(7, T+1)], 7),
+                               ([run(9, T+1), run(7, T)], 9), ([run(16, T)], 16)):
+            f = Facts()
+            activity(f, runs, None, T+2, self.home, dict(teams=[]), [])
+            self.assertEqual(f.active, expected)
+        self.write_runner(dict(current=dict(gate=7, started_at=iso(T))))
+        f = Facts()
+        activity(f, [run(10, T+1)], dict(live=True), T+2, self.home, dict(teams=[]), [])
+        self.assertEqual(f.active, 10)

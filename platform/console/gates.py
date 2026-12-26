@@ -93,6 +93,11 @@ def release_gate(f, passed):
     return next((n for n in range(14, 19) if n in f.recorded and n not in passed), 19)
 
 
+def passed_three(rows, label):
+    last = next((r for r in reversed(rows) if r["gate"] == 3), None)
+    return last["result"] == "pass" if last else label == 4
+
+
 def gate(f):
     rows = current(f)
     passed = {r["gate"] for r in rows if r["result"] == "pass"}
@@ -166,7 +171,9 @@ def gate(f):
         if g == 15:
             g = release_gate(f, passed)
         return g, WAITS[g]
-    if 3 in passed or (f.label == 4 and not any(r["gate"] == 3 for r in rows)):
+    if passed_three(rows, f.label):
+        if f.work:
+            return 6, "寫到一半，尚未提出合併請求"
         return 4, WAITS[4]
     return 3, WAITS[3]
 
@@ -202,6 +209,7 @@ def times(f, now):
     previous = here = f.created
     records = [r for r in f.history if timestamp(r) <= end]
     g = gate(replace(f, history=records))[0]
+    records = [r for r in records if r["gate"] != 15]
     for r in sorted(records, key=timestamp):
         at = max(previous, timestamp(r))
         total[r["gate"]] += at - previous

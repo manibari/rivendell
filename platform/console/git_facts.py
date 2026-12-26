@@ -109,34 +109,42 @@ def writers(path, now):
         if line.startswith("worktree "):
             tree = line[9:]
         if line.startswith("branch refs/heads/") and (ids := TICKET.findall(line.upper())):
-            if Path(tree).is_dir():
-                trees[tree] = ids
+            if len(set(ids)) == 1 and Path(tree).is_dir():
+                trees[tree] = ids[0]
     active = {}
     with ThreadPoolExecutor(8) as pool:
         for tree, ts in zip(trees, pool.map(tree_change, trees)):
             if 0 <= now - ts < 1200:
-                for ticket in trees[tree]:
-                    active[ticket] = max(active.get(ticket, 0), ts)
+                ticket = trees[tree]
+                active[ticket] = max(active.get(ticket, 0), ts)
     return active
 
 
-def branch_history(log, rows, merged):
-    # Keep the IDs of list-only commits so PR headlines cannot add them back.
-    ignored = set()
+def work_paths(title, paths):
+    files = [p for p in paths if p]
+    if title.startswith("docs(qa)") and all(
+        p.startswith("docs/") or p.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))
+        for p in files
+    ):
+        return False
+    return any(p != "TODOS.md" and not p.startswith("docs/development/") for p in files)
+
+
+FILE_LOG = ("--no-merges", "--no-renames", "--name-only", "--format=%x00%H%x1f%ct%x1f%s")
+
+
+def file_history(log, ignored):
     latest = {}
     for block in log.split("\0")[1:]:
         header, *paths = block.split("\n")
         sha, stamp, title = header.split("\x1f", 2)
-        if not any(p and p != "TODOS.md" and not p.startswith("docs/development/") for p in paths):
+        if not work_paths(title, paths):
             ignored.add(sha)
             continue
-        if WORK.match(title) and not re.match(r"^docs(?:\([^)]*\))?!?:", title, re.I):
+        if WORK.match(title):
             for ticket in TICKET.findall(title.upper()):
                 latest[ticket] = max(latest.get(ticket, 0), int(stamp))
-    for ticket, at in latest.items():
-        if ticket in merged and at > merged[ticket]:
-            rows[ticket].append(row(iso(at), 7, "開發", "", "pass", "分支已提交程式"))
-    return ignored
+    return latest
 
 
 def read_git(path, now):
@@ -147,15 +155,19 @@ def read_git(path, now):
         log = git(path, "log", "origin/main", "--format=%H%x1f%P%x1f%ct%x1f%s")
         work = git(path, "log", "origin/main", "--full-history", "--no-merges", "--format=%H",
                    "--", ".", ":(exclude)TODOS.md", ":(exclude)docs/development")
-        rows, merged, main = history(log, set(work.splitlines()))
+        if "\x1fdocs(qa)" in log:
+            qa = git(path, "log", "origin/main", "--grep=^docs(qa)", *FILE_LOG)
+            file_history(qa, ignored)
+        rows, merged, main = history(log, set(work.splitlines()) - ignored)
         status["git"] = dict(OK)
     except errors:
         rows, merged, main = defaultdict(list), {}, 0
         status["git"] = make_err("無法讀取本機的主分支紀錄")
+    latest = {}
     try:
         branches = git(path, "log", "--branches", "--remotes", "--not", "origin/main",
-                       "--no-merges", "--no-renames", "--name-only", "--format=%x00%H%x1f%ct%x1f%s")
-        ignored = branch_history(branches, rows, merged)
+                       *FILE_LOG)
+        latest = file_history(branches, ignored)
     except errors:
         status["git"] = make_err("無法完整讀取本機的分支紀錄")
     try:
@@ -164,4 +176,4 @@ def read_git(path, now):
     except errors:
         changes = {}
         status["worktrees"] = make_err("無法讀取工作目錄的變更")
-    return (rows, merged, main, changes, ignored), status
+    return (rows, merged, main, changes, ignored, latest), status
