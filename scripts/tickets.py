@@ -133,12 +133,19 @@ def releasable(row):
     return row["version"] == "-" or row["status"] == "in-progress"
 
 
+def older(version, than):
+    """True when version is a lower MAJOR.MINOR.PATCH number."""
+    return [int(part) for part in version.split(".")] < [int(part) for part in than.split(".")]
+
+
 def released(row, version, commit):
     """Record a release on the issue. Checks come before the first write."""
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
     if row["version"] != version and not releasable(row):
         raise ValueError(f"{row['id']} already has version {row['version']}")
+    if row["version"] != "-" and older(version, row["version"]):
+        raise ValueError(f"{row['id']} already has the newer version {row['version']}")
     if row["version"] == version and row["status"] == "review":
         return  # a second run after a partial failure: nothing to add
     path = f"/{row['number']}"
@@ -321,7 +328,11 @@ def run(args):
     elif args.command == "accept":
         accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
-        set_status(lookup(rows, args.ticket), args.status)
+        row = lookup(rows, args.ticket)
+        if row["version"] != "-" and args.status != "review":
+            raise ValueError("有版本的票只有驗收沒過才會退回 / "
+                             f"{row['id']} has version {row['version']}: only a failed acceptance returns it")
+        set_status(row, args.status)
     elif args.command == "mark-released":
         released(lookup(rows, args.ticket), args.version, args.commit)
         export()

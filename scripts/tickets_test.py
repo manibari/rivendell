@@ -267,6 +267,43 @@ else:
         self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
         self.assertIn("already has version", self.command("mark-released", "RIV-002", "2.0.0", "abc1234", code=1))
 
+    def returned(self, ticket, version):
+        """Change the stored issue as a failed acceptance does."""
+        data = json.loads(self.db.read_text())
+        row = next(item for item in data["issues"] if item["title"].startswith(ticket))
+        row["body"] = row["body"].replace("version: -", f"version: {version}")
+        row["labels"] = [dict(name="module:test"), dict(name="status:in-progress")]
+        data["labels"] = sorted({*data["labels"], "module:test", "status:in-progress"})
+        self.db.write_text(json.dumps(data))
+
+    def version(self, ticket):
+        row = json.loads(self.command("show", ticket, "--json"))
+        return row["version"], row["status"]
+
+    def test_only_acceptance_returns_a_released_ticket(self):
+        self.command(*NEW)
+        self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
+        for status in ("open", "in-progress"):
+            self.assertIn("only a failed acceptance", self.command("set-status", "RIV-001", status, code=1))
+        self.assertEqual(self.version("RIV-001"), ("1.2.3", "review"))
+
+    def test_an_old_recovery_command_does_not_replace_a_newer_version(self):
+        self.command(*NEW)
+        self.returned("RIV-001", "1.10.0")
+        before = self.db.read_text()
+        self.assertIn("newer version", self.command("mark-released", "RIV-001", "1.9.9", "abc1234", code=1))
+        self.assertEqual(self.db.read_text(), before)
+
+    def test_recovery_completes_a_new_and_a_returned_ticket(self):
+        self.command(*NEW)
+        self.command(*NEW)
+        self.returned("RIV-002", "1.2.3")
+        self.command("mark-released", "RIV-001", "1.2.4", "abc1234")  # then the release stopped
+        for ticket in ("RIV-001", "RIV-002"):
+            self.command("mark-released", ticket, "1.2.4", "abc1234")
+            self.assertEqual(self.version(ticket), ("1.2.4", "review"))
+        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.2.4 (abc1234)"] * 2)
+
     def test_mark_released_sets_version_review_and_comment(self):
         self.command(*NEW)
         self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
