@@ -426,7 +426,7 @@ The first rule that is true decides.
 | 3 | A current result of gate 8, 9, 10, 12, 14, 17 or 18 is "failed" | 6, 退回重做 |
 | 4 | Open pull request, still a draft | 6, 寫到一半 |
 | 5 | Open pull request; the project records gate 8, and there is no current pass of it | 8 |
-| 6 | Open pull request; no current review | 9 |
+| 6 | Open pull request; no current review, or a review that was started has no current pass yet | 9 |
 | 7 | Open pull request; no current acceptance, or one with open items | 10 |
 | 8 | Open pull request; another card of the branch is before gate 11 | 11 |
 | 9 | Open pull request; a current pass of gate 12 | 13 |
