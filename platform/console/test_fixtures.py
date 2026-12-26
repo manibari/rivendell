@@ -18,7 +18,7 @@ from console import build_org  # noqa: E402
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
 CARD_KEYS = {
     "id", "number", "title", "zh", "url", "station", "team", "person",
-    "state", "minutes", "session_id", "model", "round", "waits_for_owner",
+    "state", "minutes", "session_id", "started_by", "model", "round", "waits_for_owner",
 }
 DEFAULT_COURT = {
     "version": 1,
@@ -66,6 +66,7 @@ ISSUES = re.fullmatch(
     re.escape(f"api repos/{repo}/issues?state=open&per_page=100&sort=created&direction=asc&page=") + "([0-9]+)",
     " ".join(sys.argv[1:]),
 )
+repo_args = ["api", f"repos/{repo}"]
 release_args = ["api", f"repos/{repo}/releases/latest"]
 if ISSUES:
     data = json.loads(Path(os.environ["FAKE_GH_DATA"]).read_text(encoding="utf-8"))
@@ -74,6 +75,16 @@ if ISSUES:
         page = int(ISSUES.group(1))
         data = flat[(page - 1) * 100:page * 100]
     print(json.dumps(data))
+    sys.exit(0)
+if sys.argv[1:] == repo_args:
+    override = os.environ.get("FAKE_GH_OPEN_COUNT")
+    if override is not None:
+        count = int(override)
+    else:
+        data = json.loads(Path(os.environ["FAKE_GH_DATA"]).read_text(encoding="utf-8"))
+        flat = [item for entry in data for item in (entry if isinstance(entry, list) else [entry])] if isinstance(data, list) else []
+        count = len(flat)
+    print(json.dumps({"open_issues_count": count}))
     sys.exit(0)
 if sys.argv[1:] == release_args:
     if os.environ.get("FAKE_GH_RELEASE_FAIL"):
@@ -100,20 +111,25 @@ def make_issue(
     module: str | None = None,
     labels: list[str] | None = None,
     body_extra: str = "",
+    sub_issues_summary: dict | None = None,
+    raw_title: str | None = None,
 ) -> dict:
     if zh or module is not None:
         mod = module if module is not None else "console"
         body = f"zh: {zh}\nmodule: {mod}\nversion: -\n\n{body_extra}"
     else:
         body = body_extra
-    return {
+    payload: dict = {
         "number": number,
-        "title": f"{ticket_id} {slug}: {title}",
+        "title": raw_title if raw_title is not None else f"{ticket_id} {slug}: {title}",
         "body": body,
         "state": "open",
         "html_url": f"https://github.com/manibari/rivendell/issues/{number}",
         "labels": [{"name": label} for label in (labels or [])],
     }
+    if sub_issues_summary is not None:
+        payload["sub_issues_summary"] = sub_issues_summary
+    return payload
 
 
 def card_by_id(org: dict, ticket_id: str) -> dict:
@@ -177,6 +193,13 @@ class OrgFixtureTestCase(unittest.TestCase):
         (folder / "run.json").write_text(json.dumps(run_data), encoding="utf-8")
         if summary_data is not None:
             (folder / "summary.json").write_text(json.dumps(summary_data), encoding="utf-8")
+
+    def write_events(self, folder_name: str, lines: list[str], filename: str = "events.jsonl") -> Path:
+        folder = self.runs_dir / folder_name
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / filename
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return target
 
     def add_finished_run(self, folder_name: str, ticket_id: str, executor: str, minutes_ago: int) -> None:
         run_data = {

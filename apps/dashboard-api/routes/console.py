@@ -5,19 +5,30 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from auth import FORBIDDEN, get_current_user
 
 _PLATFORM_DIR = str(Path(__file__).resolve().parents[3] / "platform")
 if _PLATFORM_DIR not in sys.path:
     sys.path.insert(0, _PLATFORM_DIR)
 from console import STATIONS, build_org  # noqa: E402
 
-router = APIRouter()
+
+def _require_owner(request: Request) -> dict[str, Any]:
+    user = get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail=FORBIDDEN)
+    return user
+
+
+router = APIRouter(dependencies=[Depends(_require_owner)])
 _default_build_org = build_org
 _cache: dict[str, dict[str, Any]] = {}
 _project_locks: dict[str, threading.Lock] = {}
@@ -28,6 +39,7 @@ STOCK_DEFAULT_LIMIT = 50
 STOCK_MAX_LIMIT = 100
 NOT_FOUND_MESSAGE = "找不到這個專案"
 READ_ERROR_MESSAGE = "無法讀取專案狀態"
+DIR_READ_ERROR_MESSAGE = "無法讀取專案目錄"
 
 
 def _home() -> Path:
@@ -44,6 +56,14 @@ def _project_roots(home: Path) -> tuple[Path, ...]:
     )
 
 
+def _display_path(path: Path, home: Path) -> str:
+    text = str(path)
+    home_str = str(home)
+    if home_str and text.startswith(home_str):
+        return "~" + text[len(home_str):]
+    return text
+
+
 def _display_name(court_path: Path, fallback: str) -> str:
     try:
         raw = json.loads(court_path.read_text(encoding="utf-8"))
@@ -58,20 +78,43 @@ def _display_name(court_path: Path, fallback: str) -> str:
     return fallback
 
 
-def _discover_projects(home: Path) -> dict[str, dict[str, Any]]:
+def _discover_projects(home: Path) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
     discovered: dict[str, dict[str, Any]] = {}
+    problems: list[dict[str, str]] = []
     for root in _project_roots(home):
-        if not root.is_dir():
+        try:
+            root_stat = root.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            problems.append({"path": _display_path(root, home), "reason": DIR_READ_ERROR_MESSAGE})
+            continue
+        if not stat.S_ISDIR(root_stat.st_mode):
             continue
         try:
             children = sorted(root.iterdir(), key=lambda path: path.name.lower())
         except OSError:
+            problems.append({"path": _display_path(root, home), "reason": DIR_READ_ERROR_MESSAGE})
             continue
         for child in children:
-            if not child.is_dir():
+            try:
+                child_stat = child.stat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                problems.append({"path": _display_path(child, home), "reason": DIR_READ_ERROR_MESSAGE})
+                continue
+            if not stat.S_ISDIR(child_stat.st_mode):
                 continue
             court_path = child / ".sk" / "court.json"
-            if not court_path.is_file():
+            try:
+                court_stat = court_path.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                problems.append({"path": _display_path(child, home), "reason": DIR_READ_ERROR_MESSAGE})
+                continue
+            if not stat.S_ISREG(court_stat.st_mode):
                 continue
             project_id = child.name
             if project_id in discovered:
@@ -81,7 +124,7 @@ def _discover_projects(home: Path) -> dict[str, dict[str, Any]]:
                 "name": _display_name(court_path, project_id),
                 "dir": child.resolve(),
             }
-    return discovered
+    return discovered, problems
 
 
 def _lock_for(project: str) -> threading.Lock:
@@ -108,6 +151,7 @@ def _stock_page(
     return {
         "total": total,
         "no_session": int(stock_meta.get("no_session", 0)),
+        "live_no_label": int(stock_meta.get("live_no_label", 0)),
         "by_module": list(stock_meta.get("by_module") or []),
         "items": page_items,
         "next": next_offset,
@@ -136,11 +180,12 @@ def _get_project_cached(entry: dict[str, Any], home: Path) -> dict[str, Any]:
             cached = _cache.get(project)
         if cached is None or cached.get("dir") != project_dir or now >= cached.get("until", 0):
             value, stock_items = _build_cached_project(entry["dir"], home)
+            finished_at = time.monotonic()
             cache_entry = {
                 "dir": project_dir,
                 "value": value,
                 "stock_items": stock_items,
-                "until": now + CACHE_TTL_S,
+                "until": finished_at + CACHE_TTL_S,
             }
             with _locks_guard:
                 _cache[project] = cache_entry
@@ -167,19 +212,34 @@ def _failed_sources(reason: str) -> dict[str, dict[str, Any]]:
     }
 
 
+def _source_ok(sources: dict[str, Any], key: str) -> bool:
+    entry = sources.get(key)
+    return isinstance(entry, dict) and bool(entry.get("ok"))
+
+
 def _build_overview_item(entry: dict[str, Any], home: Path) -> dict[str, Any]:
-    counts = _zero_counts()
     try:
         org = _get_project_org(entry, home)
     except Exception:
         return {
             "id": entry["id"],
             "name": entry["name"],
-            "counts": counts,
+            "counts": None,
             "needs_owner": 0,
-            "stock": {"total": 0, "no_session": 0},
+            "stock": None,
             "sources": _failed_sources(READ_ERROR_MESSAGE),
         }
+    sources = org.get("sources") if isinstance(org.get("sources"), dict) else _failed_sources(READ_ERROR_MESSAGE)
+    if not _source_ok(sources, "court") or not _source_ok(sources, "issues"):
+        return {
+            "id": entry["id"],
+            "name": entry["name"],
+            "counts": None,
+            "needs_owner": len(org.get("needs_owner", [])),
+            "stock": None,
+            "sources": sources,
+        }
+    counts = _zero_counts()
     for card in org.get("cards", []):
         station = card.get("station")
         if station in counts:
@@ -193,38 +253,41 @@ def _build_overview_item(entry: dict[str, Any], home: Path) -> dict[str, Any]:
         "stock": {
             "total": int(stock.get("total", 0)),
             "no_session": int(stock.get("no_session", 0)),
+            "live_no_label": int(stock.get("live_no_label", 0)),
         },
-        "sources": org.get("sources") or _failed_sources(READ_ERROR_MESSAGE),
+        "sources": sources,
     }
 
 
 @router.get("/api/console/projects", tags=["Console"])
 def api_console_projects() -> dict[str, Any]:
-    projects = _discover_projects(_home())
+    projects, problems = _discover_projects(_home())
     return {
         "projects": [
             {"id": entry["id"], "name": entry["name"]}
             for entry in projects.values()
         ],
+        "problems": problems,
     }
 
 
 @router.get("/api/console/overview", tags=["Console"])
 def api_console_overview() -> dict[str, Any]:
     home = _home()
-    projects = list(_discover_projects(home).values())
+    discovered, problems = _discover_projects(home)
+    projects = list(discovered.values())
     if not projects:
-        return {"projects": []}
+        return {"projects": [], "problems": problems}
     max_workers = min(OVERVIEW_MAX_WORKERS, len(projects))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         items = list(executor.map(lambda entry: _build_overview_item(entry, home), projects))
-    return {"projects": items}
+    return {"projects": items, "problems": problems}
 
 
 @router.get("/api/console/{project}/org", tags=["Console"])
 def api_console_org(project: str) -> dict[str, Any]:
     home = _home()
-    projects = _discover_projects(home)
+    projects, _ = _discover_projects(home)
     entry = projects.get(project)
     if entry is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND_MESSAGE)
@@ -234,10 +297,14 @@ def api_console_org(project: str) -> dict[str, Any]:
 @router.get("/api/console/{project}/stock", tags=["Console"])
 def api_console_stock(project: str, offset: int = 0, limit: int = STOCK_DEFAULT_LIMIT) -> dict[str, Any]:
     home = _home()
-    projects = _discover_projects(home)
+    projects, _ = _discover_projects(home)
     entry = projects.get(project)
     if entry is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND_MESSAGE)
     cached = _get_project_cached(entry, home)
-    stock_meta = cached["value"].get("stock") if isinstance(cached["value"].get("stock"), dict) else {}
-    return _stock_page(stock_meta, cached["stock_items"], offset=offset, limit=limit)
+    org_value = cached["value"]
+    stock_meta = org_value.get("stock") if isinstance(org_value.get("stock"), dict) else {}
+    page = _stock_page(stock_meta, cached["stock_items"], offset=offset, limit=limit)
+    page["read_at"] = org_value.get("read_at")
+    page["sources"] = org_value.get("sources") or _failed_sources(READ_ERROR_MESSAGE)
+    return page

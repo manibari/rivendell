@@ -9,22 +9,17 @@ import re
 import sys
 from typing import Any
 
+from .stations import parse_stations_map
+
 _MONITORING_DIR = str(Path(__file__).resolve().parents[1] / "monitoring")
 if _MONITORING_DIR not in sys.path:
     sys.path.insert(0, _MONITORING_DIR)
 from live.board import mask  # noqa: E402
 
 OK = {"ok": True, "reason": ""}
-DEFAULT_LABELS: dict[str, str] = {
-    "queued": "status:queued",
-    "in_progress": "status:in-progress",
-    "qa": "status:qa",
-    "returned": "status:returned",
-    "merge": "status:merge",
-    "review": "status:review",
-    "release": "status:release",
-}
 UNCLASSIFIED_MODULE = "未分類"
+EVENTS_MAX_LINES = 20
+RETRY_EVENTS_RE = re.compile(r"^events\.retry(\d+)\.jsonl$")
 
 
 def make_err(reason: str) -> dict[str, Any]:
@@ -103,21 +98,6 @@ def extract_module(labels: list[str], body: Any) -> str:
     return UNCLASSIFIED_MODULE
 
 
-def parse_labels_map(raw_labels: Any) -> tuple[dict[str, str] | None, str]:
-    merged = dict(DEFAULT_LABELS)
-    if raw_labels is None:
-        return merged, ""
-    if not isinstance(raw_labels, dict):
-        return None, "court.json 的 labels 格式錯誤"
-    for key, value in raw_labels.items():
-        if key not in DEFAULT_LABELS:
-            return None, f"court.json 的 labels 包含未知的鍵：{key}"
-        if not isinstance(value, str) or not value.strip():
-            return None, f"court.json 的 labels.{key} 必須是非空文字"
-        merged[key] = value.strip()
-    return merged, ""
-
-
 def parse_person(entry: Any) -> dict[str, str] | None:
     if not isinstance(entry, dict):
         return None
@@ -171,21 +151,55 @@ def load_court(project_path: Path) -> tuple[dict[str, Any] | None, dict[str, Any
                 return None, make_err("court.json 的 censors 格式錯誤")
             valid_censors.append(person)
 
-    labels_map, labels_err = parse_labels_map(raw.get("labels"))
-    if labels_map is None:
-        return None, make_err(labels_err)
+    stations_map, stations_err = parse_stations_map(raw)
+    if stations_map is None:
+        return None, make_err(stations_err)
 
-    gate_cfg = raw.get("gate") if isinstance(raw.get("gate"), dict) else {}
     project_name = raw.get("project") if isinstance(raw.get("project"), str) and raw.get("project").strip() else project_path.name
     return {
         "project": project_name.strip(),
         "repo": repo.strip(),
         "teams": valid_teams,
         "censors": valid_censors,
-        "labels": labels_map,
-        "passed_label": str(gate_cfg.get("passed_label") or "gate:passed").strip(),
-        "returned_label": str(gate_cfg.get("returned_label") or "gate:returned").strip(),
+        "stations": stations_map,
     }, dict(OK)
+
+
+def _events_sort_key(path: Path) -> tuple[int, int, str]:
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        mtime_ns = -1
+    matched = RETRY_EVENTS_RE.fullmatch(path.name)
+    retry_num = int(matched.group(1)) if matched else (0 if path.name == "events.jsonl" else -1)
+    return (mtime_ns, retry_num, path.name)
+
+
+def read_executor_session(folder: Path, home_str: str) -> str | None:
+    try:
+        candidates = [path for path in folder.glob("events*.jsonl") if path.is_file()]
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    newest = max(candidates, key=_events_sort_key)
+    try:
+        with newest.open("r", encoding="utf-8", errors="replace") as handle:
+            for line_index, raw_line in enumerate(handle):
+                if line_index >= EVENTS_MAX_LINES:
+                    break
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "thread.started":
+                    return clean_run_text(event.get("thread_id"), home_str)
+    except OSError:
+        return None
+    return None
 
 
 def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
@@ -249,7 +263,8 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
             "finished": has_summary,
             "started_at": clean_run_text(run_data.get("started_at"), home_str),
             "started_ts": parse_iso_timestamp(run_data.get("started_at")),
-            "session_id": clean_run_text(run_data.get("session_id"), home_str),
+            "session_id": read_executor_session(folder, home_str),
+            "started_by": clean_run_text(run_data.get("session_id"), home_str),
             "model": model,
         })
 

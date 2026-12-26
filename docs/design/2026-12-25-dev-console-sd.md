@@ -414,7 +414,7 @@ changes no other project. The machine has limits that all projects feel (disk, o
 weekly quota); these stay in `sk suite` and on the 健康 page, not in a court.
 
 Today `data/ticket-runner.json` and `data/ready-check.json` hold the rules of rivendell and ChimesERP in one file.
-RIV-064 moves the rivendell part to `.sk/court.json`. ChimesERP keeps its entry until it has its own court.
+RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the programs that enforce these rules; RIV-064 only reads. ChimesERP keeps its entry until it has its own court.
 
 ## Safety
 

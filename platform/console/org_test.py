@@ -43,6 +43,7 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
 
         status_card = card_by_id(org, "RIV-142")
         self.assertEqual((status_card["station"], status_card["state"]), ("merge", "merging"))
+        self.assertEqual(org["conflicts"], ["RIV-142"])
 
     def test_rule_in_progress_live_writer_run_goes_to_dev_working_and_counts_rounds(self) -> None:
         worktree = self.project / ".claude" / "worktrees" / "codex-102"
@@ -71,7 +72,8 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
         self.assertEqual(card102["team"], "team-1")
         self.assertEqual(card102["person"], "codex-1")
         self.assertEqual(card102["minutes"], 12)
-        self.assertEqual(card102["session_id"], "12345678-aaaa-4bbb-8ccc-123456789abc")
+        self.assertIsNone(card102["session_id"])
+        self.assertEqual(card102["started_by"], "12345678-aaaa-4bbb-8ccc-123456789abc")
         self.assertEqual(card102["model"], "gpt-5.3-codex")
         self.assertEqual(card102["round"], 1)
 
@@ -170,11 +172,12 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
         qa_card = card_by_id(org, "RIV-121")
         self.assertEqual((qa_card["station"], qa_card["state"]), ("qa", "in-review"))
         self.assertEqual((qa_card["team"], qa_card["person"]), ("team-2", "codex-2"))
-        self.assertEqual(qa_card["session_id"], "qa-lbl-sess")
+        self.assertIsNone(qa_card["session_id"])
+        self.assertEqual(qa_card["started_by"], "qa-lbl-sess")
         self.assertEqual(qa_card["minutes"], 5)
         self.assertEqual(team_by_id(org, "team-2")["qa"]["cards"], ["RIV-121"])
 
-    def test_rule_in_progress_finished_writer_goes_to_qa_in_review(self) -> None:
+    def test_rule_in_progress_finished_writer_stays_at_dev_finished(self) -> None:
         self.write_issues([
             make_issue(9, "RIV-109", "QA-WAIT", "Waiting QA", labels=["status:in-progress"]),
             make_issue(10, "RIV-110", "QA-LIVE", "QA running", labels=["status:in-progress"]),
@@ -187,24 +190,23 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
 
         org = self.run_build()
         card109 = card_by_id(org, "RIV-109")
-        self.assertEqual(card109["station"], "qa")
-        self.assertEqual(card109["state"], "in-review")
+        self.assertEqual(card109["station"], "dev")
+        self.assertEqual(card109["state"], "finished")
         self.assertEqual(card109["team"], "team-1")
-        self.assertEqual(card109["person"], "claude-1")
+        self.assertEqual(card109["person"], "codex-1")
         self.assertEqual(card109["round"], 2)
-        self.assertEqual(team_by_id(org, "team-1")["qa"]["cards"], ["RIV-109"])
+        self.assertEqual(team_by_id(org, "team-1")["dev"]["cards"], ["RIV-109"])
+        self.assertEqual(team_by_id(org, "team-1")["qa"]["cards"], [])
         self.assertIsNone(team_by_id(org, "team-1")["qa"]["session"])
 
         card110 = card_by_id(org, "RIV-110")
-        self.assertEqual(card110["station"], "qa")
-        self.assertEqual(card110["state"], "in-review")
+        self.assertEqual(card110["station"], "dev")
+        self.assertEqual(card110["state"], "finished")
         self.assertEqual(card110["team"], "team-2")
-        self.assertEqual(card110["person"], "codex-2")
-        self.assertEqual(card110["minutes"], 5)
-        self.assertEqual(card110["session_id"], "qa-sess-2")
-        self.assertEqual(card110["model"], "gpt-5.3-codex")
-        self.assertEqual(team_by_id(org, "team-2")["qa"]["cards"], ["RIV-110"])
-        self.assertEqual(team_by_id(org, "team-2")["qa"]["session"]["ticket"], "RIV-110")
+        self.assertEqual(card110["person"], "gemini-1")
+        self.assertEqual(team_by_id(org, "team-2")["dev"]["cards"], ["RIV-110"])
+        self.assertEqual(team_by_id(org, "team-2")["qa"]["cards"], [])
+        self.assertIsNone(team_by_id(org, "team-2")["qa"]["session"])
 
     def test_rule_in_progress_dead_writer_without_summary_is_stalled(self) -> None:
         self.write_issues([
@@ -225,7 +227,8 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
         self.assertEqual(card["team"], "team-1")
         self.assertEqual(card["person"], "codex-1")
         self.assertEqual(card["minutes"], 20)
-        self.assertEqual(card["session_id"], "dead-sess-1")
+        self.assertIsNone(card["session_id"])
+        self.assertEqual(card["started_by"], "dead-sess-1")
         self.assertEqual(card["model"], "gpt-5.3-codex")
         self.assertEqual(card["round"], 1)
         self.assertTrue(card["waits_for_owner"])
@@ -300,7 +303,7 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
         self.assertEqual(card["state"], "open")
         self.assertEqual(card["zh"], "待把關")
 
-    def test_rule_live_writer_without_status_wins_over_stock_and_assign_only(self) -> None:
+    def test_rule_live_writer_never_moves_station_and_no_label_stays_in_stock(self) -> None:
         self.write_issues([
             make_issue(31, "RIV-131", "OPEN", "Live open", labels=[]),
             make_issue(32, "RIV-132", "PASS", "Live gate passed", labels=["gate:passed"]),
@@ -311,9 +314,10 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
         for num in range(131, 136):
             self.add_live_run(f"20261225-115000-codex-{num}", f"RIV-{num}", "codex", 10)
         org = self.run_build()
-        self.assertEqual(org["stock"]["total"], 0)
-        self.assertEqual((card_by_id(org, "RIV-131")["station"], card_by_id(org, "RIV-131")["state"]), ("dev", "working"))
-        self.assertEqual((card_by_id(org, "RIV-132")["station"], card_by_id(org, "RIV-132")["state"]), ("dev", "working"))
+        self.assertEqual(org["stock"]["total"], 1)
+        self.assertEqual(org["stock"]["live_no_label"], 1)
+        self.assertEqual((stock_by_id(org, "RIV-131")["station"], stock_by_id(org, "RIV-131")["state"]), ("stock", "working-no-label"))
+        self.assertEqual((card_by_id(org, "RIV-132")["station"], card_by_id(org, "RIV-132")["state"]), ("assign", "waiting-team"))
         self.assertEqual((card_by_id(org, "RIV-133")["station"], card_by_id(org, "RIV-133")["state"]), ("draft", "waiting-owner"))
         self.assertEqual((card_by_id(org, "RIV-134")["station"], card_by_id(org, "RIV-134")["state"]), ("merge", "merging"))
         self.assertEqual((card_by_id(org, "RIV-135")["station"], card_by_id(org, "RIV-135")["state"]), ("dev", "queued"))
@@ -325,7 +329,7 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
             make_issue(3, "RIV-203", "C", "Assign", labels=["gate:passed"]),
             make_issue(4, "RIV-204", "D", "Live dev", labels=["status:in-progress"]),
             make_issue(5, "RIV-205", "E", "Stalled dev", labels=["status:in-progress"]),
-            make_issue(6, "RIV-206", "F", "QA", labels=["status:in-progress"]),
+            make_issue(6, "RIV-206", "F", "Finished dev", labels=["status:in-progress"]),
             make_issue(7, "RIV-207", "G", "Merge", labels=["status:merge"]),
             make_issue(8, "RIV-208", "H", "Censor", labels=["status:review"]),
             make_issue(9, "RIV-209", "I", "Release", labels=["status:release", "owner:decide"]),
@@ -341,7 +345,10 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
         org = self.run_build()
         self.assertEqual(
             set(org),
-            {"project", "repo", "read_at", "version", "sources", "needs_owner", "conflicts", "teams", "cards", "stock"},
+            {
+                "project", "repo", "read_at", "version", "sources", "needs_owner",
+                "conflicts", "duplicates", "plans", "daily_focus", "teams", "cards", "stock",
+            },
         )
         card_ids = [card["id"] for card in org["cards"]]
         expected_flow = ["RIV-201", "RIV-203", "RIV-204", "RIV-205", "RIV-206", "RIV-207", "RIV-208", "RIV-209"]

@@ -1,4 +1,4 @@
-"""Tests for reading issues: titles of other projects, pages, and a page that fails."""
+"""Tests for reading issues: titles of other projects, pages, masking, and lost-issue retry."""
 from __future__ import annotations
 
 import json
@@ -12,17 +12,40 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from console import github  # noqa: E402
 
 
-def issue(number: int, title: str, labels: list[str] | None = None) -> dict:
-    return {"number": number, "title": title, "state": "open", "body": "", "html_url": "",
-            "labels": [{"name": name} for name in (labels or [])]}
+def issue(
+    number: int,
+    title: str,
+    labels: list[str] | None = None,
+    *,
+    body: str = "",
+    html_url: str = "",
+) -> dict:
+    return {
+        "number": number,
+        "title": title,
+        "state": "open",
+        "body": body,
+        "html_url": html_url,
+        "labels": [{"name": name} for name in (labels or [])],
+    }
 
 
 class LoadIssuesTest(unittest.TestCase):
-    def read(self, issues: list[dict], fail_page: int = 0) -> tuple[list[dict], dict, list[int]]:
+    def read(
+        self,
+        issues: list[dict],
+        *,
+        fail_page: int = 0,
+        open_count: int | None = None,
+    ) -> tuple[list[dict], dict, list[int]]:
         pages: list[int] = []
+        expected_open = len(issues) if open_count is None else open_count
 
         def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-            page = int(cmd[2].rsplit("page=", 1)[1])
+            endpoint = cmd[2]
+            if endpoint == "repos/owner/repo":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"open_issues_count": expected_open}), "")
+            page = int(endpoint.rsplit("page=", 1)[1])
             pages.append(page)
             if page == fail_page:
                 return subprocess.CompletedProcess(cmd, 1, "", "boom")
@@ -64,6 +87,71 @@ class LoadIssuesTest(unittest.TestCase):
         tickets, status, _ = self.read([issue(n, f"T-{n} x") for n in range(1, 400)], fail_page=3)
         self.assertEqual(tickets, [])
         self.assertFalse(status["ok"])
+
+    def test_masks_fake_key_in_issue_fields_and_release_tag(self) -> None:
+        fake_key = "".join(["gh", "p_", "A1b2C3d4E5f6G7h8I9j0K1l2"])
+        tickets, status, _ = self.read([
+            issue(
+                7,
+                f"RIV-077 SEC: Rotate {fake_key}",
+                labels=[f"module:auth-{fake_key}"],
+                body=f"zh: 輪換 {fake_key}\nmodule: auth-{fake_key}",
+                html_url=f"https://github.com/owner/repo/issues/7?k={fake_key}",
+            ),
+        ])
+        self.assertTrue(status["ok"])
+        ticket = tickets[0]
+        for field in ("title", "zh", "module", "url"):
+            self.assertNotIn(fake_key, ticket[field])
+            self.assertIn("***", ticket[field])
+
+        def run_release(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            payload = {
+                "tag_name": f"v1.0-{fake_key}",
+                "published_at": "2026-12-25T00:00:00Z",
+                "html_url": f"https://github.com/owner/repo/releases/tag/{fake_key}",
+            }
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+        with patch.object(github.subprocess, "run", side_effect=run_release):
+            release, rel_status = github.load_latest_release("owner/repo")
+        self.assertTrue(rel_status["ok"])
+        self.assertIsNotNone(release)
+        assert release is not None
+        self.assertNotIn(fake_key, release["tag"])
+        self.assertNotIn(fake_key, release["url"])
+        self.assertIn("***", release["tag"])
+
+    def test_lost_issue_retries_once_and_accepts_when_numbers_match(self) -> None:
+        tickets, status, pages = self.read(
+            [issue(1, "T-1 first"), issue(2, "T-2 second")],
+            open_count=3,
+        )
+        self.assertTrue(status["ok"])
+        self.assertEqual([t["number"] for t in tickets], [1, 2])
+        self.assertEqual(pages, [1, 1])
+
+    def test_lost_issue_returns_union_and_ok_false_when_second_read_differs(self) -> None:
+        reads = [
+            [issue(1, "T-1 one"), issue(3, "T-3 three")],
+            [issue(2, "T-2 two"), issue(3, "T-3 three")],
+        ]
+        call_index = [0]
+
+        def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            endpoint = cmd[2]
+            if endpoint == "repos/owner/repo":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"open_issues_count": 3}), "")
+            batch = reads[call_index[0]]
+            call_index[0] += 1
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(batch), "")
+
+        with patch.object(github.subprocess, "run", side_effect=run):
+            tickets, status = github.load_issues("owner/repo")
+        self.assertFalse(status["ok"])
+        self.assertTrue(status["reason"])
+        self.assertEqual(sorted(t["number"] for t in tickets), [1, 2, 3])
+        self.assertEqual(call_index[0], 2)
 
 
 if __name__ == "__main__":

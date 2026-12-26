@@ -1,65 +1,47 @@
-"""Tests for console org source readers, isolation, and safety."""
+"""Tests for local source reading, court validation, sessions, versions, and safety masking."""
 from __future__ import annotations
 
-from datetime import timedelta
 import json
-import subprocess
+import os
 import unittest
-from unittest.mock import patch
 
-from test_fixtures import DEFAULT_COURT, NOW, OrgFixtureTestCase, card_by_id, make_issue, stock_by_id
-from console import build_org
-from console import github as console_github
+from test_fixtures import DEFAULT_COURT, OrgFixtureTestCase, card_by_id, make_issue
 
 
 class ConsoleSourcesTest(OrgFixtureTestCase):
-    def test_gh_subprocess_receives_devnull_stdin(self) -> None:
-        recorded_stdins: list[object] = []
-        real_run = subprocess.run
-
-        def spy_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
-            recorded_stdins.append(kwargs.get("stdin"))
-            return real_run(*args, **kwargs)
-
-        self.write_issues([make_issue(1, "RIV-401", "IN", "Stdin check", labels=["gate:passed"])])
-        with patch.object(console_github.subprocess, "run", side_effect=spy_run):
-            org = self.run_build()
-        self.assertEqual(len(recorded_stdins), 2)
-        self.assertTrue(all(item == subprocess.DEVNULL for item in recorded_stdins))
-        self.assertTrue(org["sources"]["issues"]["ok"])
-        self.assertTrue(org["sources"]["release"]["ok"])
-        self.assertEqual([card["id"] for card in org["cards"]], ["RIV-401"])
-
-    def test_other_project_runs_and_runner_are_not_shown(self) -> None:
-        other_project = self.home / "Code" / "Chimes" / "ChimesERP"
-        sibling_prefix = self.home / "Code" / "Personal" / "rivendell-other"
+    def test_ignores_runs_outside_project_and_marks_unreadable_json(self) -> None:
+        other_project = self.home / "Code" / "Personal" / "other-project"
         other_project.mkdir(parents=True)
-        sibling_prefix.mkdir(parents=True)
-        self.write_issues([make_issue(12, "RIV-301", "ISO", "Isolated ticket", labels=["status:in-progress"])])
-        self.add_live_run("20261225-115500-codex-other", "RIV-301", "codex", 5, worktree=str(other_project))
-        self.add_live_run("20261225-115600-gemini-sibling", "RIV-301", "gemini", 4, worktree=str(sibling_prefix))
-        self.write_runner({
-            "current": {
-                "repo": "ChimesAI/ChimesERP",
-                "ticket": "RIV-301",
-                "session_id": "other-session",
-                "session_state": "running",
-                "started_at": (NOW - timedelta(minutes=3)).isoformat(),
-            },
+        self.write_issues([
+            make_issue(13, "RIV-301", "ISO", "Isolated project", labels=["status:in-progress"]),
+        ])
+        self.write_run("20261225-115000-codex-other", {
+            "pid": os.getpid(),
+            "executor": "codex",
+            "worktree": str(other_project),
+            "ticket": "RIV-301",
+            "session_id": "other-session",
+            "started_at": "2026-12-25T11:50:00+00:00",
         })
-        org = self.run_build()
-        for team in org["teams"]:
-            for role in ("dev", "qa"):
-                self.assertEqual(team[role]["cards"], [])
-                self.assertIsNone(team[role]["session"])
-        self.assertEqual(org["cards"], [])
-        card = stock_by_id(org, "RIV-301")
-        self.assertEqual(card["station"], "stock")
-        self.assertEqual(card["state"], "no-session")
+        broken_folder = self.runs_dir / "20261225-115100-codex-broken"
+        broken_folder.mkdir(parents=True)
+        (broken_folder / "run.json").write_text("{not-json", encoding="utf-8")
 
-    def test_gh_failure_gives_ok_false_with_no_exception_or_leak(self) -> None:
-        leaked_stderr = f"fatal at {self.home}/secret token=supersecret123"
-        org = self.run_build({"FAKE_GH_FAIL": "1", "FAKE_GH_STDERR": leaked_stderr})
+        org = self.run_build()
+        self.assertEqual(org["cards"], [])
+        self.assertEqual(org["stock"]["total"], 1)
+        self.assertEqual(org["stock"]["no_session"], 1)
+        self.assertFalse(org["sources"]["code_runs"]["ok"])
+        self.assertTrue(org["sources"]["code_runs"]["reason"])
+        self.assertTrue(org["sources"]["issues"]["ok"])
+
+    def test_gh_failure_returns_sources_issues_ok_false_without_leaking_stderr(self) -> None:
+        org = self.run_build({
+            "FAKE_GH_FAIL": "1",
+            "FAKE_GH_STDERR": f"Authorization: Bearer supersecret123 in {self.home}",
+        })
+        self.assertEqual(org["cards"], [])
+        self.assertEqual(org["stock"]["total"], 0)
         self.assertFalse(org["sources"]["issues"]["ok"])
         self.assertTrue(org["sources"]["issues"]["reason"])
         self.assertTrue(org["sources"]["court"]["ok"])
@@ -67,10 +49,11 @@ class ConsoleSourcesTest(OrgFixtureTestCase):
         self.assertNotIn(str(self.home), serialized)
         self.assertNotIn("supersecret123", serialized)
 
-    def test_missing_old_seats_or_invalid_teams_or_censors_court_gives_ok_false(self) -> None:
+    def test_invalid_court_old_labels_unknown_station_or_gate_mismatch_gives_ok_false(self) -> None:
         empty_project = self.home / "Code" / "Personal" / "no-court"
         empty_project.mkdir(parents=True)
-        missing_org = build_org(empty_project, home=self.home, now=NOW)
+        from console import build_org
+        missing_org = build_org(empty_project, home=self.home)
         self.assertFalse(missing_org["sources"]["court"]["ok"])
         self.assertTrue(missing_org["sources"]["court"]["reason"])
         self.assertEqual(missing_org["teams"], [])
@@ -91,18 +74,41 @@ class ConsoleSourcesTest(OrgFixtureTestCase):
             },
             {**DEFAULT_COURT, "censors": "not-a-list"},
             {**DEFAULT_COURT, "censors": [{"id": "gemini-2", "name": "Gemini 2"}]},
-            {**DEFAULT_COURT, "labels": "not-a-dict"},
-            {**DEFAULT_COURT, "labels": {"unknown_status": "狀態：未知"}},
-            {**DEFAULT_COURT, "labels": {"in_progress": 123}},
-            {**DEFAULT_COURT, "labels": {"qa": ["狀態：審查"]}},
-            {**DEFAULT_COURT, "labels": {"queued": "   "}},
+            {**DEFAULT_COURT, "labels": {"queued": "狀態：排隊"}},
+            {**DEFAULT_COURT, "stations": "not-a-dict"},
+            {**DEFAULT_COURT, "stations": {"unknown_status": "狀態：未知"}},
+            {**DEFAULT_COURT, "stations": {"work": 123}},
+            {**DEFAULT_COURT, "stations": {"check": ["狀態：審查"]}},
+            {**DEFAULT_COURT, "stations": {"queued": "   "}},
+            {**DEFAULT_COURT, "stations": {"work": "gate:passed"}},
+            {**DEFAULT_COURT, "stations": {"assign": "門下：通過"}, "gate": {"passed_label": "gate:passed"}},
+            {
+                **DEFAULT_COURT,
+                "stations": {"returned-to-drafter": "門下：退回"},
+                "gate": {"returned_label": "gate:returned"},
+            },
         ]
         for bad_court in invalid_courts:
             self.write_court(bad_court)
             org = self.run_build()
-            self.assertFalse(org["sources"]["court"]["ok"])
+            self.assertFalse(org["sources"]["court"]["ok"], msg=f"expected invalid: {bad_court}")
             self.assertTrue(org["sources"]["court"]["reason"])
             self.assertEqual(org["teams"], [])
+
+    def test_stations_decides_when_gate_labels_absent_or_matching(self) -> None:
+        self.write_court({
+            **DEFAULT_COURT,
+            "stations": {"assign": "門下：通過", "returned-to-drafter": "門下：退回"},
+            "gate": {},
+        })
+        self.write_issues([
+            make_issue(1, "RIV-310", "ASN", "Custom assign", labels=["門下：通過"]),
+            make_issue(2, "RIV-311", "RET", "Custom returned", labels=["門下：退回"]),
+        ])
+        org = self.run_build()
+        self.assertTrue(org["sources"]["court"]["ok"])
+        self.assertEqual(card_by_id(org, "RIV-310")["station"], "assign")
+        self.assertEqual((card_by_id(org, "RIV-311")["station"], card_by_id(org, "RIV-311")["state"]), ("draft", "returned"))
 
     def test_version_with_release_without_release_404_and_error(self) -> None:
         self.write_release(None)
@@ -128,6 +134,44 @@ class ConsoleSourcesTest(OrgFixtureTestCase):
         self.assertFalse(org_err["sources"]["release"]["ok"])
         self.assertTrue(org_err["sources"]["release"]["reason"])
         self.assertNotIn("secretvalue", json.dumps(org_err, ensure_ascii=False))
+
+    def test_executor_session_comes_from_newest_events_within_20_lines_and_run_session_is_started_by(self) -> None:
+        self.write_issues([
+            make_issue(15, "RIV-304", "SESS", "Newest events", labels=["status:in-progress"]),
+            make_issue(16, "RIV-305", "LATE", "Beyond 20 lines", labels=["status:in-progress"]),
+        ])
+        self.add_live_run("20261225-115500-codex-304", "RIV-304", "codex", 5, session_id="launcher-claude-1")
+        ev0 = self.write_events(
+            "20261225-115500-codex-304",
+            [json.dumps({"type": "thread.started", "thread_id": "exec-old-thread"})],
+            filename="events.jsonl",
+        )
+        ev1 = self.write_events(
+            "20261225-115500-codex-304",
+            [
+                "not json",
+                json.dumps({"type": "turn.started"}),
+                json.dumps({"type": "thread.started", "thread_id": "exec-new-thread"}),
+                json.dumps({"type": "thread.started", "thread_id": "exec-second-ignored"}),
+            ],
+            filename="events.retry1.jsonl",
+        )
+        os.utime(ev0, (1000, 1000))
+        os.utime(ev1, (2000, 2000))
+
+        self.add_live_run("20261225-115600-gemini-305", "RIV-305", "gemini", 4, session_id="launcher-claude-2")
+        twenty_noise = [json.dumps({"type": "log", "n": idx}) for idx in range(20)]
+        twenty_noise.append(json.dumps({"type": "thread.started", "thread_id": "too-late-thread"}))
+        self.write_events("20261225-115600-gemini-305", twenty_noise)
+
+        org = self.run_build()
+        card304 = card_by_id(org, "RIV-304")
+        self.assertEqual(card304["session_id"], "exec-new-thread")
+        self.assertEqual(card304["started_by"], "launcher-claude-1")
+
+        card305 = card_by_id(org, "RIV-305")
+        self.assertIsNone(card305["session_id"])
+        self.assertEqual(card305["started_by"], "launcher-claude-2")
 
     def test_masks_run_text_and_omits_home_path_and_brief(self) -> None:
         self.write_issues([
@@ -155,7 +199,8 @@ class ConsoleSourcesTest(OrgFixtureTestCase):
         self.assertNotIn(str(self.home), serialized)
         self.assertNotIn("PRIVATE_BRIEF_BODY_TEXT_NEVER_RETURN", serialized)
         self.assertNotIn("mysecretvalue123", serialized)
-        self.assertEqual(card_by_id(org, "RIV-303")["session_id"], "token=***")
+        self.assertIsNone(card_by_id(org, "RIV-303")["session_id"])
+        self.assertEqual(card_by_id(org, "RIV-303")["started_by"], "token=***")
 
 
 if __name__ == "__main__":

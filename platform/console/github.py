@@ -8,10 +8,11 @@ import re
 import subprocess
 from typing import Any
 
-from .sources import OK, extract_module, extract_zh, make_err
+from .sources import OK, extract_module, extract_zh, make_err, mask
 
 # "RIV-064 CONSOLE-ORG: text" or "ERP-3930 [FE] text"; the part between the ID and the text is optional.
 TICKET_TITLE_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d+)[\s:：]+(?:([A-Z0-9-]+):\s*|\[([^\]]+)\]\s*)?(.+)$", re.DOTALL)
+DAILY_FOCUS_TITLE = "每日重點"
 GH_TIMEOUT_S = 15
 PAGE_SIZE = 100
 PAGES_AT_A_TIME = 5
@@ -54,8 +55,8 @@ def _read_issue_page(repo: str, page: int) -> tuple[list[dict[str, Any]] | None,
     return payload, status
 
 
-def _read_issue_pages(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
-    """Read page 1, then the other pages five at a time (878 issues: 12 s one by one, 3 to 4 s like this).
+def _read_issue_pages_once(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+    """Read page 1, then the other pages five at a time.
 
     One page that fails makes the whole read fail: a part of the list must not look like all of it.
     """
@@ -72,9 +73,58 @@ def _read_issue_pages(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str,
                 items.extend(entries)
                 last = last or len(entries) < PAGE_SIZE
             page += PAGES_AT_A_TIME
-    # An issue that closes during the read can move another one to a page that was read before.
     unique = {item.get("number"): item for item in items}
     return list(unique.values()), status
+
+
+def _read_open_issues_count(repo: str) -> tuple[int | None, dict[str, Any]]:
+    proc, status = _run_gh(["api", f"repos/{repo}"], "repo")
+    if proc is None:
+        return None, status
+    if proc.returncode != 0:
+        return None, make_err(f"gh 讀取 repo 資訊失敗（exit {proc.returncode}）")
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None, make_err("gh 回傳的 repo 資訊不是有效的 JSON")
+    if not isinstance(payload, dict):
+        return None, make_err("gh 回傳的 repo 資訊格式錯誤")
+    count = payload.get("open_issues_count")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return None, make_err("gh 回傳的 repo 資訊缺少 open_issues_count")
+    return count, dict(OK)
+
+
+def _read_issue_pages(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+    items, status = _read_issue_pages_once(repo)
+    if items is None:
+        return None, status
+    expected_count, count_status = _read_open_issues_count(repo)
+    if expected_count is None:
+        return items, count_status
+    if len(items) >= expected_count:
+        return items, status
+    retry_items, retry_status = _read_issue_pages_once(repo)
+    if retry_items is None:
+        return items, retry_status
+    first_numbers = {item.get("number") for item in items}
+    second_numbers = {item.get("number") for item in retry_items}
+    if first_numbers == second_numbers:
+        return retry_items, dict(OK)
+    merged = {item.get("number"): item for item in items}
+    merged.update({item.get("number"): item for item in retry_items})
+    return list(merged.values()), make_err("讀取 issues 期間清單有變動，可能有遺漏")
+
+
+def _extract_sub_issues(item: dict[str, Any]) -> tuple[int, int]:
+    summary = item.get("sub_issues_summary")
+    if not isinstance(summary, dict):
+        return 0, 0
+    raw_total = summary.get("total")
+    raw_done = summary.get("completed")
+    total = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > 0 else 0
+    done = raw_done if isinstance(raw_done, int) and not isinstance(raw_done, bool) and raw_done >= 0 else 0
+    return total, done
 
 
 def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -99,17 +149,23 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
             or (isinstance(lbl, str) and lbl.strip())
         })
+        sub_total, sub_done = _extract_sub_issues(item)
+        raw_title = matched.group(4).strip() if matched else title_text
+        raw_url = str(item.get("html_url") or item.get("url") or "")
         tickets.append({
             "id": matched.group(1).upper() if matched else f"#{item.get('number')}",
             "slug": (matched.group(2) or matched.group(3) or "") if matched else "",
             "number": item.get("number"),
-            "title": matched.group(4).strip() if matched else title_text,
-            "zh": extract_zh(item.get("body")),
-            "module": extract_module(labels, item.get("body")),
+            "title": str(mask(raw_title)),
+            "zh": str(mask(extract_zh(item.get("body")))),
+            "module": str(mask(extract_module(labels, item.get("body")))),
             "labels": labels,
-            "url": str(item.get("html_url") or item.get("url") or ""),
+            "url": str(mask(raw_url)),
+            "sub_issues_total": sub_total,
+            "sub_issues_done": sub_done,
+            "is_daily_focus": title_text == DAILY_FOCUS_TITLE,
         })
-    return tickets, dict(OK)
+    return tickets, status
 
 
 def _is_release_not_found(stdout: str, stderr: str) -> bool:
@@ -148,4 +204,8 @@ def load_latest_release(repo: str) -> tuple[dict[str, Any] | None, dict[str, Any
     published_raw = payload.get("published_at")
     published_at = published_raw.strip() if isinstance(published_raw, str) and published_raw.strip() else None
     url = str(payload.get("html_url") or payload.get("url") or "").strip()
-    return {"tag": tag.strip(), "published_at": published_at, "url": url}, dict(OK)
+    return {
+        "tag": str(mask(tag.strip())),
+        "published_at": published_at,
+        "url": str(mask(url)),
+    }, dict(OK)

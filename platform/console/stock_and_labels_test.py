@@ -1,4 +1,4 @@
-"""Tests for Chinese label maps, team labels, stock summaries, conflicts, and performance."""
+"""Tests for Chinese station maps, team labels, stock summaries, conflicts, and performance."""
 from __future__ import annotations
 
 import time
@@ -17,13 +17,13 @@ from console import org as console_org
 
 
 class ConsoleLabelsStockSpeedTest(OrgFixtureTestCase):
-    def test_chinese_label_map_overrides_single_entries_and_keeps_defaults(self) -> None:
+    def test_chinese_station_map_overrides_single_entries_and_keeps_defaults(self) -> None:
         self.write_court({
             **DEFAULT_COURT,
-            "labels": {
+            "stations": {
                 "queued": "狀態：排隊",
-                "in_progress": "狀態：進行中",
-                "qa": "狀態：審查",
+                "work": "狀態：進行中",
+                "check": "狀態：審查",
                 "returned": "狀態：退回",
             },
         })
@@ -92,6 +92,7 @@ class ConsoleLabelsStockSpeedTest(OrgFixtureTestCase):
         stock = org["stock"]
         self.assertEqual(stock["total"], 65)
         self.assertEqual(stock["no_session"], 4)
+        self.assertEqual(stock["live_no_label"], 0)
         self.assertEqual(stock["by_module"], [
             {"module": "alpha", "count": 30},
             {"module": "beta", "count": 20},
@@ -107,16 +108,16 @@ class ConsoleLabelsStockSpeedTest(OrgFixtureTestCase):
         self.assertEqual(len(org_small["stock"]["items"]), 20)
         self.assertIsNone(org_small["stock"]["next"])
 
-    def test_conflicts_uses_first_rule_and_lists_ticket_ids(self) -> None:
+    def test_conflicts_uses_later_station_and_includes_gate_labels(self) -> None:
         self.write_issues([
             make_issue(1, "RIV-801", "C1", "Release and merge", labels=["status:merge", "status:release"]),
             make_issue(2, "RIV-802", "C2", "Review and merge", labels=["status:merge", "status:review"]),
             make_issue(3, "RIV-803", "C3", "Returned and qa", labels=["status:qa", "status:returned"]),
             make_issue(4, "RIV-804", "C4", "In progress and queued", labels=["status:in-progress", "status:queued"]),
-            make_issue(5, "RIV-805", "OK", "Gate passed and queued", labels=["gate:passed", "status:queued"]),
+            make_issue(5, "RIV-805", "C5", "Gate passed and queued", labels=["gate:passed", "status:queued"]),
         ])
         org = self.run_build()
-        self.assertEqual(org["conflicts"], ["RIV-801", "RIV-802", "RIV-803", "RIV-804"])
+        self.assertEqual(org["conflicts"], ["RIV-801", "RIV-802", "RIV-803", "RIV-804", "RIV-805"])
         self.assertEqual((card_by_id(org, "RIV-801")["station"], card_by_id(org, "RIV-801")["state"]), ("release", "waiting-live"))
         self.assertEqual((card_by_id(org, "RIV-802")["station"], card_by_id(org, "RIV-802")["state"]), ("censor", "waiting-acceptance"))
         self.assertEqual((card_by_id(org, "RIV-803")["station"], card_by_id(org, "RIV-803")["state"]), ("qa", "returned"))
