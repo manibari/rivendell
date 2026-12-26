@@ -35,7 +35,7 @@ A person stays. A session belongs to one card and ends with it.
 |---|---|---|
 | One court for each project | Each project has its own people, rules and talk. Nothing is shared: no common drafter, no card that goes to another project. The page shows one project at a time | Owner decision. One shared set is a mess |
 | Hand-off | Only a card (GitHub issue) goes from one step to the next | No step needs the memory of another |
-| Memory of the drafter | One Claude Code session for one subject. The owner starts a new subject with a new session. The history is the session file of Claude Code | It must understand before it writes |
+| Memory of the drafter | One Claude Code session for each ticket, and one for new needs. The history is the session file of Claude Code | It must understand before it writes |
 | Memory of the gate and the dispatcher | None. Each card starts a new session or a program | The card holds all they need |
 | Memory of developer and QA | One session for each card, until the card passes | The writer needs its context when the work returns |
 | Gate and QA | The gate reads the card only. The QA reads the work only | Owner decision |
@@ -84,7 +84,7 @@ Two returns of one card: it keeps `gate:returned` and gets the flag `owner:decid
 | Data | Owner of the write | Place |
 |---|---|---|
 | Ticket, gate result, status | `scripts/tickets.py` | GitHub issue |
-| Talk | Claude Code | Its session file, this Mac only. The console keeps the session ID and the subject |
+| Talk | Claude Code | Its session file, this Mac only. The console computes the session ID from the project and the ticket |
 | Rules of a court: people, gate questions, limits, labels | a person | `.sk/court.json` in the repo of that project |
 | Run of a session | runner, `code-run` | `~/.local/state/sk/runner/`, `~/.local/state/sk/code-runs/` (exist) |
 
@@ -131,23 +131,42 @@ changes), and cards of one subject go to the same team. The team has a model, so
 Owner 2026-12-26: 「不要自己寫一套 claude code, 而是單純的套皮」「相關設定用 .claude 或是什麼方式進行」
 「我在系統上的對話本質上是跟 claude code 對話」.
 
-- The console has no AI code of its own: no prompt loop, no memory, no tools. It starts the `claude` program and shows the stream.
+Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 claude code 是長這樣嗎？」 and then
+「直接把真的 Claude Code 放進網頁」. This replaces the first plan, in which the page drew the events of `claude -p`.
+
+- The console has no AI code of its own: no prompt loop, no memory, no tools. It shows the terminal of the `claude` program.
 - The drafter is one agent file in the repository of the project: `.claude/agents/drafter.md` (role, model, permitted tools).
   A project changes its people with a pull request. The same files work in the terminal: `claude --agent drafter`.
-- One message is one call: `claude -p --agent drafter --verbose --output-format stream-json --include-partial-messages
-  --settings '{"showThinkingSummaries":true}'`, with `--session-id <new id>` for the first message and `--resume <id>` after it.
-  The session ID is the only thing that the console keeps. The owner can continue the same talk in the terminal.
+- One talk is one tmux session with one interactive `claude` process. The page shows it with xterm.js (MIT) through a WebSocket.
+  tmux keeps the process when the page closes. The next page connects to the same talk.
+- There is one drafter for each project, and one talk for each ticket. A new bug or a new need has its own talk, on the page 需求.
+  The talk of a ticket is on the page of its card and has the ticket ID as its name.
+- The session ID comes from the project and the ticket (UUID version 5), so the console finds it again without a list.
+  The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
+- A talk that is not used ends after a time (proposal: 30 minutes, not decided) and starts again with `--resume`.
+  An open talk used 258 to 305 MB of memory. A talk that works, or that waits for an answer to a permission question, does not end.
 - Skills, hooks and CLAUDE.md of the project work as they are.
 - A developer with Codex or Gemini: the same rule, through `sk code exec`.
-- Measured 2026-12-26 with a test file of 5 lines (Claude Code 2.1.358, opus): 「登入很慢」 gave two questions and no ticket
-  (2.6 s). The answer in the same session gave one more question, because the system was not named (6.5 s). The second message
-  read 12,015 tokens from the cache and wrote 586 new ones.
+- Measured 2026-12-26 with `claude -p` and a test file of 5 lines (Claude Code 2.1.358, opus): 「登入很慢」 gave two questions and
+  no ticket (2.6 s). The answer in the same session gave one more question, because the system was not named (6.5 s).
+
+Trial 2026-12-27 on this Mac, with one real ticket (one sample each):
+
+| Check | Result |
+|---|---|
+| Open a card and start the talk | Ready in 0.6 s; 0.1 s when it was already open |
+| A question about the ticket | It read the issue and answered in 6 s |
+| Close the page and open it again | The same talk, with the answer |
+| Width 375, 1024 and 1440 | The text uses the new width; the page does not scroll sideways |
+| No key, another web site, another host name, an unknown project, a ticket ID with other characters | Refused |
+
+Not measured: typing and scrolling on a real phone, Chinese input with an input method, and many talks at the same time.
 
 Where it runs:
 
 | Machine | Needs |
 |---|---|
-| The one that runs the work | Claude Code with a login, `gh` with a login, the repositories, `sk`; Codex CLI for Codex and Gemini |
+| The one that runs the work | Claude Code with a login, `tmux`, `gh` with a login, the repositories, `sk`; Codex CLI for Codex and Gemini |
 | A phone or another computer that only looks and talks | A browser |
 
 `sk doctor` checks the first row and names what is missing. The console does not install or log in to anything.
@@ -156,26 +175,19 @@ Where it runs:
 
 Owner 2026-12-26: 「我的對話要完全跟 claude code 一致，現在很多系統的問題都是對話會卡在 ... 我完全看不到思考的過程跟脈絡，只知道你打了一個錯的答案」.
 
-| On the screen | Event of `claude --output-format stream-json --verbose --include-partial-messages` |
-|---|---|
-| Text, as it is written | `stream_event` with `text_delta` |
-| Thought | `thinking_delta`; needs `--settings '{"showThinkingSummaries":true}'` |
-| Command or file, before it runs | `assistant` with `tool_use` (name, input) |
-| Its result below it, with ⎿ | `user` with `tool_result` |
-| Status line: what it does now, seconds, tokens | The last event, a clock of the page, `system/thinking_tokens` and `usage` |
-| End, error, limit | `result`, `rate_limit_event` |
+- The real program shows the thought, each command, its result, the status line with seconds and tokens, and its own questions.
+  The page adds only a title bar: which person, which ticket, and a button that hides the talk.
+- When Claude Code gets a new version, the page needs no change. The next start of a talk uses the new version.
+- Esc, `/` commands, Shift+Tab and the permission questions work as in a terminal, because it is one.
+- When the connection stops, the page says 「連線斷了，Claude Code 還在跑」 and has a button to connect again.
+- Codex and Gemini: the page shows the output of their run. Their own terminal programs are not in this design.
 
-- Measured 2026-12-26: the first event after 0.1 s, the first text after 1.3 s, each command before its result. Without the
-  setting the thought was empty (0 characters); with it, 495. It is a summary by Claude Code, not each word, and it can be in
-  English.
-- No spinner without words. The clock of the status line moves each second. With no event for 60 s it says 「N 秒沒有動靜」.
-- The owner can stop at any time (button or Esc). The steps before the stop stay. A message during a run waits for the step.
-- After the answer, the steps fold into one line (「讀 3 個檔案，跑 2 個指令 · 9 秒」). A click opens all of them. Nothing is
-  deleted: Claude Code keeps the session file, and a reload of the page reads it again.
-- An unknown event type shows as raw text. It is not dropped. The console tests the version of Claude Code at the start.
-- A result can hold a secret. The server masks it with the same rules as the logs before it sends it to the browser.
-- The same view shows the session of a developer, a QA and a system QA. Codex and Gemini give JSON events too; the page uses the
-  same rows for them.
+What it costs:
+
+- A phone has no Esc, Tab or arrow keys. The page needs a row of buttons for them. Long text is harder to scroll than on a page.
+- The server cannot mask a secret on a terminal, because the text arrives as pieces with control codes. Thus only the owner
+  sees a talk, after a login. A talk never goes to a log, to GitHub or to a page without a login.
+- The page cannot read a decision from the terminal. A decision that a program needs has its own command (see the next section).
 
 ## The drafter understands before it writes
 
@@ -184,8 +196,10 @@ Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講�
 1. It reads the code, the open and closed issues, and the data model first. It does not ask what it can find.
 2. It asks what is not clear, at most two questions at a time. A question of the owner gets an answer and no ticket.
 3. It writes 「我的理解」 and the cards that it plans to open. The owner corrects it in the talk, or agrees.
-4. One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
-   them after the button. Thus the rule does not depend on the model.
+4. The drafter gives its plan to the console with one permitted command, `sk tickets plan`. The command keeps a draft on this Mac
+   and writes nothing to GitHub. The page shows the draft cards next to the terminal, with the button 「對，開票」.
+   One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
+   them after the button. Thus the rule does not depend on the model. `sk tickets plan` does not exist yet (RIV-067).
    One exception: a new need from the system QA. The console opens that issue without the button, because the owner said so.
    The limit of 3 waiting cards does not stop it.
 
@@ -481,8 +495,12 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 ## Safety
 
 - The dashboard is open on the local network. Every route of `/api/console` needs a login (`get_current_user`). `POST` also checks the origin.
-- The gate runs with no tools. The drafter runs with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
-  `gh issue list`, `git log`, `git show`); all others are refused. The console opens the cards after the owner agreed.
+- A person who can type in a talk can control this Mac: Claude Code runs shell commands with `!`, and Shift+Tab changes its mode.
+  Thus the terminal is a stronger right than the other pages. Its WebSocket needs the login of the owner, checks `Origin` and `Host`,
+  accepts only a known project and a ticket ID with letters, digits, `_` and `-`, and gives no secret of the server to the process.
+  A page on plain HTTP in the local network sends the keys without encryption. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
+- The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
+  `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
   The developer works only in the folder of the branch of its team.
 - A ticket by a person who is not a collaborator is never run (RIV-061).
 - The page starts no command with text from the browser as a shell string.
@@ -490,7 +508,8 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 ## Talk to a person
 
 `codex exec resume <session>` continues a Codex session, `sk code exec` does the same for a Gemini session, because it holds the gateway settings, and `claude --resume <id>` a Claude session.
-A message that arrives while a run is in progress waits until the run ends. The panel says so.
+A Claude session opens as a terminal, the same as the talk with the drafter. For Codex and Gemini, a message that arrives while a run is
+in progress waits until the run ends. The panel says so.
 
 ## Tickets and order
 

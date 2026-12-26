@@ -59,3 +59,5 @@ flowchart TD
 - The numbers of the four places on 總覽 add up to 還沒做完.
 - A written ticket never stands before 需求. Not checked: at 審票. Passed and no free team, or stopped: at 開發.
 - On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 需求 it is the one of the drafter.
+- The talk is the real Claude Code in the page. The talk of a ticket opens on the page of its card; a new need opens on 需求.
+  When the page closes, the talk goes on. The same card opens it again.
