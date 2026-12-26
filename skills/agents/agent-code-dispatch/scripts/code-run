@@ -526,6 +526,9 @@ def cmd_exec(args) -> int:
                 "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
                 "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat(),
                 "brief_file": str(Path(args.brief_file).resolve()) if args.brief_file else str(run_dir / "brief.md"),
+                "ticket": ticket or "",
+                "kind": ready_kind,
+                "model": model or "(codex default)",
             }))
             stopped = watch(proc, events, args.idle_min * 60, args.timeout_min * 60)
         attempt_usage, error = read_events(events)
