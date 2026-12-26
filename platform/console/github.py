@@ -16,6 +16,7 @@ DAILY_FOCUS_TITLE = "每日重點"
 GH_TIMEOUT_S = 15
 PAGE_SIZE = 100
 PAGES_AT_A_TIME = 5
+LIST_CHANGED_ERR = "讀取 issues 期間清單有變動，可能有遺漏"
 
 
 def _run_gh(args: list[str], label: str) -> tuple[subprocess.CompletedProcess[str] | None, dict[str, Any]]:
@@ -55,26 +56,33 @@ def _read_issue_page(repo: str, page: int) -> tuple[list[dict[str, Any]] | None,
     return payload, status
 
 
-def _read_issue_pages_once(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+def _read_issue_pages_once(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any], bool, bool]:
     """Read page 1, then the other pages five at a time.
 
     One page that fails makes the whole read fail: a part of the list must not look like all of it.
     """
     first, status = _read_issue_page(repo, 1)
     if first is None:
-        return None, status
-    items, last, page = list(first), len(first) < PAGE_SIZE, 2
+        return None, status, False, False
+    multi_page = len(first) >= PAGE_SIZE
+    items, last, page = list(first), not multi_page, 2
     with ThreadPoolExecutor(max_workers=PAGES_AT_A_TIME) as pool:
         while not last:
             batch = list(pool.map(lambda number: _read_issue_page(repo, number), range(page, page + PAGES_AT_A_TIME)))
             for entries, page_status in batch:
                 if entries is None:
-                    return None, page_status
+                    return None, page_status, multi_page, False
                 items.extend(entries)
                 last = last or len(entries) < PAGE_SIZE
             page += PAGES_AT_A_TIME
-    unique = {item.get("number"): item for item in items}
-    return list(unique.values()), status
+    unique: dict[Any, dict[str, Any]] = {}
+    has_dup = False
+    for item in items:
+        number = item.get("number")
+        if number in unique:
+            has_dup = True
+        unique[number] = item
+    return list(unique.values()), status, multi_page, has_dup
 
 
 def _read_open_issues_count(repo: str) -> tuple[int | None, dict[str, Any]]:
@@ -96,24 +104,27 @@ def _read_open_issues_count(repo: str) -> tuple[int | None, dict[str, Any]]:
 
 
 def _read_issue_pages(repo: str) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
-    items, status = _read_issue_pages_once(repo)
+    items, status, multi_page, first_dup = _read_issue_pages_once(repo)
     if items is None:
         return None, status
-    expected_count, count_status = _read_open_issues_count(repo)
-    if expected_count is None:
-        return items, count_status
-    if len(items) >= expected_count:
-        return items, status
-    retry_items, retry_status = _read_issue_pages_once(repo)
+    if not multi_page:
+        expected_count, count_status = _read_open_issues_count(repo)
+        if expected_count is None:
+            return items, count_status
+        if len(items) >= expected_count:
+            if first_dup:
+                return items, make_err(LIST_CHANGED_ERR)
+            return items, status
+    retry_items, retry_status, _, second_dup = _read_issue_pages_once(repo)
     if retry_items is None:
         return items, retry_status
     first_numbers = {item.get("number") for item in items}
     second_numbers = {item.get("number") for item in retry_items}
-    if first_numbers == second_numbers:
+    if first_numbers == second_numbers and not first_dup and not second_dup:
         return retry_items, dict(OK)
     merged = {item.get("number"): item for item in items}
     merged.update({item.get("number"): item for item in retry_items})
-    return list(merged.values()), make_err("讀取 issues 期間清單有變動，可能有遺漏")
+    return list(merged.values()), make_err(LIST_CHANGED_ERR)
 
 
 def _extract_sub_issues(item: dict[str, Any]) -> tuple[int, int]:
@@ -140,21 +151,25 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             continue
         title_raw = item.get("title")
         title_text = title_raw.strip() if isinstance(title_raw, str) else ""
+        masked_title = str(mask(title_text))
         # An issue with no ticket ID stays in the list as "#12". A dropped issue would look like no work.
-        matched = TICKET_TITLE_RE.fullmatch(title_text)
+        matched = TICKET_TITLE_RE.fullmatch(masked_title)
         labels = sorted({
-            lbl["name"].strip() if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
-            else str(lbl).strip()
+            str(mask(
+                lbl["name"].strip() if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
+                else str(lbl).strip()
+            ))
             for lbl in (item.get("labels") or [])
             if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
             or (isinstance(lbl, str) and lbl.strip())
         })
         sub_total, sub_done = _extract_sub_issues(item)
-        raw_title = matched.group(4).strip() if matched else title_text
+        raw_slug = (matched.group(2) or matched.group(3) or "") if matched else ""
+        raw_title = matched.group(4).strip() if matched else masked_title
         raw_url = str(item.get("html_url") or item.get("url") or "")
         tickets.append({
-            "id": matched.group(1).upper() if matched else f"#{item.get('number')}",
-            "slug": (matched.group(2) or matched.group(3) or "") if matched else "",
+            "id": str(mask(matched.group(1).upper())) if matched else f"#{item.get('number')}",
+            "slug": str(mask(raw_slug)),
             "number": item.get("number"),
             "title": str(mask(raw_title)),
             "zh": str(mask(extract_zh(item.get("body")))),
@@ -163,7 +178,7 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             "url": str(mask(raw_url)),
             "sub_issues_total": sub_total,
             "sub_issues_done": sub_done,
-            "is_daily_focus": title_text == DAILY_FOCUS_TITLE,
+            "is_daily_focus": masked_title == DAILY_FOCUS_TITLE,
         })
     return tickets, status
 

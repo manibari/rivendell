@@ -158,7 +158,7 @@ class ConsoleLabelsStockSpeedTest(OrgFixtureTestCase):
         self.assertLess(elapsed, 2.0, f"build_org took {elapsed:.3f}s")
         self.assertEqual(load_runs_calls, 1)
         gh_lines = gh_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(sum(1 for line in gh_lines if "/issues?" in line and line.endswith("&page=1")), 1)
+        self.assertEqual(sum(1 for line in gh_lines if "/issues?" in line and line.endswith("&page=1")), 2)
         self.assertEqual(len(org["cards"]), 100)
         self.assertEqual(org["stock"]["total"], 900)
         self.assertEqual(len(org["stock"]["items"]), 50)

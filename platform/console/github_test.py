@@ -153,6 +153,83 @@ class LoadIssuesTest(unittest.TestCase):
         self.assertEqual(sorted(t["number"] for t in tickets), [1, 2, 3])
         self.assertEqual(call_index[0], 2)
 
+    def test_masks_raw_title_before_parsing_slug_and_masks_slug_and_labels(self) -> None:
+        tickets, status, _ = self.read([
+            issue(
+                1,
+                "RIV-1 TOKEN: inventedVal111",
+                labels=["token:inventedLbl222", "module:auth-secret=inventedMod333"],
+            ),
+            issue(2, "RIV-2 [secret=inventedSlug444,x] fix title"),
+        ])
+        self.assertTrue(status["ok"])
+        serialized = json.dumps(tickets, ensure_ascii=False)
+        for secret in ("inventedVal111", "inventedLbl222", "inventedMod333", "inventedSlug444"):
+            self.assertNotIn(secret, serialized)
+        self.assertEqual(tickets[0]["id"], "RIV-1")
+        self.assertEqual(tickets[0]["slug"], "TOKEN")
+        self.assertEqual(tickets[0]["title"], "***")
+        self.assertIn("token:***", tickets[0]["labels"])
+        self.assertIn("***", tickets[1]["slug"])
+
+    def test_multipage_reads_twice_and_catches_closed_issue_shift_when_count_agrees(self) -> None:
+        all_issues = [issue(n, f"T-{n} item") for n in range(1, 107)]
+        read_count = [0]
+        pages_seen: list[int] = []
+
+        def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            endpoint = cmd[2]
+            if endpoint == "repos/owner/repo":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"open_issues_count": 105}), "")
+            page = int(endpoint.rsplit("page=", 1)[1])
+            pages_seen.append(page)
+            if page == 1:
+                read_count[0] += 1
+            if read_count[0] == 1:
+                # Issue #1 closes after page 1, so #101 shifts from page 2 to page 1 and is missed; total is still 105.
+                part = all_issues[0:100] if page == 1 else (all_issues[101:106] if page == 2 else [])
+            else:
+                part = all_issues[1:101] if page == 1 else (all_issues[101:106] if page == 2 else [])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(part), "")
+
+        with patch.object(github.subprocess, "run", side_effect=run):
+            tickets, status = github.load_issues("owner/repo")
+        self.assertFalse(status["ok"])
+        self.assertEqual(status["reason"], github.LIST_CHANGED_ERR)
+        self.assertEqual(read_count[0], 2)
+        self.assertEqual(sorted(t["number"] for t in tickets), list(range(1, 107)))
+        self.assertGreaterEqual(pages_seen.count(1), 2)
+
+    def test_multipage_duplicate_number_in_one_read_reports_list_changed(self) -> None:
+        all_issues = [issue(n, f"T-{n} item") for n in range(1, 106)]
+        read_count = [0]
+
+        def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            endpoint = cmd[2]
+            if endpoint == "repos/owner/repo":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"open_issues_count": 105}), "")
+            page = int(endpoint.rsplit("page=", 1)[1])
+            if page == 1:
+                read_count[0] += 1
+            if read_count[0] == 1:
+                part = all_issues[0:100] if page == 1 else (all_issues[99:105] if page == 2 else [])
+            else:
+                part = all_issues[0:100] if page == 1 else (all_issues[100:105] if page == 2 else [])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(part), "")
+
+        with patch.object(github.subprocess, "run", side_effect=run):
+            tickets, status = github.load_issues("owner/repo")
+        self.assertFalse(status["ok"])
+        self.assertEqual(status["reason"], github.LIST_CHANGED_ERR)
+        self.assertEqual(read_count[0], 2)
+        self.assertEqual(sorted(t["number"] for t in tickets), list(range(1, 106)))
+
+    def test_single_page_needs_one_read_only(self) -> None:
+        tickets, status, pages = self.read([issue(n, f"T-{n} item") for n in range(1, 6)])
+        self.assertTrue(status["ok"])
+        self.assertEqual(len(tickets), 5)
+        self.assertEqual(pages, [1])
+
 
 if __name__ == "__main__":
     unittest.main()

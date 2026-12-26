@@ -19,6 +19,7 @@ _PLATFORM_DIR = str(Path(__file__).resolve().parents[3] / "platform")
 if _PLATFORM_DIR not in sys.path:
     sys.path.insert(0, _PLATFORM_DIR)
 from console import STATIONS, build_org  # noqa: E402
+from console.sources import mask  # noqa: E402
 
 
 def _require_owner(request: Request) -> dict[str, Any]:
@@ -60,22 +61,68 @@ def _display_path(path: Path, home: Path) -> str:
     text = str(path)
     home_str = str(home)
     if home_str and text.startswith(home_str):
-        return "~" + text[len(home_str):]
-    return text
+        text = "~" + text[len(home_str):]
+    return str(mask(text))
 
 
 def _display_name(court_path: Path, fallback: str) -> str:
     try:
         raw = json.loads(court_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return fallback
+        return str(mask(fallback))
     if isinstance(raw, dict):
         name = raw.get("project")
         if isinstance(name, str):
             stripped = name.strip()
             if stripped and "/" not in stripped and "\\" not in stripped:
-                return stripped
-    return fallback
+                return str(mask(stripped))
+    return str(mask(fallback))
+
+
+def _load_registered_projects(home: Path) -> dict[str, dict[str, Any]]:
+    registry_path = home / ".claude" / "projects.json"
+    try:
+        raw = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    registered: dict[str, dict[str, Any]] = {}
+    for name, item in raw.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(item, dict):
+            continue
+        project_id = name.strip()
+        if project_id in (".", "..") or "/" in project_id or "\\" in project_id:
+            continue
+        repo_raw = item.get("repo")
+        if not isinstance(repo_raw, str) or not repo_raw.strip():
+            continue
+        try:
+            repo_dir = Path(repo_raw.strip()).expanduser().resolve()
+        except (OSError, ValueError):
+            continue
+        court_path = repo_dir / ".sk" / "court.json"
+        registered[project_id] = {
+            "id": project_id,
+            "name": _display_name(court_path, project_id),
+            "dir": repo_dir,
+        }
+    return registered
+
+
+def _resolve_project(project: str, home: Path) -> dict[str, Any] | None:
+    if not project or project in (".", "..") or "/" in project or "\\" in project:
+        return None
+    discovered, _ = _discover_projects(home)
+    if project in discovered:
+        return discovered[project]
+    registered = _load_registered_projects(home)
+    if project in registered:
+        return registered[project]
+    for entry in registered.values():
+        if entry["dir"].name == project:
+            return {**entry, "id": project}
+    return None
 
 
 def _discover_projects(home: Path) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
@@ -287,8 +334,7 @@ def api_console_overview() -> dict[str, Any]:
 @router.get("/api/console/{project}/org", tags=["Console"])
 def api_console_org(project: str) -> dict[str, Any]:
     home = _home()
-    projects, _ = _discover_projects(home)
-    entry = projects.get(project)
+    entry = _resolve_project(project, home)
     if entry is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND_MESSAGE)
     return _get_project_org(entry, home)
@@ -297,8 +343,7 @@ def api_console_org(project: str) -> dict[str, Any]:
 @router.get("/api/console/{project}/stock", tags=["Console"])
 def api_console_stock(project: str, offset: int = 0, limit: int = STOCK_DEFAULT_LIMIT) -> dict[str, Any]:
     home = _home()
-    projects, _ = _discover_projects(home)
-    entry = projects.get(project)
+    entry = _resolve_project(project, home)
     if entry is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND_MESSAGE)
     cached = _get_project_cached(entry, home)

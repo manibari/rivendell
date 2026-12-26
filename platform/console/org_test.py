@@ -247,6 +247,7 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
                 "ticket": "RIV-112",
                 "session_id": "runner-sess-1",
                 "session_state": "running",
+                "session_pid": os.getpid(),
                 "started_at": (NOW - timedelta(minutes=7)).isoformat(),
             },
         })
@@ -347,7 +348,7 @@ class BuildOrgRulesTest(OrgFixtureTestCase):
             set(org),
             {
                 "project", "repo", "read_at", "version", "sources", "needs_owner",
-                "conflicts", "duplicates", "plans", "daily_focus", "teams", "cards", "stock",
+                "conflicts", "duplicates", "plans", "daily_focus", "daily_focus_extra", "teams", "cards", "stock",
             },
         )
         card_ids = [card["id"] for card in org["cards"]]

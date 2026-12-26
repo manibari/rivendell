@@ -9,6 +9,7 @@ from typing import Any
 
 from .github import load_issues, load_latest_release
 from .sources import (
+    clean_court_text,
     load_code_runs,
     load_court,
     load_runner,
@@ -55,8 +56,8 @@ def build_org(
     now_ts = time.time() if now is None else (now.timestamp() if isinstance(now, datetime) else float(now))
     read_at = datetime.fromtimestamp(now_ts, timezone.utc).isoformat()
 
-    court, court_status = load_court(project_path)
-    project_name = court["project"] if court else project_path.name
+    court, court_status = load_court(project_path, home_str)
+    project_name = court["project"] if court else clean_court_text(project_path.name, home_str)
     repo = court["repo"] if court else ""
     station_map = court["stations"] if court else dict(DEFAULT_STATIONS)
     censors = court["censors"] if court else []
@@ -76,14 +77,40 @@ def build_org(
         for entry in (court["teams"] if court else [])
     ]
 
-    plans: list[dict[str, Any]] = []
-    daily_focus: dict[str, Any] | None = None
-    card_issues: list[dict[str, Any]] = []
+    focus_issues: list[dict[str, Any]] = []
+    non_focus_issues: list[dict[str, Any]] = []
     for issue in issues:
         if issue.get("is_daily_focus"):
-            if daily_focus is None:
-                daily_focus = {"number": issue["number"], "url": issue["url"]}
+            focus_issues.append(issue)
             continue
+        non_focus_issues.append(issue)
+
+    sorted_focus = sorted(
+        focus_issues,
+        key=lambda item: int(item.get("number") or 0),
+        reverse=True,
+    )
+    daily_focus = (
+        {"number": sorted_focus[0]["number"], "url": sorted_focus[0]["url"]}
+        if sorted_focus
+        else None
+    )
+    daily_focus_extra = [
+        {"number": item["number"], "url": item["url"]}
+        for item in sorted_focus[1:]
+    ]
+
+    id_counts = Counter(issue["id"] for issue in non_focus_issues)
+    duplicate_ids = {ticket_id for ticket_id, count in id_counts.items() if count >= 2}
+    duplicates = [
+        {"id": issue["id"], "number": issue["number"]}
+        for issue in non_focus_issues
+        if issue["id"] in duplicate_ids
+    ]
+
+    plans: list[dict[str, Any]] = []
+    card_issues: list[dict[str, Any]] = []
+    for issue in non_focus_issues:
         if int(issue.get("sub_issues_total") or 0) > 0:
             plans.append({
                 "id": issue["id"],
@@ -96,14 +123,6 @@ def build_org(
             })
             continue
         card_issues.append(issue)
-
-    id_counts = Counter(issue["id"] for issue in card_issues)
-    duplicate_ids = {ticket_id for ticket_id, count in id_counts.items() if count >= 2}
-    duplicates = [
-        {"id": issue["id"], "number": issue["number"]}
-        for issue in card_issues
-        if issue["id"] in duplicate_ids
-    ]
 
     person_session_ts: dict[str, float] = {}
     cards: list[dict[str, Any]] = []
@@ -146,7 +165,7 @@ def build_org(
 
     return {
         "project": project_name,
-        "repo": repo,
+        "repo": clean_court_text(repo, home_str),
         "read_at": read_at,
         "version": version,
         "sources": {
@@ -161,6 +180,7 @@ def build_org(
         "duplicates": duplicates,
         "plans": plans,
         "daily_focus": daily_focus,
+        "daily_focus_extra": daily_focus_extra,
         "teams": teams,
         "cards": cards,
         "stock": _build_stock(

@@ -23,7 +23,7 @@ RETRY_EVENTS_RE = re.compile(r"^events\.retry(\d+)\.jsonl$")
 
 
 def make_err(reason: str) -> dict[str, Any]:
-    return {"ok": False, "reason": reason}
+    return {"ok": False, "reason": str(mask(reason))}
 
 
 def parse_iso_timestamp(value: Any) -> float | None:
@@ -49,6 +49,13 @@ def clean_run_text(value: Any, home_str: str) -> str | None:
         return None
     cleaned = str(mask(value.strip()))
     return cleaned.replace(home_str, "~") if home_str and home_str in cleaned else cleaned
+
+
+def clean_court_text(value: str, home_str: str = "") -> str:
+    text = value.strip()
+    if home_str and home_str in text:
+        text = text.replace(home_str, "~")
+    return str(mask(text))
 
 
 def pid_alive(pid: Any) -> bool:
@@ -98,22 +105,26 @@ def extract_module(labels: list[str], body: Any) -> str:
     return UNCLASSIFIED_MODULE
 
 
-def parse_person(entry: Any) -> dict[str, str] | None:
+def parse_person(entry: Any, home_str: str = "") -> dict[str, str] | None:
     if not isinstance(entry, dict):
         return None
     fields = tuple(entry.get(key) for key in ("id", "name", "executor"))
     if not all(isinstance(field, str) and field.strip() for field in fields):
         return None
     person_id, name, executor = fields
-    return {"id": person_id.strip(), "name": name.strip(), "executor": executor.strip().lower()}
+    return {
+        "id": clean_court_text(person_id, home_str),
+        "name": clean_court_text(name, home_str),
+        "executor": clean_court_text(executor, home_str).lower(),
+    }
 
 
-def load_court(project_path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+def load_court(project_path: Path, home_str: str = "") -> tuple[dict[str, Any] | None, dict[str, Any]]:
     court_path = project_path / ".sk" / "court.json"
-    if not court_path.exists():
-        return None, make_err("找不到 .sk/court.json")
     try:
         raw = json.loads(court_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None, make_err("找不到 .sk/court.json")
     except json.JSONDecodeError:
         return None, make_err("court.json 格式錯誤")
     except OSError:
@@ -134,11 +145,16 @@ def load_court(project_path: Path) -> tuple[dict[str, Any] | None, dict[str, Any
         team_id, team_name = entry.get("id"), entry.get("name")
         if not isinstance(team_id, str) or not team_id.strip() or not isinstance(team_name, str) or not team_name.strip():
             return None, make_err("court.json 的 teams 缺少必要欄位")
-        dev = parse_person(entry.get("dev"))
-        qa = parse_person(entry.get("qa"))
+        dev = parse_person(entry.get("dev"), home_str)
+        qa = parse_person(entry.get("qa"), home_str)
         if dev is None or qa is None:
             return None, make_err("court.json 的 teams 缺少有效的 dev 或 qa 設定")
-        valid_teams.append({"id": team_id.strip(), "name": team_name.strip(), "dev": dev, "qa": qa})
+        valid_teams.append({
+            "id": clean_court_text(team_id, home_str),
+            "name": clean_court_text(team_name, home_str),
+            "dev": dev,
+            "qa": qa,
+        })
 
     raw_censors = raw.get("censors")
     valid_censors: list[dict[str, str]] = []
@@ -146,18 +162,21 @@ def load_court(project_path: Path) -> tuple[dict[str, Any] | None, dict[str, Any
         if not isinstance(raw_censors, list):
             return None, make_err("court.json 的 censors 格式錯誤")
         for entry in raw_censors:
-            person = parse_person(entry)
+            person = parse_person(entry, home_str)
             if person is None:
                 return None, make_err("court.json 的 censors 格式錯誤")
             valid_censors.append(person)
 
-    stations_map, stations_err = parse_stations_map(raw)
+    stations_map, stations_err = parse_stations_map(
+        raw,
+        mask_fn=lambda text: clean_court_text(text, home_str),
+    )
     if stations_map is None:
-        return None, make_err(stations_err)
+        return None, make_err(clean_court_text(stations_err, home_str))
 
     project_name = raw.get("project") if isinstance(raw.get("project"), str) and raw.get("project").strip() else project_path.name
     return {
-        "project": project_name.strip(),
+        "project": clean_court_text(project_name, home_str),
         "repo": repo.strip(),
         "teams": valid_teams,
         "censors": valid_censors,
@@ -175,13 +194,13 @@ def _events_sort_key(path: Path) -> tuple[int, int, str]:
     return (mtime_ns, retry_num, path.name)
 
 
-def read_executor_session(folder: Path, home_str: str) -> str | None:
+def read_executor_session(folder: Path, home_str: str) -> tuple[str | None, bool]:
     try:
         candidates = [path for path in folder.glob("events*.jsonl") if path.is_file()]
     except OSError:
-        return None
+        return None, True
     if not candidates:
-        return None
+        return None, False
     newest = max(candidates, key=_events_sort_key)
     try:
         with newest.open("r", encoding="utf-8", errors="replace") as handle:
@@ -196,10 +215,10 @@ def read_executor_session(folder: Path, home_str: str) -> str | None:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(event, dict) and event.get("type") == "thread.started":
-                    return clean_run_text(event.get("thread_id"), home_str)
+                    return clean_run_text(event.get("thread_id"), home_str), False
     except OSError:
-        return None
-    return None
+        return None, True
+    return None, False
 
 
 def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
@@ -256,6 +275,9 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
             continue
         executor_raw = (summary_data.get("executor") if summary_data else None) or run_data.get("executor") or ""
         model = clean_run_text((summary_data.get("model") if summary_data else None) or run_data.get("model"), home_str)
+        session_id, events_unreadable = read_executor_session(folder, home_str)
+        if events_unreadable:
+            unreadable += 1
         runs_by_ticket.setdefault(ticket_raw.strip().upper(), []).append({
             "folder": folder.name,
             "executor": str(executor_raw).strip().lower(),
@@ -263,7 +285,7 @@ def load_code_runs(project_path: Path, home_path: Path, home_str: str) -> tuple[
             "finished": has_summary,
             "started_at": clean_run_text(run_data.get("started_at"), home_str),
             "started_ts": parse_iso_timestamp(run_data.get("started_at")),
-            "session_id": read_executor_session(folder, home_str),
+            "session_id": session_id,
             "started_by": clean_run_text(run_data.get("session_id"), home_str),
             "model": model,
         })
@@ -289,10 +311,16 @@ def load_runner(repo: str, home_path: Path, home_str: str) -> tuple[dict[str, An
     current_repo = str(current.get("repo") or "").strip().lower()
     if not repo or current_repo != repo.strip().lower():
         return None, dict(OK)
+    pid = (
+        current.get("session_pid")
+        if current.get("session_pid") is not None
+        else (current.get("pid") if current.get("pid") is not None else raw.get("pid"))
+    )
     return {
         "repo": current_repo,
         "ticket": str(current.get("ticket") or "").strip().upper(),
         "session_id": clean_run_text(current.get("session_id"), home_str),
         "session_state": clean_run_text(current.get("session_state"), home_str),
         "started_at": clean_run_text(current.get("started_at"), home_str),
+        "live": pid_alive(pid),
     }, dict(OK)

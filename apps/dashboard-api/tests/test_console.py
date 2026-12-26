@@ -213,11 +213,11 @@ class ConsoleApiTest(unittest.TestCase):
             self.assertEqual((len(page3["items"]), page3["items"][0]["id"], page3["next"], page3["read_at"]), (30, "RIV-0101", None, page2["read_at"]))
 
             capped = self.client.get("/api/console/rivendell/stock?offset=0&limit=500", headers=self.owner_headers).json()
-            self.assertEqual((len(capped["items"]), capped["next"], self._issue_call_count()), (100, 100, 1))
+            self.assertEqual((len(capped["items"]), capped["next"], self._issue_call_count()), (100, 100, 2))
 
             clock[0] = 220.0
             refreshed = self.client.get("/api/console/rivendell/stock?offset=0&limit=10", headers=self.owner_headers).json()
-            self.assertEqual(self._issue_call_count(), 2)
+            self.assertEqual(self._issue_call_count(), 4)
             self.assertTrue(refreshed["read_at"])
 
     def test_overview_with_one_failing_project_uses_null_counts_and_stock(self) -> None:
@@ -379,6 +379,21 @@ class ConsoleApiTest(unittest.TestCase):
             with self.assertRaises(console_route.HTTPException) as ctx:
                 handler("../etc")
             self.assertEqual((ctx.exception.status_code, ctx.exception.detail), (404, "找不到這個專案"))
+
+    def test_known_project_missing_or_unreadable_court_returns_200_and_masks_court_name(self) -> None:
+        root = self.home / "Code" / "Personal"
+        miss, lock, sec = root / "known-missing", root / "known-locked", root / "masked-proj" / ".sk"
+        for folder in (miss, lock / ".sk", sec, self.home / ".claude"):
+            folder.mkdir(parents=True, exist_ok=True)
+        (sec / "court.json").write_text(json.dumps(make_court("token=fakeRoute987", "manibari/masked")), encoding="utf-8")
+        (self.home / ".claude" / "projects.json").write_text(json.dumps({"known-missing": {"repo": str(miss)}, "known-locked": {"repo": str(lock)}}), encoding="utf-8")
+        os.chmod(lock / ".sk", 0o000)
+        self.addCleanup(lambda: os.chmod(lock / ".sk", 0o755))
+        for path, reason in (("/api/console/known-missing/org", "找不到 .sk/court.json"), ("/api/console/known-missing/stock", "找不到 .sk/court.json"), ("/api/console/known-locked/org", "無法讀取 .sk/court.json")):
+            self.assertEqual((self.client.get(path, headers=self.owner_headers).status_code, self.client.get(path, headers=self.owner_headers).json()["sources"]["court"]), (200, {"ok": False, "reason": reason}))
+        self.assertEqual(self.client.get("/api/console/unknown/org", headers=self.owner_headers).status_code, 404)
+        for path in ("/api/console/projects", "/api/console/overview"):
+            self.assertNotIn("fakeRoute987", self.client.get(path, headers=self.owner_headers).text)
 
 
 if __name__ == "__main__":

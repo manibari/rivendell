@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import json
+import os
 import unittest
 
 from test_fixtures import NOW, OrgFixtureTestCase, card_by_id, make_issue, stock_by_id, team_by_id
@@ -84,6 +85,7 @@ class OrgEdgeRulesTest(OrgFixtureTestCase):
                 "ticket": "RIV-450",
                 "session_id": "runner-dup",
                 "session_state": "running",
+                "session_pid": os.getpid(),
                 "started_at": (NOW - timedelta(minutes=3)).isoformat(),
             },
         })
@@ -111,6 +113,94 @@ class OrgEdgeRulesTest(OrgFixtureTestCase):
         self.assertIsNone(team_by_id(org, "team-1")["dev"]["session"])
         ok_card = card_by_id(org, "RIV-452")
         self.assertEqual((ok_card["session_id"], ok_card["started_by"]), ("exec-ok", "launcher-ok"))
+
+    def test_duplicate_ticket_ids_count_plans_and_cards_together_and_ignore_daily_focus(self) -> None:
+        self.write_issues([
+            make_issue(
+                60, "RIV-460", "PLAN", "Plan with dup id",
+                sub_issues_summary={"total": 2, "completed": 1},
+            ),
+            make_issue(61, "RIV-460", "CARD", "Card with dup id", labels=["status:in-progress"]),
+            make_issue(62, "", "", "", raw_title="每日重點"),
+            make_issue(63, "", "", "", raw_title="每日重點"),
+            make_issue(64, "RIV-464", "OK", "Unique card", labels=["gate:passed"]),
+        ])
+        self.add_live_run("20261225-115000-codex-460", "RIV-460", "codex", 5)
+        org = self.run_build()
+        self.assertEqual(org["duplicates"], [
+            {"id": "RIV-460", "number": 60},
+            {"id": "RIV-460", "number": 61},
+        ])
+        self.assertEqual(len(org["plans"]), 1)
+        dup_card = stock_by_id(org, "RIV-460")
+        self.assertEqual((dup_card["station"], dup_card["state"]), ("stock", "no-session"))
+
+    def test_multiple_daily_focus_keeps_newest_by_number_and_lists_others_in_extra(self) -> None:
+        self.write_issues([
+            make_issue(11, "", "", "", raw_title="每日重點"),
+            make_issue(25, "", "", "", raw_title="每日重點"),
+            make_issue(18, "", "", "", raw_title="每日重點"),
+            make_issue(30, "RIV-470", "OK", "Normal card", labels=["gate:passed"]),
+        ])
+        org = self.run_build()
+        self.assertEqual(org["daily_focus"], {
+            "number": 25,
+            "url": "https://github.com/manibari/rivendell/issues/25",
+        })
+        self.assertEqual(org["daily_focus_extra"], [
+            {"number": 18, "url": "https://github.com/manibari/rivendell/issues/18"},
+            {"number": 11, "url": "https://github.com/manibari/rivendell/issues/11"},
+        ])
+        self.assertEqual([card["id"] for card in org["cards"]], ["RIV-470"])
+
+    def test_runner_without_session_id_or_dead_pid_does_not_mark_working(self) -> None:
+        self.write_issues([
+            make_issue(70, "RIV-480", "WORK", "In progress", labels=["status:in-progress"]),
+            make_issue(71, "RIV-481", "OPEN", "Unlabeled", labels=[]),
+        ])
+        self.write_runner({
+            "pid": os.getpid(),
+            "current": {
+                "repo": "manibari/rivendell",
+                "ticket": "RIV-480",
+                "session_id": None,
+                "session_state": "starting",
+                "session_pid": os.getpid(),
+                "started_at": (NOW - timedelta(minutes=2)).isoformat(),
+            },
+        })
+        org_no_sess = self.run_build()
+        card_no_sess = stock_by_id(org_no_sess, "RIV-480")
+        self.assertEqual((card_no_sess["station"], card_no_sess["state"]), ("stock", "no-session"))
+
+        self.write_runner({
+            "pid": os.getpid(),
+            "current": {
+                "repo": "manibari/rivendell",
+                "ticket": "RIV-480",
+                "session_id": "runner-dead-1",
+                "session_state": "working",
+                "session_pid": 99999999,
+                "started_at": (NOW - timedelta(minutes=2)).isoformat(),
+            },
+        })
+        org_dead_sess = self.run_build()
+        card_dead_sess = stock_by_id(org_dead_sess, "RIV-480")
+        self.assertEqual((card_dead_sess["station"], card_dead_sess["state"]), ("stock", "no-session"))
+
+        self.write_runner({
+            "pid": 99999999,
+            "current": {
+                "repo": "manibari/rivendell",
+                "ticket": "RIV-481",
+                "session_id": "runner-dead-2",
+                "session_state": "working",
+                "started_at": (NOW - timedelta(minutes=2)).isoformat(),
+            },
+        })
+        org_dead_open = self.run_build()
+        card_dead_open = stock_by_id(org_dead_open, "RIV-481")
+        self.assertEqual((card_dead_open["station"], card_dead_open["state"]), ("stock", "open"))
 
 
 if __name__ == "__main__":

@@ -202,6 +202,65 @@ class ConsoleSourcesTest(OrgFixtureTestCase):
         self.assertIsNone(card_by_id(org, "RIV-303")["session_id"])
         self.assertEqual(card_by_id(org, "RIV-303")["started_by"], "token=***")
 
+    def test_masks_court_text_and_validation_problems(self) -> None:
+        self.write_court({
+            "version": 1,
+            "project": "proj token=fakeProj111",
+            "repo": "manibari/secret=fakeRepo222",
+            "teams": [{
+                "id": "team-token=fakeTid333",
+                "name": "第一州 password=fakeTname444",
+                "dev": {"id": "dev-token=fakeDid555", "name": "Dev secret=fakeDname666", "executor": "codex"},
+                "qa": {"id": "qa-token=fakeQid777", "name": "QA secret=fakeQname888", "executor": "claude"},
+            }],
+            "censors": [{"id": "censor-token=fakeCid999", "name": "Censor secret=fakeCname000", "executor": "gemini"}],
+            "stations": {"work": "work:token=fakeLbl123"},
+        })
+        self.write_issues([
+            make_issue(1, "RIV-320", "MASK", "Masked court", labels=["work:token=fakeLbl123"]),
+            make_issue(2, "RIV-321", "CENS", "Censor card", labels=["status:review"]),
+        ])
+        org = self.run_build({"FAKE_GH_REPO": "manibari/secret=fakeRepo222"})
+        serialized = json.dumps(org, ensure_ascii=False)
+        for secret in (
+            "fakeProj111", "fakeRepo222", "fakeTid333", "fakeTname444",
+            "fakeDid555", "fakeDname666", "fakeQid777", "fakeQname888",
+            "fakeCid999", "fakeCname000", "fakeLbl123",
+        ):
+            self.assertNotIn(secret, serialized)
+        self.assertIn("***", org["project"])
+        self.assertIn("***", org["repo"])
+        self.assertIn("***", card_by_id(org, "RIV-321")["person"])
+
+        for bad_stations, secret in (
+            ({"token=fakeKey555": "x:y"}, "fakeKey555"),
+            ({"work": "dup:secret=fakeDup666", "check": "dup:secret=fakeDup666"}, "fakeDup666"),
+        ):
+            self.write_court({**DEFAULT_COURT, "stations": bad_stations})
+            bad_org = self.run_build()
+            self.assertFalse(bad_org["sources"]["court"]["ok"])
+            self.assertNotIn(secret, bad_org["sources"]["court"]["reason"])
+            self.assertIn("***", bad_org["sources"]["court"]["reason"])
+
+    def test_unreadable_events_file_reports_code_runs_error_without_home_path(self) -> None:
+        self.write_issues([
+            make_issue(17, "RIV-330", "EV", "Unreadable events", labels=["status:in-progress"]),
+        ])
+        self.add_live_run("20261225-115500-codex-330", "RIV-330", "codex", 5)
+        ev_path = self.write_events(
+            "20261225-115500-codex-330",
+            [json.dumps({"type": "thread.started", "thread_id": "hidden-thread"})],
+        )
+        os.chmod(ev_path, 0o000)
+        self.addCleanup(lambda: os.chmod(ev_path, 0o644))
+
+        org = self.run_build()
+        self.assertFalse(org["sources"]["code_runs"]["ok"])
+        self.assertTrue(org["sources"]["code_runs"]["reason"])
+        self.assertNotIn(str(self.home), org["sources"]["code_runs"]["reason"])
+        self.assertNotIn(str(self.home), json.dumps(org, ensure_ascii=False))
+        self.assertIsNone(card_by_id(org, "RIV-330")["session_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

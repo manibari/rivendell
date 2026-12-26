@@ -35,7 +35,10 @@ STATION_KEY_ORDER = (
 )
 
 
-def parse_stations_map(raw_court: dict[str, Any]) -> tuple[dict[str, str] | None, str]:
+def parse_stations_map(
+    raw_court: dict[str, Any],
+    mask_fn: Any = lambda text: text,
+) -> tuple[dict[str, str] | None, str]:
     if "labels" in raw_court:
         return None, "court.json 不支援舊版 labels，請改用 stations"
     merged = dict(DEFAULT_STATIONS)
@@ -45,7 +48,7 @@ def parse_stations_map(raw_court: dict[str, Any]) -> tuple[dict[str, str] | None
             return None, "court.json 的 stations 格式錯誤"
         for key, value in raw_stations.items():
             if key not in DEFAULT_STATIONS:
-                return None, f"court.json 的 stations 包含未知的鍵：{key}"
+                return None, f"court.json 的 stations 包含未知的鍵：{mask_fn(str(key))}"
             if not isinstance(value, str) or not value.strip():
                 return None, f"court.json 的 stations.{key} 必須是非空文字"
             merged[key] = value.strip()
@@ -53,7 +56,7 @@ def parse_stations_map(raw_court: dict[str, Any]) -> tuple[dict[str, str] | None
     seen_labels: dict[str, str] = {}
     for key, label in merged.items():
         if label in seen_labels:
-            return None, f"court.json 的 stations.{key} 與 stations.{seen_labels[label]} 重複使用標籤：{label}"
+            return None, f"court.json 的 stations.{key} 與 stations.{seen_labels[label]} 重複使用標籤：{mask_fn(label)}"
         seen_labels[label] = key
 
     gate_cfg = raw_court.get("gate")
@@ -67,7 +70,7 @@ def parse_stations_map(raw_court: dict[str, Any]) -> tuple[dict[str, str] | None
                     return None, f"court.json 的 gate.{gate_key} 必須是非空文字"
                 if gate_value.strip() != merged[station_key]:
                     return None, f"court.json 的 gate.{gate_key} 與 stations.{station_key} 不一致"
-    return merged, ""
+    return {key: str(mask_fn(label)) for key, label in merged.items()}, ""
 
 
 def find_team_by_dev(teams: list[dict[str, Any]], executor: str) -> dict[str, Any] | None:
@@ -190,7 +193,12 @@ def place_card(
     live_qa_runs = [run for run in qa_runs if run["live"]]
     any_live_runs = [run for run in ticket_runs if run["live"]]
     finished_writer_count = sum(1 for run in writer_runs if run["finished"])
-    runner_matches = bool(runner_current and runner_current["ticket"] == issue["id"])
+    runner_matches = bool(
+        runner_current
+        and runner_current.get("ticket") == issue["id"]
+        and runner_current.get("session_id")
+        and runner_current.get("live")
+    )
 
     station = "stock"
     state = "open"
