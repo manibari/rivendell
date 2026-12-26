@@ -364,11 +364,11 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10 | Waits | card | No (RIV-070) |
 | 四、合併 | 12 合併前測試 | dispatcher | Tests pass with the newest main | 6, first in the queue | branch | `sk pr merge` checks it |
 | | 13 合併 | dispatcher | It is in main | 12 | branch | `sk pr merge` |
-| | 14 整體 QA | system QA | The whole system works | A fault of this merge: it is reverted, then 6. An old fault or a new need is a new ticket at 1 | branch | No |
+| | 14 整體 QA | system QA | The whole system works | A fault of this merge: it is reverted, then 6. An old fault or a new need goes to the drafter | branch | No |
 | 五、上線 | 15 出版本 | dispatcher | It has a version number | Does it again | version | `sk release` |
 | | 16 部署 | dispatcher | The deployment succeeded | The version before | version | No |
 | | 17 上線檢查 | dispatcher | The site answers with the correct version | The version before, then 6 | version | No |
-| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault that this version brought: the version before, then 6. Other faults are new tickets at 1 | card | No |
+| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault that this version brought: the version before, then 6. Other faults go to the drafter | card | No |
 | | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
 - **Gate 7 holds only a card that somebody writes now.** All other work that is ready for a writer waits at gate 6, also the work of a writer that stopped. Owner 2026-12-27:
@@ -410,7 +410,7 @@ no rule below reads it. Thus each repair needs a new review and a new acceptance
 each gate; at gate 9 the newest one of each model.
 A pass of gate 12 is also not current after main or the branch changed: the branch is tested again. A failure of gate 12 stays current until a work commit.
 "Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault that this version brought. It is current until a work
-commit or a newer merge of the ticket. At gates 14 and 18 all other faults and each new need are new tickets at gate 1, and the result of the card is a pass. A severe fault that was there before this version is also a new ticket, with `priority:high`: the version before has it too, so going back does not help.
+commit or a newer merge of the ticket. At gates 14 and 18 all other faults and each new need go to the drafter, and the result of the card is a pass. The drafter works on them at gate 1 as on each need, but without the question to the owner, and writes a new issue at gate 2. From then on the new issue has its own way. A severe fault that was there before this version also goes to the drafter, and its issue gets `priority:high`: the version before has it too, so going back does not help.
 
 N is the newest record of the gates 3, 4 and 5 together: only this one counts in the rules 12 to 15.
 
@@ -418,7 +418,7 @@ The first rule that is true decides.
 
 | Order | Fact | Gate |
 |---|---|---|
-| 1 | Somebody works on it now | The gate of that work: 7 for a writer, 8 for its test run, 9 for a review, 10 for an acceptance, 12 or 13 for the merge program. A run with another purpose does not count |
+| 1 | Somebody works on it now | The gate of that work: 7 for a writer, 8 for its test run, 9 for a review, 10 for an acceptance, and for each other gate the work that the table of the 19 gates names there (for example 12 and 13 the merge program, 14 the system QA, 16 the deployment). A run with a purpose that is not in that table does not count |
 | 2 | Its writer stopped with no result, and no work commit came after that | 6, 寫到一半 |
 | 3 | A current result of gate 8, 9, 10, 12, 14, 17 or 18 is "failed" | 6, 退回重做 |
 | 4 | Open pull request, still a draft | 6, 寫到一半 |

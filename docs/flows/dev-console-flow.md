@@ -55,11 +55,11 @@ flowchart TD
     G11 -->|All cards of the branch passed| G12
     G12 -->|No| G6
     G14 -->|A fault of this merge: revert it| G6
-    G14 -.->|An old fault or a new need: a new ticket| G1
+    G14 -.->|An old fault or a new need: the drafter writes a new ticket| G1
     G14 -->|Yes| G15
     G17 -->|No: the version before| G6
     G18 -->|A severe fault of this version: the version before| G6
-    G18 -.->|Another fault or a new need: a new ticket| G1
+    G18 -.->|Another fault or a new need: the drafter writes a new ticket| G1
 ```
 
 The diagram says where each card goes. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that comes back to
