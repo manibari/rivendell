@@ -356,3 +356,39 @@ def api_console_stock(project: str, offset: int = 0, limit: int = STOCK_DEFAULT_
     page["read_at"] = org_value.get("read_at")
     page["sources"] = org_value.get("sources") or _failed_sources(READ_ERROR_MESSAGE)
     return page
+
+
+def _project_cards(project: str):
+    home = _home()
+    entry = _resolve_project(project, home)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND_MESSAGE)
+    cached = _get_project_cached(entry, home)
+    org = cached["value"]
+    return org, [*org["cards"], *cached["stock_items"]]
+
+
+@router.get("/api/console/{project}/cards", tags=["Console"])
+def api_console_cards(project: str) -> dict[str, Any]:
+    org, cards = _project_cards(project)
+    fields = ("project", "read_at", "sources", "version", "live_version", "main_version",
+              "opened_7d", "done_7d", "closed_7d")
+    result = {field: org.get(field) for field in fields}
+    result["cards"] = []
+    for card in cards:
+        summary = {k: v for k, v in card.items() if k not in ("history", "session_id")}
+        history = card.get("history")
+        summary["last"] = history[-1] if history else None
+        result["cards"].append(summary)
+    return result
+
+
+@router.get("/api/console/{project}/cards/{number}", tags=["Console"])
+def api_console_card(project: str, number: int) -> dict[str, Any]:
+    org, cards = _project_cards(project)
+    for card in cards:
+        if card["number"] == number:
+            return {**card, "sources": org["sources"], "read_at": org["read_at"]}
+    if not _source_ok(org["sources"], "issues"):
+        raise HTTPException(status_code=503, detail="讀不到 GitHub 的票")
+    raise HTTPException(status_code=404, detail="找不到這張票")

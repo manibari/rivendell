@@ -9,8 +9,9 @@ import stat
 import subprocess
 
 from .records import row
-from .sources import OK, make_err, optional_stat
+from .sources import OK, make_err, mask, optional_stat
 
+MAIN_REF = "origin/main"
 TICKET = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b", re.I)
 WORK = re.compile(r"^(?!Merge\b|chore\(release\)|release\b)", re.I)
 VERSION = re.compile(r"^(?:chore\(release\)|release):?.*?(v?\d+\.\d+\.\d+)")
@@ -22,15 +23,36 @@ def git(path, *args):
                           capture_output=True, check=True, text=True, errors="replace").stdout
 
 
+def read_main_version(path, sources):
+    try:
+        if git(path, "ls-tree", "--name-only", MAIN_REF, "--", "VERSION").strip():
+            version = git(path, "show", MAIN_REF + ":VERSION").strip()
+            if version:
+                return mask(version)
+        tags = git(path, "tag", "--merged", MAIN_REF, "--sort=-creatordate")
+        for tag in tags.splitlines():
+            if re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?", tag):
+                return mask(tag)
+    except (OSError, subprocess.SubprocessError):
+        sources["git"] = make_err("無法讀取本機的主分支版本")
+    return None
+
+
 def iso(ts):
     return datetime.fromtimestamp(ts, timezone.utc).isoformat()
 
 
 def history(log, work_shas=None):
     commits = {}
-    for line in log.splitlines():
-        sha, parents, ts, subject = line.split("\x1f", 3)
+    titles = {}
+    # A commit message cannot hold a NUL. A log with no NUL has subjects only.
+    for entry in (log.split("\0")[1:] if "\0" in log else log.splitlines()):
+        header, _, body = entry.partition("\n")
+        sha, parents, ts, subject = header.split("\x1f", 3)
         commits[sha] = (parents.split(), int(ts), subject)
+        if subject.startswith("Merge pull request #"):
+            # The first body line of a merge commit is the title of its pull request.
+            titles[sha] = body.strip().partition("\n")[0]
     head = next(iter(commits))
     main = []
     while head in commits:
@@ -64,7 +86,8 @@ def history(log, work_shas=None):
                 continue
             if work_shas is not None and key not in work_shas:
                 continue
-            for ticket in set(TICKET.findall(title.upper())):
+            # A commit that names no ticket belongs to the tickets of its pull request.
+            for ticket in set(TICKET.findall(title.upper()) or TICKET.findall(titles.get(sha, "").upper())):
                 tickets.add(ticket)
                 latest_work[ticket] = max(latest_work.get(ticket, 0), at)
         if release := VERSION.match(subject):
@@ -104,7 +127,7 @@ def tree_change(path):
     return changed
 
 
-def writers(path, now):
+def writers(path, now, names=None):
     trees = {}
     for line in git(path, "worktree", "list", "--porcelain").splitlines():
         if line.startswith("worktree "):
@@ -112,6 +135,8 @@ def writers(path, now):
         if line.startswith("branch refs/heads/") and (ids := TICKET.findall(line.upper())):
             if len(set(ids)) == 1 and (entry := optional_stat(Path(tree))) and stat.S_ISDIR(entry.st_mode):
                 trees[tree] = ids[0]
+                if names is not None:
+                    names[ids[0]] = line[len("branch refs/heads/"):] if ids[0] not in names else None
     active = {}
     with ThreadPoolExecutor(8) as pool:
         for tree, ts in zip(trees, pool.map(tree_change, trees)):
@@ -153,11 +178,11 @@ def read_git(path, now):
     status = {}
     ignored = set()
     try:
-        log = git(path, "log", "origin/main", "--format=%H%x1f%P%x1f%ct%x1f%s")
-        work = git(path, "log", "origin/main", "--full-history", "--no-merges", "--format=%H",
+        log = git(path, "log", MAIN_REF, "--format=%x00%H%x1f%P%x1f%ct%x1f%s%n%b")
+        work = git(path, "log", MAIN_REF, "--full-history", "--no-merges", "--format=%H",
                    "--", ".", ":(exclude)TODOS.md", ":(exclude)docs/development")
         if "\x1fdocs(qa)" in log:
-            qa = git(path, "log", "origin/main", "--grep=^docs(qa)", *FILE_LOG)
+            qa = git(path, "log", MAIN_REF, "--grep=^docs(qa)", *FILE_LOG)
             file_history(qa, ignored)
         rows, merged, main = history(log, set(work.splitlines()) - ignored)
         status["git"] = dict(OK)
@@ -166,15 +191,16 @@ def read_git(path, now):
         status["git"] = make_err("無法讀取本機的主分支紀錄")
     latest = {}
     try:
-        branches = git(path, "log", "--branches", "--remotes", "--not", "origin/main",
+        branches = git(path, "log", "--branches", "--remotes", "--not", MAIN_REF,
                        *FILE_LOG)
         latest = file_history(branches, ignored)
     except errors:
         status["git"] = make_err("無法完整讀取本機的分支紀錄")
     try:
-        changes = writers(path, now)
+        names = {}
+        changes = writers(path, now, names)
         status["worktrees"] = dict(OK)
     except errors:
-        changes = {}
+        changes = names = {}
         status["worktrees"] = make_err("無法讀取工作目錄的變更")
-    return (rows, merged, main, changes, ignored, latest), status
+    return (rows, merged, main, changes, ignored, latest, names), status

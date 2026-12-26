@@ -419,5 +419,26 @@ class ConsoleApiTest(unittest.TestCase):
         self.assertEqual(res.json()["sources"]["court"], {"ok": False, "reason": "court.json 格式錯誤"})
 
 
+    def test_cards_use_owner_and_share_cache(self):
+        path = "/api/console/rivendell/cards"
+        for url in (path, path + "/66"):
+            self.assertEqual(self.client.get(url).status_code, 401)
+            self.assertEqual(self.client.get(url, headers=self.viewer_headers).status_code, 403)
+        board = self.client.get(path, headers=self.owner_headers).json()
+        self.assertEqual({c["number"] for c in board["cards"]}, {64, 65, 66, 67})
+        for card in board["cards"]:
+            self.assertNotIn("history", card)
+            self.assertIn("gate", card)
+            self.assertIn("pr", card)
+            self.assertIn("branch", card)
+        detail = self.client.get(path + "/66", headers=self.owner_headers).json()
+        self.assertEqual(detail["read_at"], board["read_at"])
+        self.assertIn("history", detail)
+        self.assertIsNone(board["done_7d"])
+        self.assertFalse(board["sources"]["weekly"]["ok"])
+        self.assertEqual(self.client.get(path + "/900", headers=self.owner_headers).status_code, 404)
+        self.assertEqual(self.client.get("/api/console/unknown/cards", headers=self.owner_headers).status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

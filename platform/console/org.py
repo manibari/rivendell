@@ -10,7 +10,7 @@ from typing import Any
 
 from .card_facts import build_facts, load_court
 from .cards_source import read_cards
-from .git_facts import read_git
+from .git_facts import read_git, read_main_version
 from .github import load_issues, load_latest_release
 from .sources import (
     clean_court_text,
@@ -20,6 +20,7 @@ from .sources import (
     optional_stat,
     minutes_since,
 )
+from .weekly import weekly
 from .stations import DEFAULT_STATIONS, place_card
 
 STOCK_PAGE_SIZE = 50
@@ -78,8 +79,10 @@ def build_org(
         include_gates = checkout or bool(court and (
             court["record_forms"] or court["hold_label"] or court["records"] != [15, 18]))
     extra_sources = {}
-    with ThreadPoolExecutor(2) as pool:
+    stats = {}
+    with ThreadPoolExecutor(3) as pool:
         if include_gates and court:
+            summary = pool.submit(weekly, repo, now_ts)
             graph = pool.submit(read_cards, repo, court["record_forms"])
             git = pool.submit(read_git, project_path, now_ts)
         issues, issues_status = load_issues(repo)
@@ -88,8 +91,11 @@ def build_org(
         runner_current, runner_status = load_runner(repo, home_path, home_str)
 
         if include_gates and court:
+            stats, summary_sources = summary.result()
+            extra_sources.update(summary_sources)
             snapshot, extra_sources["cards"] = graph.result()
             local, git_sources = git.result()
+            stats["main_version"] = read_main_version(project_path, git_sources)
             extra_sources.update(git_sources)
             if snapshot and set(snapshot[0]) != {i["number"] for i in issues}:
                 snapshot = None
@@ -211,6 +217,7 @@ def build_org(
         "repo": clean_court_text(repo, home_str),
         "read_at": read_at,
         "version": version,
+        **stats,
         "sources": {
             "court": court_status,
             "issues": issues_status,

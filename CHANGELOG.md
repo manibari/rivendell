@@ -50,6 +50,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.26.0 — 主控台正式頁面：總覽、五個部分的 19 關、每張票自己的一頁 — 2026-12-27
+
+- RIV-065 CONSOLE-PAGES: the pages show each card at its gate, with its state, record and time (a76cda2)
+
 ## 0.25.1 — 排程只做審過的票，關不掉的 session 會停下來，退回的票可以再出版本 — 2026-12-27
 
 - RIV-061 TICKET-RUNNER: a runner opens one background session for each ticket, closes it when the ticket is done, and takes the next ticket (ba8c1e9)
