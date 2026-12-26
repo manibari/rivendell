@@ -377,7 +377,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
   changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). When the run record says that the run
   ended, only a change after that end counts as the second proof. A session that is known to be stopped is thus never a writer. A run that only reads, for example a scout, is not a writer.
 - The column "Not passed" says where a card goes. A card that comes back to gate 6 stands first there. At the first return the dispatcher gives it to the
-  same team, and the session continues; at the second return a team with another model gets it, with a new session. The card shows 退回重做 and its round.
+  same team, and the session continues; at the second return a team with another model gets it, with a new session. The card shows 退回重做 and its round. A card whose writer only stopped shows 寫到一半; that is no return.
 - Gate 4 leaves a record that says if the card has a screen. With a screen, gate 4 passes when the drawing is on the issue. Without one, the card goes to 6.
 - After two returns the card leaves its branch (see "Card, branch, main, version").
 - Today a version is made at the merge, so gate 15 comes right after 13 in time. The console shows a card with a version at the gate
@@ -553,7 +553,8 @@ Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合�
   | Written, no result of gate 3 | 3 審票 | 還沒審過 |
   | "In progress", but no session and no record | 3 審票 | 標「進行中」，但找不到程式，重新審票 |
   | Ready, no team is free | 6 派工 | 等派工 |
-  | Came back to gate 6, nobody writes it | 6 派工 | 退回重做, with the reason |
+  | A result "failed" put it back | 6 派工 | 退回重做, with the reason |
+  | Its writer stopped, or its work is not ready for review | 6 派工 | 寫到一半 |
 
   A ticket from before gate 3 has no pass, so it stands there. The program does not guess a pass.
 - The gate takes a ticket from the stock only when a reviewer is free, and the dispatcher gives a card out only when a team has a free place. New stock does not make the flow longer.
