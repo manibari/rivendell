@@ -16,7 +16,7 @@ The records on GitHub say at which gate a card is.
 ```mermaid
 flowchart TD
     subgraph P1[一、需求]
-        G1[1 釐清需求<br/>drafter] -->|the owner agrees| G2[2 開票<br/>drafter]
+        G1[1 釐清需求<br/>drafter] -->|the owner agrees,<br/>or it comes from the system QA| G2[2 開票<br/>drafter]
         G2 --> G3{3 審票<br/>gate}
         G3 -->|No| G2
     end
