@@ -411,7 +411,7 @@ The console computes the gate from GitHub and the run records. It never guesses 
 A result of gate 8, 9, 10 or 12 is **current** when no work commit of the ticket came after it. A work commit names the ticket and changes the
 work; a merge of main into the branch, a release commit, and a commit that
 changes only the ticket list or the delivery list (`TODOS.md`, `docs/development/`) are not work commits. Such a commit in main also does not put the ticket "in main".
-A commit that is only on a branch, with no open pull request of the ticket, counts as work only when it is not of the type `docs` and is newer than the last merge of the ticket.
+A commit that is only on a branch, with no open pull request of the ticket, counts as work only when its title does not start with `docs(qa)` (evidence of the QA) and it is newer than the last merge of the ticket.
 (On 2026-12-27 ChimesERP had 3,376 commits with evidence of the QA on one branch, and old branches of work that never came to main. Without this limit 139 cards stood at a wrong gate.) For a ticket with no merge, the rules 14 to 21 decide. A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
@@ -472,7 +472,8 @@ Owner 2026-12-27: 「我要在票上加一個時間功能」, 「現在先這樣
 - The time of a step is the time from the record before it to its own record. The first step starts when the issue was created. Work and waiting are together; the records cannot
   separate them. The page says so.
 - The list of the 19 gates shows the month, day, hour and minute when each gate was passed (owner 2026-12-27: 「幾月幾號幾點完成」).
-- The steps go by the time of the records, not by the number of the gate: today the version comes before the system QA, and each minute counts one time only.
+- The steps go by the time of the records, not by the number of the gate; each minute counts one time only. The version record (15) is not a step in the
+  three times: today the program makes it minutes after the merge, before the gates 14 and 16 to 18. It shows in the list of the gates with its own time.
 - A gate with no record adds its time to the next gate that has one. For the same reason 在這一關 can start too early when the gate before left no record; it is never too short.
 - With no record at all, 開票到現在 still shows, and the other two say 沒有紀錄. They do not show 0.
 - A card on a page shows 在這一關. The page of a card shows the three times and the record with the hour and the minute.
