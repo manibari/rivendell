@@ -10,10 +10,11 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ticket_runner_config import render_prompt
-from ticket_runner_core import accumulate_awake_seconds
+from ticket_runner_core import TicketRunner, accumulate_awake_seconds
 from ticket_runner_test_helpers import (
     ERP,
     RIV,
@@ -26,15 +27,85 @@ from ticket_runner_test_helpers import (
 
 
 class TicketRunnerTests(TicketRunnerTestBase):
+    def test_failed_stop_blocks_next_ticket_and_preserves_result(self) -> None:
+        self.write_gh_state(issues={RIV: [
+            riv_issue(n, labels=["runner:fix", "gate:passed"]) for n in (81, 82)
+        ]})
+        self.write_claude_state(plans_by_name={
+            f"runner RIV-{n:03d}": [{"state": "done", "alive": True,
+                                    "gh_action": {"repo": RIV, "issue": n, "close": True}}]
+            for n in (81, 82)
+        })
+        self.fake_claude.rename(self.bin_dir / "fake-session")
+        write_executable(self.fake_claude, """#!/bin/sh
+if [ "$1" = stop ]; then
+    echo "$2" >> "$0.attempts"
+    exit 1
+fi
+exec "$(dirname "$0")/fake-session" "$@"
+""")
+        proc = self.run_cli("start", "--max", "2")
+        self.assertNotEqual(proc.returncode, 0)
+        started = self.read_claude_state()["started"]
+        self.assertEqual(len(started), 1)
+        sid = started[0]["id"]
+        self.assertEqual((self.bin_dir / "claude.attempts").read_text().splitlines(), [sid] * 3)
+        state = self.read_runner_state()
+        self.assertEqual(state["stop_reason"], "session_stop_failed")
+        self.assertEqual(state["unclosed_session_id"], sid)
+        self.assertIn(sid, proc.stderr)
+        self.assertIn("停止", proc.stderr)
+        self.assertEqual([row["result"] for row in self.read_history()], ["finished"])
+
+    def test_stop_error_with_missing_session_or_successful_retry(self) -> None:
+        runner = TicketRunner(state_dir=self.state_dir, profiles={}, target_repos=[],
+                              max_tickets=1, poll_seconds=0)
+        runner.owned_sessions.add("abc")
+        for listed, attempts in (([], 1), ([{"id": "abc"}], 2)):
+            with self.subTest(listed=listed), \
+                 patch("ticket_runner_core.stop_claude_session", side_effect=[False, True]) as stop, \
+                 patch("ticket_runner_core.list_claude_agents", return_value=listed):
+                self.assertTrue(runner.close_session("abc"))
+                self.assertEqual(stop.call_count, attempts)
+
+    def test_custom_gate_labels_and_return_precedence(self) -> None:
+        court = self.repo_dir / ".sk" / "court.json"
+        court.parent.mkdir(exist_ok=True)
+        court.write_text(json.dumps({"gate": {"passed_label": "approved", "returned_label": "revise"}}))
+        self.write_gh_state(issues={RIV: [
+            riv_issue(81, labels=["runner:fix", "gate:passed"]),
+            riv_issue(82, labels=["runner:fix", "approved", "revise"]),
+            riv_issue(83, labels=["runner:fix", "approved"]),
+        ]})
+        proc = self.run_cli("queue", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([row["issue"] for row in json.loads(proc.stdout)["queue"]], [83])
+        self.assertRegex(proc.stderr, "RIV-081.*approved")
+        self.assertRegex(proc.stderr, "RIV-082.*revise")
+
+    def test_returned_before_launch(self) -> None:
+        runner = TicketRunner(state_dir=self.state_dir, profiles={}, target_repos=[],
+                              max_tickets=1, poll_seconds=0)
+        profile = {"path": self.repo_dir, "review_label": "status:review",
+                   "model": "opus", "autocompact": "200k"}
+        issue = riv_issue(87, labels=["runner:fix", "gate:passed", "gate:returned"])
+        candidate = dict(repo=RIV, ticket="RIV-087", number=87, title=issue["title"], kind="fix")
+        with patch("ticket_runner_core.list_claude_agents", return_value=[]), \
+             patch("ticket_runner_core.fetch_issue", return_value=issue), \
+             patch("ticket_runner_core.start_claude_session", return_value=("abc", "fake")) as start:
+            runner.start_session_with_intent(candidate, profile)
+            start.assert_not_called()
+        self.assertIsNone(runner.state["current"])
+
     def test_queue_order_opt_in_hold_and_review_skip(self) -> None:
         issues = [
             riv_issue(10, labels=["module:runner"]),
-            riv_issue(11, labels=["runner:feature"]),
-            riv_issue(12, labels=["runner:fix", "runner:hold"]),
-            riv_issue(13, labels=["runner:fix", "status:review"]),
-            riv_issue(14, labels=["runner:fix"]),
-            riv_issue(8, labels=["runner:fix"]),
-            riv_issue(7, labels=["runner:feature"]),
+            riv_issue(11, labels=["runner:feature", "gate:passed"]),
+            riv_issue(12, labels=["runner:fix", "runner:hold", "gate:passed"]),
+            riv_issue(13, labels=["runner:fix", "status:review", "gate:passed"]),
+            riv_issue(14, labels=["runner:fix", "gate:passed"]),
+            riv_issue(8, labels=["runner:fix", "gate:passed"]),
+            riv_issue(7, labels=["runner:feature", "gate:passed"]),
         ]
         self.write_gh_state(issues={RIV: issues})
 
@@ -56,8 +127,8 @@ class TicketRunnerTests(TicketRunnerTestBase):
         waiting_issues = [riv_issue(100 + idx, labels=["status:review"]) for idx in range(16)]
         issues = [
             *waiting_issues,
-            riv_issue(20, labels=["runner:feature"]),
-            riv_issue(21, labels=["runner:fix"]),
+            riv_issue(20, labels=["runner:feature", "gate:passed"]),
+            riv_issue(21, labels=["runner:fix", "gate:passed"]),
         ]
         self.write_gh_state(issues={RIV: issues})
         self.write_claude_state(
@@ -75,7 +146,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.write_config(riv_enabled=True, erp_enabled=True)
         gh_state = self.read_gh_state()
         gh_state["issues"][ERP] = [
-            erp_issue(5, labels=["runner:fix"], body="missing flow and criteria", issue_type="Bug")
+            erp_issue(5, labels=["runner:fix", "gate:passed"], body="missing flow and criteria", issue_type="Bug")
         ]
         (self.bin_dir / "gh_state.json").write_text(
             json.dumps(gh_state, ensure_ascii=False), encoding="utf-8"
@@ -96,8 +167,8 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.write_gh_state(
             issues={
                 RIV: [
-                    riv_issue(30, labels=["runner:fix"]),
-                    riv_issue(31, labels=["runner:feature"]),
+                    riv_issue(30, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(31, labels=["runner:feature", "gate:passed"]),
                 ]
             }
         )
@@ -146,7 +217,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
 
     def test_result_unfinished_creates_hold_label_comments_and_notifies(self) -> None:
         self.write_gh_state(
-            issues={RIV: [riv_issue(40, labels=["runner:fix"])]},
+            issues={RIV: [riv_issue(40, labels=["runner:fix", "gate:passed"])]},
             labels={RIV: ["status:review"]},
         )
         self.write_claude_state(
@@ -187,7 +258,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
 
     def test_result_blocked_stops_and_notifies(self) -> None:
         self.write_config(blocked_minutes=0.001, max_minutes=10)
-        self.write_gh_state(issues={RIV: [riv_issue(41, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(41, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             plans_by_name={
                 "runner RIV-041": [{"state": "blocked", "alive": True}],
@@ -211,7 +282,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
 
     def test_result_timeout_stops_and_notifies(self) -> None:
         self.write_config(max_minutes=0.001, blocked_minutes=10)
-        self.write_gh_state(issues={RIV: [riv_issue(42, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(42, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             plans_by_name={
                 "runner RIV-042": [{"state": "working", "alive": True}],
@@ -234,7 +305,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.assertEqual(len(self.read_telegram_log()), 1)
 
     def test_result_lost_missing_and_dead_process(self) -> None:
-        self.write_gh_state(issues={RIV: [riv_issue(43, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(43, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             plans_by_name={
                 "runner RIV-043": [{"missing": True}],
@@ -249,7 +320,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.assertEqual(self.read_history()[-1]["result"], "lost")
         self.assertEqual(len(self.read_telegram_log()), 1)
 
-        self.write_gh_state(issues={RIV: [riv_issue(44, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(44, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             plans_by_name={
                 "runner RIV-044": [{"state": "working", "alive": False}],
@@ -268,9 +339,9 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.write_gh_state(
             issues={
                 RIV: [
-                    riv_issue(50, labels=["runner:fix"]),
-                    riv_issue(51, labels=["runner:fix"]),
-                    riv_issue(52, labels=["runner:fix"]),
+                    riv_issue(50, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(51, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(52, labels=["runner:fix", "gate:passed"]),
                 ]
             }
         )
@@ -292,9 +363,9 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.write_gh_state(
             issues={
                 RIV: [
-                    riv_issue(70, labels=["runner:fix"]),
-                    riv_issue(71, labels=["runner:fix"]),
-                    riv_issue(72, labels=["runner:fix"]),
+                    riv_issue(70, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(71, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(72, labels=["runner:fix", "gate:passed"]),
                 ]
             }
         )
@@ -331,7 +402,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.assertEqual(self.read_runner_state()["stop_reason"], "max_reached")
 
     def test_dry_run_starts_nothing_and_writes_nothing(self) -> None:
-        self.write_gh_state(issues={RIV: [riv_issue(80, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(80, labels=["runner:fix", "gate:passed"])]})
         self.assertFalse(self.state_dir.exists())
 
         proc = self.run_cli("start", "--dry-run", "--max", "2")
@@ -352,7 +423,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
 
     def test_working_long_time_under_limit_is_not_stopped(self) -> None:
         self.write_config(max_minutes=60, blocked_minutes=10)
-        self.write_gh_state(issues={RIV: [riv_issue(85, labels=["runner:feature"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(85, labels=["runner:feature", "gate:passed"])]})
         working_steps = [{"state": "working", "alive": True} for _ in range(5)]
         working_steps.append(
             {
@@ -370,7 +441,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.assertEqual(self.read_history()[0]["result"], "finished")
 
     def test_three_read_failures_keeps_session_alive_and_exits_2(self) -> None:
-        self.write_gh_state(issues={RIV: [riv_issue(88, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(88, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(fail_agents=3, fail_agents_after_start=True)
 
         proc = self.run_cli("start", "--max", "1", poll="0.005")
@@ -393,7 +464,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
             "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
             "echo '/dev/disk3s5 1000 950 50 95% /System/Volumes/Data'\n",
         )
-        self.write_gh_state(issues={RIV: [riv_issue(89, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(89, labels=["runner:fix", "gate:passed"])]})
 
         proc = self.run_cli("start", "--max", "1")
         self.assertEqual(proc.returncode, 1)
@@ -402,7 +473,7 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.assertEqual(self.read_runner_state()["stop_reason"], "disk_full")
 
     def test_sigterm_keeps_session_alive_and_prints_attach(self) -> None:
-        self.write_gh_state(issues={RIV: [riv_issue(90, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(90, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             plans_by_name={"runner RIV-090": [{"state": "working", "alive": True}]}
         )
@@ -445,8 +516,8 @@ class TicketRunnerTests(TicketRunnerTestBase):
         self.write_gh_state(
             issues={
                 RIV: [
-                    riv_issue(91, labels=["runner:fix"]),
-                    riv_issue(92, labels=["runner:fix"]),
+                    riv_issue(91, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(92, labels=["runner:fix", "gate:passed"]),
                 ]
             }
         )
@@ -506,12 +577,12 @@ class TicketRunnerTests(TicketRunnerTestBase):
 
     def test_untrusted_and_missing_author_association_skipped_with_valid_json(self) -> None:
         issues = [
-            riv_issue(101, labels=["runner:fix"], author_association="NONE"),
-            riv_issue(102, labels=["runner:fix"], author_association=None),
+            riv_issue(101, labels=["runner:fix", "gate:passed"], author_association="NONE"),
+            riv_issue(102, labels=["runner:fix", "gate:passed"], author_association=None),
             riv_issue(103, labels=["module:runner"], author_association="NONE"),
-            riv_issue(104, labels=["runner:fix"], author_association="OWNER"),
-            riv_issue(105, labels=["runner:fix"], author_association="MEMBER"),
-            riv_issue(106, labels=["runner:feature"], author_association="COLLABORATOR"),
+            riv_issue(104, labels=["runner:fix", "gate:passed"], author_association="OWNER"),
+            riv_issue(105, labels=["runner:fix", "gate:passed"], author_association="MEMBER"),
+            riv_issue(106, labels=["runner:feature", "gate:passed"], author_association="COLLABORATOR"),
         ]
         self.write_gh_state(issues={RIV: issues})
 

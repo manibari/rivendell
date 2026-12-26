@@ -17,6 +17,7 @@ from .sources import (
     load_code_runs,
     make_err,
     load_runner,
+    optional_stat,
     minutes_since,
 )
 from .stations import DEFAULT_STATIONS, place_card
@@ -69,7 +70,12 @@ def build_org(
 
     # Keep the legacy station view for callers with no local checkout.
     if include_gates is None:
-        include_gates = (project_path / ".git").exists() or bool(court and (
+        try:
+            checkout = optional_stat(project_path / ".git") is not None
+        except OSError:
+            # Let read_git report the source error.
+            checkout = True
+        include_gates = checkout or bool(court and (
             court["record_forms"] or court["hold_label"] or court["records"] != [15, 18]))
     extra_sources = {}
     with ThreadPoolExecutor(2) as pool:

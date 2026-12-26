@@ -49,6 +49,14 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.25.1 — 排程只做審過的票，關不掉的 session 會停下來，退回的票可以再出版本 — 2026-12-27
+
+- RIV-061 TICKET-RUNNER: a runner opens one background session for each ticket, closes it when the ticket is done, and takes the next ticket (ba8c1e9)
+- RIV-064 CONSOLE-ORG-API: a read-only API returns the offices, the people and their tickets of one project (e5ccf56)
+- RIV-066 TICKET-GATE: the gate reads each new ticket before work starts and returns an unreasonable one with the reason (4a2f170)
+- RIV-085 RELEASE-AGAIN: a ticket that acceptance returned can get a new version (15f19af)
+
 ## 0.25.0 — 主控台算得出每張票在第幾關、什麼狀態、花多久 — 2026-12-27
 
 - RIV-084 GATES-API: each card has its gate, state, record and time (26661c9)

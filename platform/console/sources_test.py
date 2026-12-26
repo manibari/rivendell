@@ -9,6 +9,37 @@ from test_fixtures import DEFAULT_COURT, OrgFixtureTestCase, card_by_id, make_is
 
 
 class ConsoleSourcesTest(OrgFixtureTestCase):
+    def test_absent_and_invalid_source_links(self) -> None:
+        self.runs_dir.rmdir()
+        state = self.runner_dir / "state.json"
+        for target in (None, "missing"):
+            for path in (self.runs_dir, state):
+                path.symlink_to(target or path.name)
+            sources = self.run_build()["sources"]
+            for key in ("code_runs", "runner"):
+                with self.subTest(key=key, target=target):
+                    self.assertFalse(sources[key]["ok"])
+                    self.assertTrue(sources[key]["reason"])
+                    self.assertNotIn(str(self.home), sources[key]["reason"])
+            self.runs_dir.unlink()
+            state.unlink()
+        sources = self.run_build()["sources"]
+        for key in ("code_runs", "runner"):
+            self.assertTrue(sources[key]["ok"])
+
+    def test_invalid_links_inside_run(self) -> None:
+        self.add_live_run("sample", "RIV-085", "codex", 5)
+        for name in ("events.jsonl", "summary.json", "run.json"):
+            path = self.runs_dir / "sample" / name
+            if name == "run.json":
+                path.unlink()
+            path.symlink_to(name)
+            with self.subTest(name=name):
+                status = self.run_build()["sources"]["code_runs"]
+                self.assertFalse(status["ok"])
+                self.assertNotIn(str(self.home), status["reason"])
+            path.unlink()
+
     def test_ignores_runs_outside_project_and_marks_unreadable_json(self) -> None:
         other_project = self.home / "Code" / "Personal" / "other-project"
         other_project.mkdir(parents=True)

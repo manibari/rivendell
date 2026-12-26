@@ -117,7 +117,8 @@ def create(row):
     return write_issue(title=heading(row), body=body(row), labels=labels_for(row))
 
 
-def set_status(row, status):
+def set_status(row, status, **fields):
+    """Change the status label. Other fields go in the same write."""
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
     labels = [label for label in row["labels"] if label not in ("status:in-progress", "status:review")]
@@ -125,25 +126,36 @@ def set_status(row, status):
         label = "status:" + status
         ensure_labels([label])
         labels.append(label)
-    write_issue(f"/{row['number']}", labels=labels)
+    write_issue(f"/{row['number']}", labels=labels, **fields)
+
+
+def releasable(row):
+    """True for a first release, or for a ticket that acceptance returned to work."""
+    return row["version"] == "-" or row["status"] == "in-progress"
+
+
+def older(version, than):
+    """True when version is a lower MAJOR.MINOR.PATCH number."""
+    return [int(part) for part in version.split(".")] < [int(part) for part in than.split(".")]
 
 
 def released(row, version, commit):
     """Record a release on the issue. Checks come before the first write."""
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
-    if row["version"] not in ("-", version):
+    if row["version"] != version and not releasable(row):
         raise ValueError(f"{row['id']} already has version {row['version']}")
     if row["version"] == version and row["status"] == "review":
         return  # a second run after a partial failure: nothing to add
+    if row["version"] != "-" and not older(row["version"], version):
+        raise ValueError(f"{row['id']} already has version {row['version']}: a returned ticket needs a newer one")
     path = f"/{row['number']}"
-    # The comment comes first, then the version, then the label. A ticket that has this
-    # version and status:review thus has its comment, also when it was in review before
-    # the release. A run that failed after the comment posts a second comment on the
-    # next run; that duplicate is accepted.
+    # The comment comes first. The version and the label go in one write, so a ticket
+    # that is in-progress with this version is always one that acceptance returned.
+    # A run that failed after the comment posts a second comment on the next run;
+    # that duplicate is accepted.
     write_issue(path + "/comments", body=f"released in {version} ({commit})")
-    write_issue(path, body=body(dict(row, version=version)))
-    set_status(row, "review")
+    set_status(row, "review", body=body(dict(row, version=version)))
 
 
 def snapshot_line(row):
@@ -176,7 +188,10 @@ def export(rows=None):
 def sync_accepted(rows):
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("Duplicate ticket ID")
+    # A ticket that acceptance returned has several deliveries. Its acceptance is for the
+    # version on the ticket, not for the version that failed.
     completed = {r["id"]: r["closedAt"] for r in rows if r["status"] == "done"}
+    versions = {r["id"]: r["version"] for r in rows if r["version"] != "-"}
     count = 0
 
     def verify(match):
@@ -184,7 +199,9 @@ def sync_accepted(rows):
         delivery = json.loads(match[1])
         ids = delivery.get("work_ids")
         if (delivery.get("verified_on", False) is not None or not ids
-                or not all(completed.get(key) for key in ids)):
+                or not all(completed.get(key) for key in ids)
+                or any(versions.get(key, delivery["version"]) != delivery["version"]
+                       for key in ids if delivery.get("version"))):
             return match[0]
         latest = max(datetime.fromisoformat(completed[key].replace("Z", "+00:00")) for key in ids)
         count += 1
@@ -316,7 +333,11 @@ def run(args):
     elif args.command == "accept":
         accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
-        set_status(lookup(rows, args.ticket), args.status)
+        row = lookup(rows, args.ticket)
+        if row["version"] != "-" and args.status != row["status"]:
+            raise ValueError("有版本的票，狀態只由驗收和出版本改變 / "
+                             f"{row['id']} has version {row['version']}: only acceptance and a release change its status")
+        set_status(row, args.status)
     elif args.command == "mark-released":
         released(lookup(rows, args.ticket), args.version, args.commit)
         export()

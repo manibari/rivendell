@@ -13,6 +13,7 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+from ticket_gate_io import gate_labels
 from ticket_runner_io import (
     DEFAULT_CONFIG,
     DEFAULT_POLL_SECONDS,
@@ -192,12 +193,45 @@ def extract_ticket_id(issue: dict[str, Any]) -> str:
     return f"#{issue.get('number')}"
 
 
+def runner_gate_labels(profile: dict[str, Any]) -> tuple[str, str]:
+    path = Path(profile["path"]) / ".sk" / "court.json"
+    try:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return gate_labels({})
+        data = json.loads(path.read_text(encoding="utf-8"))
+        gate = data.get("gate", {}) if isinstance(data, dict) else None
+        if not isinstance(gate, dict):
+            raise ValueError
+    except (OSError, ValueError) as exc:
+        raise RunnerConfigError(
+            f"無法讀取審查標籤設定 {path} / Cannot read gate labels from {path}"
+        ) from exc
+    return gate_labels(gate)
+
+
+def gate_allows(repo: str, ticket: str, number: int, labels: set[str],
+                names: tuple[str, str]) -> bool:
+    passed, returned = names
+    if returned in labels:
+        reason, detail = f"已退回（{returned}）", f"returned ({returned})"
+    elif passed not in labels:
+        reason, detail = f"缺少通過標籤 {passed}", f"missing passed label {passed}"
+    else:
+        return True
+    print(f"略過 {repo} {ticket} (#{number})：{reason} / "
+          f"Skipping {repo} {ticket} (#{number}): {detail}", file=sys.stderr)
+    return False
+
+
 def select_candidates(
     repo: str,
     profile: dict[str, Any],
     issues: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     review_label = profile["review_label"]
+    names = runner_gate_labels(profile)
     selected: list[dict[str, Any]] = []
     for issue in issues:
         number = issue.get("number")
@@ -221,6 +255,8 @@ def select_candidates(
                 f"Skipping untrusted author issue {repo} {ticket} (#{number}): author_association={assoc_text}",
                 file=sys.stderr,
             )
+            continue
+        if not gate_allows(repo, extract_ticket_id(issue), number, labels, names):
             continue
         selected.append(
             {

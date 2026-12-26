@@ -58,7 +58,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
                 }
             )
         )
-        self.write_gh_state(issues={RIV: [riv_issue(60, labels=["runner:feature"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(60, labels=["runner:feature", "gate:passed"])]})
         self.write_claude_state(
             sessions={
                 existing_id: {
@@ -113,7 +113,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
                 }
             )
         )
-        self.write_gh_state(issues={RIV: [riv_issue(61, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(61, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             fail_agents=3,
             sessions={
@@ -181,9 +181,9 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
         self.write_gh_state(
             issues={
                 RIV: [
-                    riv_issue(62, labels=["runner:fix"]),
-                    riv_issue(63, labels=["runner:fix"]),
-                    riv_issue(64, labels=["runner:fix"]),
+                    riv_issue(62, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(63, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(64, labels=["runner:fix", "gate:passed"]),
                 ]
             },
             labels={RIV: ["status:review"]},
@@ -293,7 +293,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
             )
         )
         self.write_gh_state(
-            issues={RIV: [riv_issue(66, labels=["runner:fix"], state="closed")]},
+            issues={RIV: [riv_issue(66, labels=["runner:fix", "gate:passed"], state="closed")]},
             labels={RIV: ["status:review"]},
         )
         self.write_claude_state()
@@ -308,7 +308,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
         self.assertEqual(history2[-1]["result"], "finished")
 
     def test_signal_during_bg_start_writes_intent_and_holds_until_id_saved(self) -> None:
-        self.write_gh_state(issues={RIV: [riv_issue(93, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(93, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             signal_on_bg=signal.SIGTERM,
             plans_by_name={"runner RIV-093": [{"state": "working", "alive": True}]},
@@ -359,7 +359,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
                 },
             )
         )
-        self.write_gh_state(issues={RIV: [riv_issue(94, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(94, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             other_sessions=[
                 {
@@ -459,8 +459,8 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
         self.write_gh_state(
             issues={
                 RIV: [
-                    riv_issue(96, labels=["runner:fix"]),
-                    riv_issue(97, labels=["runner:fix"]),
+                    riv_issue(96, labels=["runner:fix", "gate:passed"]),
+                    riv_issue(97, labels=["runner:fix", "gate:passed"]),
                 ]
             }
         )
@@ -536,7 +536,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
                 }
             )
         )
-        self.write_gh_state(issues={RIV: [riv_issue(98, labels=["runner:fix"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(98, labels=["runner:fix", "gate:passed"])]})
         self.write_claude_state(
             sessions={
                 resumed_id: {
@@ -580,7 +580,7 @@ class TicketRunnerRecoveryTests(TicketRunnerTestBase):
                 }
             )
         )
-        self.write_gh_state(issues={RIV: [riv_issue(99, labels=["runner:feature"])]})
+        self.write_gh_state(issues={RIV: [riv_issue(99, labels=["runner:feature", "gate:passed"])]})
         self.write_claude_state(
             sessions={
                 legacy_id: {
