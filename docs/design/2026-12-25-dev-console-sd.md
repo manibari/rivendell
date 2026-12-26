@@ -59,7 +59,7 @@ the owner wants it to read and understand (see "A skin on Claude Code").
 | Part | Place | Does | Does not |
 |---|---|---|---|
 | Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into teams (developer and QA), places and stock | write anything |
-| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{issue number or new need}` for a talk, on its own origin (see Safety), where the person is `drafter` or a session of a run record; `GET` and `POST .../plan` for the draft cards and the agreement. Each route has the project in its path | hold business rules |
+| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{issue number or new need}` for a talk, on its own origin (see Safety), where the person is `drafter` or a session of a run record; `GET` and `POST .../plan/{talk}` for the draft cards of one talk and the agreement. Each route has the project in its path | hold business rules |
 | Drafter | `platform/console/drafter.py` | Starts `claude` in tmux, connects its terminal to the WebSocket, keeps the draft of `sk tickets plan`. The console, not the agent, opens the agreed cards, through `scripts/tickets.py` | hold a prompt loop, a memory or a second copy of the talk |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
 | Runner | `scripts/ticket_runner.py` (RIV-061) | Starts one executive session for each approved ticket, watches it, clears it | select tickets that the gate did not pass |
@@ -204,6 +204,9 @@ Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講�
 3. It writes 「我的理解」 and the cards that it plans to open. The owner corrects it in the talk, or agrees.
 4. The drafter gives its plan to the console with one permitted command, `sk tickets plan`. The command keeps a draft on this Mac
    and writes nothing to GitHub. The page shows the draft cards next to the terminal, with the button 「對，開票」.
+   A draft belongs to one talk: the console gives the process its talk ID, and the command stores it with the draft. Each change of the
+   draft makes a new revision. The button sends the talk ID and the revision that the owner saw. When the draft changed after that, the
+   console opens nothing and shows the new one. A revision opens its cards one time only, also after a second click.
    One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
    them after the button. Thus the rule does not depend on the model. `sk tickets plan` does not exist yet (RIV-067).
    One exception: a new need from the system QA. The console opens that issue without the button, because the owner said so.
@@ -517,10 +520,12 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
   right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
-  From another device, the dashboard that holds the frame, the login page, the login request and every request with the login need HTTPS, and the terminal needs WSS. The server
-  refuses the terminal on plain HTTP, except on `127.0.0.1`. The login cookie is `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`.
+  From another device, the dashboard that holds the frame, the login page, the login request and every request with the login need
+  HTTPS, and the terminal needs WSS. The server refuses the terminal on plain HTTP, except for a connection from this Mac to `127.0.0.1`. The login cookie is `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`.
   The two host names belong to one site (two names below one registered domain), because `SameSite=Strict` does not send the cookie to a
-  frame of another site. On this Mac the two are ports of `127.0.0.1` and the cookie has its own name; this exception is for this Mac only.
+  frame of another site. On this Mac they are `dash.sk.localhost` and `term.sk.localhost`, which
+  Chrome sends to `127.0.0.1`. Tested in Chrome 2026-12-27: the dashboard name did not receive the terminal cookie, and the frame did.
+  With `dash.localhost` and `term.localhost`, or `localhost` and `127.0.0.1`, the frame did not receive it. Safari is not tested.
   A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
   `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
