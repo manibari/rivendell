@@ -35,7 +35,7 @@ A person stays. A session belongs to one card and ends with it.
 |---|---|---|
 | One court for each project | Each project has its own people, rules and talk. Nothing is shared: no common drafter, no card that goes to another project. The page shows one project at a time | Owner decision. One shared set is a mess |
 | Hand-off | Only a card (GitHub issue) goes from one step to the next | No step needs the memory of another |
-| Memory of the drafter | One Claude Code session for each ticket, and one for new needs. The history is the session file of Claude Code | It must understand before it writes |
+| Memory of the drafter | One Claude Code session for each ticket, and a fresh one for each new need. The history is the session file of Claude Code | It must understand before it writes |
 | Memory of the gate and the dispatcher | None. Each card starts a new session or a program | The card holds all they need |
 | Memory of developer and QA | One session for each card, until the card passes | The writer needs its context when the work returns |
 | Gate and QA | The gate reads the card only. The QA reads the work only | Owner decision |
@@ -59,7 +59,7 @@ the owner wants it to read and understand (see "A skin on Claude Code").
 | Part | Place | Does | Does not |
 |---|---|---|---|
 | Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into teams (developer and QA), places and stock | write anything |
-| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{ticket or new}` for a talk, where the person is `drafter` or a session of a run record; `GET` and `POST .../plan` for the draft cards and the agreement. Each route has the project in its path | hold business rules |
+| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{ticket or new need}` for a talk, on its own origin (see Safety), where the person is `drafter` or a session of a run record; `GET` and `POST .../plan` for the draft cards and the agreement. Each route has the project in its path | hold business rules |
 | Drafter | `platform/console/drafter.py` | Starts `claude` in tmux, connects its terminal to the WebSocket, keeps the draft of `sk tickets plan`. The console, not the agent, opens the agreed cards, through `scripts/tickets.py` | hold a prompt loop, a memory or a second copy of the talk |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
 | Runner | `scripts/ticket_runner.py` (RIV-061) | Starts one executive session for each approved ticket, watches it, clears it | select tickets that the gate did not pass |
@@ -84,7 +84,7 @@ Two returns of one card: it keeps `gate:returned` and gets the flag `owner:decid
 | Data | Owner of the write | Place |
 |---|---|---|
 | Ticket, gate result, status | `scripts/tickets.py` | GitHub issue |
-| Talk | Claude Code | Its session file, this Mac only. The console computes the ID of a drafter talk from the project, `drafter` and the ticket; the ID of a developer or a QA is in its run record |
+| Talk | Claude Code | Its session file, this Mac only. The console keeps the list of open new needs. It computes the ID of a drafter talk from the project, `drafter` and the ticket; the ID of a developer or a QA is in its run record |
 | Rules of a court: people, gate questions, limits, labels | a person | `.sk/court.json` in the repo of that project |
 | Run of a session | runner, `code-run` | `~/.local/state/sk/runner/`, `~/.local/state/sk/code-runs/` (exist) |
 
@@ -139,10 +139,12 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
   A project changes its people with a pull request. The same files work in the terminal: `claude --agent drafter`.
 - One talk is one tmux session with one interactive `claude` process. The page shows it with xterm.js (MIT) through a WebSocket.
   tmux keeps the process when the page closes. The next page connects to the same talk.
-- There is one drafter for each project, and one talk for each ticket. A new bug or a new need has its own talk, on the page 需求.
+- There is one drafter for each project, and one talk for each ticket. Each new need also has its own talk, on the page 需求. The button
+  「說新的事」 starts a fresh one with a new ID (`new-<date>-<number>`). It stays in a list on that page until its cards are open or the
+  owner closes it. After that, the talk about a card is the talk of its ticket, which starts from the issue.
   The talk of a ticket is on the page of its card and has the ticket ID as its name.
-- The session ID of a talk with the drafter comes from the project, the word `drafter` and the ticket, or `new` (UUID version 5), so the
-  console finds it again without a list. The tmux name has the same three parts. The session of a developer or a QA is another
+- The session ID of a talk with the drafter comes from the project, the word `drafter` and the ticket ID or the ID of the new need
+  (UUID version 5). The console keeps only the list of the new needs that are not finished. The tmux name has the same three parts. The session of a developer or a QA is another
   session: the console takes its ID from the run record of that person and that round, never from this rule.
   The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
 - A talk that is not used ends after a time (proposal: 30 minutes, not decided) and starts again with `--resume`.
@@ -502,6 +504,11 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 - A person who can type in a talk can control this Mac: Claude Code runs shell commands with `!`, and Shift+Tab changes its mode.
   Thus the terminal is a stronger right than the other pages. Its WebSocket needs the login of the owner, checks `Origin` and `Host`,
   accepts only a known project and a ticket ID with letters, digits, `_` and `-`, and gives no secret of the server to the process.
+  The terminal page and its WebSocket have their own origin (another host name or port), apart from the dashboard. That origin serves only
+  the terminal page and its own script files: no text of a ticket, no log, no upload, no script from another site (Content-Security-Policy).
+  It has its own login cookie, and the WebSocket accepts only this origin. The dashboard shows it in a frame, and only the dashboard may
+  frame it (`frame-ancestors`). Thus a script that gets into a dashboard page cannot read the terminal or type in it. A cookie does not
+  separate ports, so with another port on the same host the cookie has its own name, and the dashboard cookie never opens a terminal.
   The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
   right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
