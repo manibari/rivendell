@@ -59,7 +59,7 @@ the owner wants it to read and understand (see "A skin on Claude Code").
 | Part | Place | Does | Does not |
 |---|---|---|---|
 | Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into teams (developer and QA), places and stock | write anything |
-| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{ticket or new}` for a talk; `GET` and `POST .../plan` for the draft cards and the agreement. Each route has the project in its path | hold business rules |
+| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{ticket or new}` for a talk, where the person is `drafter` or a session of a run record; `GET` and `POST .../plan` for the draft cards and the agreement. Each route has the project in its path | hold business rules |
 | Drafter | `platform/console/drafter.py` | Starts `claude` in tmux, connects its terminal to the WebSocket, keeps the draft of `sk tickets plan`. The console, not the agent, opens the agreed cards, through `scripts/tickets.py` | hold a prompt loop, a memory or a second copy of the talk |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
 | Runner | `scripts/ticket_runner.py` (RIV-061) | Starts one executive session for each approved ticket, watches it, clears it | select tickets that the gate did not pass |
@@ -84,7 +84,7 @@ Two returns of one card: it keeps `gate:returned` and gets the flag `owner:decid
 | Data | Owner of the write | Place |
 |---|---|---|
 | Ticket, gate result, status | `scripts/tickets.py` | GitHub issue |
-| Talk | Claude Code | Its session file, this Mac only. The console computes the session ID from the project and the ticket |
+| Talk | Claude Code | Its session file, this Mac only. The console computes the ID of a drafter talk from the project, `drafter` and the ticket; the ID of a developer or a QA is in its run record |
 | Rules of a court: people, gate questions, limits, labels | a person | `.sk/court.json` in the repo of that project |
 | Run of a session | runner, `code-run` | `~/.local/state/sk/runner/`, `~/.local/state/sk/code-runs/` (exist) |
 
@@ -141,10 +141,12 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
   tmux keeps the process when the page closes. The next page connects to the same talk.
 - There is one drafter for each project, and one talk for each ticket. A new bug or a new need has its own talk, on the page 需求.
   The talk of a ticket is on the page of its card and has the ticket ID as its name.
-- The session ID comes from the project and the ticket (UUID version 5), so the console finds it again without a list.
+- The session ID of a talk with the drafter comes from the project, the word `drafter` and the ticket, or `new` (UUID version 5), so the
+  console finds it again without a list. The tmux name has the same three parts. The session of a developer or a QA is another
+  session: the console takes its ID from the run record of that person and that round, never from this rule.
   The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
 - A talk that is not used ends after a time (proposal: 30 minutes, not decided) and starts again with `--resume`.
-  An open talk used 258 to 305 MB of memory. A talk that works, or that waits for an answer to a permission question, does not end.
+  Two open talks used 258 MB and 305 MB of memory (2026-12-27, one reading each, soon after the start; a long talk is not measured). A talk that works, or that waits for an answer to a permission question, does not end.
 - Skills, hooks and CLAUDE.md of the project work as they are.
 - A developer with Codex or Gemini: the same rule, through `sk code exec`.
 - Measured 2026-12-26 with `claude -p` and a test file of 5 lines (Claude Code 2.1.358, opus): 「登入很慢」 gave two questions and
@@ -503,7 +505,9 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
   right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
-  A page on plain HTTP in the local network sends the keys without encryption. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
+  From another device, the login page, the login request and every request with the login need HTTPS, and the terminal needs WSS. The server
+  refuses the terminal on plain HTTP, except on `127.0.0.1`. The login cookie is `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`.
+  A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
   `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
   The developer works only in the folder of the branch of its team.
