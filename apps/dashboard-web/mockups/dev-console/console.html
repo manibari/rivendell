@@ -434,9 +434,12 @@ const BIG=['照票上的條件驗收','舊功能沒壞','誰能看、誰能改�
 const hd=([,l,w,of],k)=>`<div class="sth"><h2>${k+1} ${l}<span class="mut">${w}</span></h2>${tag(of)}</div>`;
 /* a talk is always with one session. ses = [key, name, model, session id]; 需求助理 is the session of the board */
 let zh=null,ses=null;
-const sesOf=(i,k)=>{const g=T[cur][i][k];return ['z'+i+k,`第${CN[i]}組的${k?"QA":"開發"}`,g[1],g[2]]},GS=k=>['m'+k,`審票員 ${k+1}`,cf().mx,['5c1e','77b0','e94a'][k]];
+const sesOf=(i,k)=>{const g=T[cur][i][k];return ['z'+i+k,`第${CN[i]}組的${k?"QA":"開發"}`,g[1],g[2]]},GS=k=>['m'+k,`審票員 ${k+1}`,gm(k),['5c1e','77b0','e94a'][k]];
 /* the system QA comes from the settings: the first person who is not of the maker that wrote the branch */
-const YDEF=()=>{const c=at('dep',1)[0],w=c?WR[bkey(brOf(c[0]))]:'',v=cf(),m=fam(v.y0)===w?v.y1:v.y0;return ['y','整體 QA',m,'c03d']};
+const ydn=()=>{const c=at('dep',1)[0],w=c?WR[bkey(brOf(c[0]))]:'',v=cf();return fam(v.y0)===w?v.y1:v.y0};
+/* a person who checks something keeps the model until that check is done, also when the settings change */
+const HD={},hold=(k,id,m)=>{k=bkey(k);if(!id){delete HD[k];return m}if(HD[k]?.id!==id)HD[k]={id,m};return HD[k].m},gm=k=>hold('m'+k,at('mx',k)[0]?.[0],cf().mx),ym=()=>{const c=at('dep',1)[0];return hold('y',c&&brOf(c[0]),ydn())},holdAll=()=>{gm(0);gm(1);gm(2);ym()};
+const YDEF=()=>['y','整體 QA',ym(),'c03d'];
 /* who does what, set by the owner for each project; kept in .sk/court.json of the project */
 const CF={},cf=(p=cur)=>CF[p]||={zs:O,mx:X,y0:O,y1:G4},MD=[[O,'Claude'],['claude-sonnet-5-6','Claude'],[X,'Codex'],[G4,'Gemini'],['gemini-4-argon','Gemini']],fam=m=>(MD.find(x=>x[0]===m)||[])[1];let sav='';
 const sel=(k,m,l,only)=>`<select data-cf="${k}" aria-label="${l}">${MD.filter(x=>!only||x[1]===only).map(x=>`<option value="${x[0]}" ${x[0]===m?'selected':''}>${x[1]}　${x[0]}</option>`).join('')}</select>`;
@@ -444,14 +447,14 @@ const sel=(k,m,l,only)=>`<select data-cf="${k}" aria-label="${l}">${MD.filter(x=
 let DR=null;const dr=()=>DR||={c:{...cf()},t:(T[cur]||[]).map(g=>g.map(x=>{const y=[...x];if(y[3]){y[1]=y[3];y.length=3}return y})),n:(T[cur]||[]).length};
 /* WR keeps the maker that wrote each branch. A team changes its models only between two branches, so a branch has one writer */
 const WR={},bkey=b=>cur+(sim?'10:':':')+b,note=()=>(T[cur]||[]).forEach((g,i)=>{const n=lane(i).flat().length;if(n||!WR[bkey(bnm(i))])WR[bkey(bnm(i))]=fam(g[0][1])});
-const promote=()=>{note();(T[cur]||[]).forEach((g,i)=>g.forEach((x,k)=>{if(x[3]&&!lane(i).flat().length){x[1]=x[3];x[0]=fam(x[3]);x.length=3}}))};
-function saveSet(){const d=dr();CF[cur]=d.c;d.t.forEach((g,i)=>{if(i>=d.n){T[cur].push(g);(BN[cur]||=[])[i]=`team-${i+1}/first`;return}g.forEach((x,k)=>{const o=T[cur][i][k];o.length=3;if(o[1]!==x[1])o[3]=x[1]})});DR=null;promote()}
+const promote=()=>{note();holdAll();(T[cur]||[]).forEach((g,i)=>g.forEach((x,k)=>{if(x[3]&&!lane(i).flat().length){x[1]=x[3];x[0]=fam(x[3]);x.length=3}}))};
+function saveSet(){note();holdAll();const d=dr();CF[cur]=d.c;d.t.forEach((g,i)=>{if(i>=d.n){T[cur].push(g);(BN[cur]||=[])[i]=`team-${i+1}/first`;return}g.forEach((x,k)=>{const o=T[cur][i][k];o.length=3;if(o[1]!==x[1])o[3]=x[1]})});DR=null;promote()}
 function pSet(){const v=dr().c,t=dr().t,bad=t.map(g=>fam(g[0][1])===fam(g[1][1])),same=fam(v.zs)===fam(v.mx),ys=fam(v.y0)===fam(v.y1),no=bad.some(Boolean)||ys;
  const row=(n,w,s,m,b)=>`<div class="cfr"><span><b>${n}</b><span class="s mut">${w}</span></span><span class="cfs">${s}</span>${m?`<p class="s ${b?'wt':'mut'}">${m}</p>`:''}</div>`;
  return `<div class="cfg"><section class="bx"><h2>誰寫票、誰審票</h2>${row('需求助理','跟你對話、寫票',sel('zs',v.zs,'需求助理的模型','Claude'),'這裡就是 Claude Code，所以只能選 Claude 的模型')}${row('審票員','三位',sel('mx',v.mx,'審票員的模型'),same?'和需求助理同一家。可以用，但容易漏掉同樣的盲點':'和需求助理不同家，比較看得出問題',same)}</section>
  <section class="bx"><h2>開發，${t.length} 組</h2><p class="s mut">模型由你在這裡設。調度看票的大小挑組，挑了組就決定了模型。同一個主題的票給同一組</p>${t.map((g,i)=>row(`第${CN[i]}組`,'',`<label><span class="s mut">接什麼票</span><select data-cf="w${i}" aria-label="第${CN[i]}組接什麼票">${['都接','小票','大票、改資料庫'].map((x,k)=>`<option value="${k}" ${k===+(v['w'+i]??[1,2,0][i%3])?'selected':''}>${x}</option>`).join('')}</select></label><label><span class="s mut">開發</span>${sel('d'+i,g[0][1],`第${CN[i]}組開發的模型`)}</label><label><span class="s mut">QA</span>${sel('q'+i,g[1][1],`第${CN[i]}組QA的模型`)}</label>`,bad[i]?'做的和查的是同一家，不能存。換掉其中一個':'',1)).join('')}${t.length<10?'<button class="to" data-addz>加一組</button>':'<p class="s mut">最多十組</p>'}</section>
  <section class="bx"><h2>合併上線</h2>${row('整體 QA','沒寫的那位來查',sel('y0',v.y0,'第一位整體 QA的模型')+sel('y1',v.y1,'第二位整體 QA的模型'),ys?'兩位要不同家，不然有的票沒人能查':'',1)}${row('合併和上線','','<span class="mut">系統自動做，不用模型</span>','')}</section>
- <div class="cfe"><button class="go" data-save ${no?'disabled':''}>存檔</button><span class="s mut" role="status">${sav||'只改這個專案。組換模型從下一個 branch 開始用，做到一半的不換人'}</span></div></div>`}
+ <div class="cfe"><button class="go" data-save ${no?'disabled':''}>存檔</button><span class="s mut" role="status">${sav||'只改這個專案。做到一半的不換人：組從下一個 branch 換，其他人從下一張票換'}</span></div></div>`}
 const to=(s,l)=>`<button class="to" data-ses="${s.join('|')}" aria-pressed="${ses?.[0]===s[0]}">${l||'跟他說'}</button>`;
 const LOGD=id=>['run',[['Read',`issue ${id}`,'5 條驗收條件'],['Edit','改 2 個檔案','+38 −12'],['Bash','跑這一區的測試','14 通過，1 失敗'],['think','失敗的是舊格式的資料，沒有這個欄位。先補預設值，再跑一次。']],540],LOGQ=id=>['run',[['Read',`issue ${id}`,'5 條驗收條件'],['Bash','看這次改了什麼','2 個檔案'],['Bash','自己跑一次測試','15 通過'],['think','測試都過，但第 2 條寫直式和橫式都要一頁，只看到橫式的結果。']],180];
 const goZ=id=>{const v=st(cur)[id];if(v&&['q','dev','qa','back','ok'].includes(v[0])){zh=v[1];ses=sesOf(zh,['qa','back','ok'].includes(v[0])?1:0)}else{zh=null;ses=null}};
@@ -533,7 +536,7 @@ document.querySelector('.fx').addEventListener('change',e=>{const k=e.target.dat
 document.querySelector('.fx').addEventListener('toggle',e=>{if(e.target.dataset.run)opn[cur+e.target.dataset.run]=e.target.open},true);
 addEventListener('keydown',e=>{if(e.key==='Escape'&&tick)play.stop()});
 document.querySelector('.fx').onclick=e=>{if(e.target.closest('[data-gh]'))return e.preventDefault();const b=e.target.closest('button');if(!b||b.closest('form'))return;const d=b.dataset;
- if(d.goZh){pg='di';tk=null;zh=+d.goZh;ses=sesOf(zh,0);draw();return scrollTo(0,0)}if('set' in d){pg=pg==='set'?'all':'set';tk=null;ses=null;sav='';draw();return scrollTo(0,0)}if('save' in d){saveSet();sav='存好了。各組從下一個 branch 開始用新的模型（示意）';return draw()}if('addz' in d){const a=dr().t,i=a.length;a.push([['Codex',X,(0x51aa+i*771).toString(16)],['Gemini',G4,(0x92c0+i*913).toString(16)]]);sav='';return draw()}
+ if(d.goZh){pg='di';tk=null;zh=+d.goZh;ses=sesOf(zh,0);draw();return scrollTo(0,0)}if('set' in d){pg=pg==='set'?'all':'set';tk=null;ses=null;sav='';draw();return scrollTo(0,0)}if('save' in d){saveSet();sav='存好了，手上的做完才換（示意）';return draw()}if('addz' in d){const a=dr().t,i=a.length;a.push([['Codex',X,(0x51aa+i*771).toString(16)],['Gemini',G4,(0x92c0+i*913).toString(16)]]);sav='';return draw()}
  if(d.n){stopPly();zh=null;ses=null;tk=null;if(d.n==='10'){for(const k in moved)delete moved[k];sim=mkSim()}else if(sim)endSim();return draw()}if('play' in d){playIt();return draw()}if(d.rst){const v=st(cur)[d.rst];moved[d.rst]=['dev',v[1],'做 1 分',v[3]];return draw()}
  if(d.ses){ses=ses?.[0]===d.ses.split('|')[0]&&pg!=='di'?null:d.ses.split('|');draw();return $('msg').focus({preventScroll:true})}if('zh' in d){tk=null;if(d.zh===''){zh=null;ses=null}else{zh=+d.zh;ses=sesOf(zh,0)}draw();return scrollTo(0,0)}if(d.up){for(const [id,v] of at('dep'))if(v[1]===2&&vk(vn(v))<=vk(d.up))moved[id]=['live',0,`${vn(v)}，剛剛結案`];return draw()}if('home' in d)return location.hash='home';if('stop' in d)return play.stop();if(d.more){seen[cur+d.more]=(seen[cur+d.more]||0)+20;return draw()}if('br' in d){BR[cur]=1;return draw()}if('ok' in d){const g=BK[cur].g;g[0][1]=Math.max(0,g[0][1]-18);g[3][1]+=4;return draw()}if(d.open){openCards(+d.open);return draw()}
  if(d.s){step+=+d.s;for(const k in moved)delete moved[k];if(tk&&!st(cur)[tk])tk=null}

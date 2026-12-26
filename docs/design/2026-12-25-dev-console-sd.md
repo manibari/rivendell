@@ -455,7 +455,7 @@ Owner 2026-12-26: 「沒有地方讓我設定啊」.
 | Add a team | 10 at most. How many can run at the same time on this Mac is not measured |
 
 Proposal: 「存檔」 writes `.sk/court.json` of this project through a pull request. A team uses new models from its next branch, so one branch has one writer.
-The drafter, the gate and the system QA use them from the next card. The writer of a branch comes from the run record, not from the
+The drafter, the gate and the system QA use them from the next card: who checks something now finishes it with the old model. The writer of a branch comes from the run record, not from the
 settings of today. Today `sk gate` runs with Claude only; another maker needs a ticket.
 
 ## Overview and skills
