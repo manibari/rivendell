@@ -358,7 +358,7 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 5 看畫面 | owner | The owner says yes. A card with no screen skips it | 4 | card | A person or Claude |
 | | 6 派工 | dispatcher | A team starts the card | Waits for a team | card | No (RIV-070) |
 | 三、開發 | 7 寫程式 | developer | The change is committed | The same developer continues; a session that stopped: 6 | card | `sk code exec` |
-| | 8 測試 | developer | All tests pass | 7 while the same session continues, else 6 | card | Tests of the project |
+| | 8 測試 | developer | All tests pass, and the developer opened the pull request (not a draft) | 7 while the same session continues, else 6 | card | Tests of the project |
 | | 9 互審 | another maker | Each item passes | 6, first in the queue | card | `sk pr review` |
 | | 10 逐條驗收 | QA | Each acceptance item has evidence | 6, first in the queue | card | No (RIV-070) |
 | | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10 | Waits | card | No (RIV-070) |
@@ -588,11 +588,11 @@ Owner 2026-12-26: 「總覽就是我有多少票，現在在哪裡，最上面�
 
 | Part | Shows | Source |
 |---|---|---|
-| Three numbers | 還沒做完: all open tickets, and the change of this week. 等你處理: cards with the state 等你. 這週做完: closed as completed in 7 days, and the live version | Issues; deployment |
+| Three numbers | 還沒做完: all open cards (open issues without the plans and the pinned issue), and the change of this week. 等你處理: cards with the state 等你. 這週做完: closed as completed in 7 days, and the live version | Issues; deployment |
 | 你在追蹤 | The cards that the owner follows, with the gate and the last result | Records of the card |
 | 票現在在哪 | The five parts and their 19 gates. Each one has its number and its cards | Records of the card, labels |
 
-- The numbers of the gates 2 to 19 add up to 還沒做完, which counts open issues. Gate 1 counts the open talks about a new need; they have no
+- The numbers of the gates 2 to 19 add up to 還沒做完, which counts open cards. Gate 1 counts the open talks about a new need; they have no
   issue yet, so its number is not in that total, and the page says so. The page never shows two different totals.
 - The stock shows as a number at gate 3 or 6. A click opens the list. Gate 3 has the four groups of the stock page (see "Hundreds of cards").
 - No stages, no "N left to the goal" and no forecast date. Owner: 「你這個設計絕對不行，這個是在已經有確定的框架下才能搞的」
