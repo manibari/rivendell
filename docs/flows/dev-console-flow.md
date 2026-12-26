@@ -16,19 +16,21 @@ The records on GitHub, and on this Mac the run records and the worktrees, say at
 ```mermaid
 flowchart TD
     subgraph P1[一、需求]
-        G1[1 釐清需求<br/>drafter] -->|the owner agrees,<br/>or it comes from the system QA| G2[2 開票<br/>drafter]
-        G2 --> G3{3 審票<br/>gate}
+        G1[1 釐清需求<br/>drafter] -->|No, asks again| G1
+        G1 -->|the owner agrees,<br/>or it comes from the system QA| G2[2 開票<br/>drafter]
+        G2 -->|No acceptance items: writes again| G2
+        G2 -->|It has acceptance items| G3{3 審票<br/>gate}
         G3 -->|No| G2
     end
     subgraph P2[二、準備]
-        G4{4 系統設計<br/>developer} --> G5{5 看畫面<br/>owner}
+        G4{4 系統設計<br/>developer} -->|With a screen: the drawing is there| G5{5 看畫面<br/>owner}
         G5 -->|No| G4
         G4 -->|No screen| G6[6 派工<br/>dispatcher]
         G5 -->|Yes| G6
     end
     subgraph P3[三、開發]
         G7[7 寫程式<br/>developer] --> G8{8 測試<br/>developer}
-        G8 -->|No, the same session continues| G7
+        G8 -->|No, the same session repairs it now| G7
         G8 -->|Yes| G9{9 互審<br/>another maker}
         G9 -->|Yes| G10{10 逐條驗收<br/>QA}
         G10 -->|Yes| G11[11 等同組的票<br/>dispatcher]
@@ -39,7 +41,8 @@ flowchart TD
         G13 --> G14{14 整體 QA<br/>system QA}
     end
     subgraph P5[五、上線：one version]
-        G15[15 出版本<br/>dispatcher] --> G16{16 部署<br/>dispatcher}
+        G15[15 出版本<br/>dispatcher] -->|No, again| G15
+        G15 -->|Yes| G16{16 部署<br/>dispatcher}
         G16 -->|No: the version before,<br/>then again| G16
         G16 -->|Yes| G17{17 上線檢查<br/>dispatcher}
         G17 -->|Yes| G18{18 上線後 QA<br/>system QA}
@@ -63,8 +66,8 @@ flowchart TD
     G18 -.->|Another fault or a new need: the drafter writes a new ticket| G1
 ```
 
-The diagram says where each card goes. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that comes back to
-gate 6 stands first there.
+The diagram says where each card goes. A dotted line is a new ticket: the card itself goes on to the next gate. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that goes to gate 6
+because a check failed stands first there; a card whose writer only stopped keeps its normal place.
 
 ## Side paths (not often)
 
@@ -81,7 +84,7 @@ gate 6 stands first there.
 
 - Each project has its own people, rules and chat. The page shows one project at a time.
 - Orange means one thing: the owner must do something. On the list of projects it marks the project.
-- A card that waits for the owner stays at its gate: at gate 5 because its drawing has no answer, at each other gate with the flag `owner:decide`. 需求 lists all of them, with the question, the choices and a link to the ticket.
+- A card that waits for the owner stays at its gate: at gate 5 because its drawing has no answer, at each other gate with the flag `owner:decide`. The order of the states applies: a held card or a card in work is not 等你. 需求 lists all cards with the state 等你, with the question, the choices and a link to the ticket.
 - The numbers of the gates 2 to 19 on 總覽 add up to 還沒做完. Gate 1 counts talks that have no ticket yet.
 - A written ticket never stands before 需求. The ordered rules of the design ("Where a card is, from its records") decide its gate.
 - On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 需求 it is the one of the drafter.
