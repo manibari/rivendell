@@ -43,6 +43,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.23.0 — 每個 branch 一個 PR，每張票各自審查 — 2026-12-26
+
+- RIV-078 BRANCH-PR: one pull request for each branch, with one itemized review for each ticket (d457891)
+
 ## 0.22.1 — main 的檢查恢復綠燈 — 2026-12-26
 
 - RIV-077 CI-GREEN: the checks of main pass again and a red check stops a merge (1a85dd6)
