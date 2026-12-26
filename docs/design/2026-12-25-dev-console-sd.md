@@ -217,7 +217,11 @@ Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講�
 Owner 2026-12-26: 「應該是要設定名稱，然後跟中書省討論完後，開第一張 ticket」.
 
 1. The owner gives a name, or the address of a repository that exists. A name that exists is refused.
-2. The talk with the drafter starts: whose problem, how it is done today, the one thing of the first version, who may see the data.
+2. The console adds the project to its list as a draft, and makes an empty folder on this Mac for it. This is the project that the
+   terminal accepts, so the talk can start before there is a repository. The drafter uses the standard agent file of rivendell until
+   the project has its own (`claude --agents`, nothing is written in the folder). When the owner closes the draft, the console removes it
+   from the list; it removes the folder only when it is empty.
+   The talk with the drafter starts: whose problem, how it is done today, the one thing of the first version, who may see the data.
 3. The owner agrees. Only then the console creates the private GitHub repository, the labels, `.sk/court.json`, the agent files
    and the first issue. A talk that ends before this leaves nothing on GitHub.
 4. For a repository that exists, step 3 is one pull request with the missing files. It changes no other file.
@@ -531,6 +535,11 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   Chrome sends to `127.0.0.1`. Tested in Chrome 2026-12-27: the dashboard name did not receive the terminal cookie, and the frame did.
   With `dash.localhost` and `term.localhost`, or `localhost` and `127.0.0.1`, the frame did not receive it. Safari is not tested.
   A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
+- A start of Claude Code in a folder also runs the hooks and MCP servers of that folder, and the list of tools does not limit them. Thus the
+  console starts a talk only in a project that the owner added, on a page that needs the login of the owner. The page shows the hooks and
+  MCP servers of the repository before the owner agrees. The console keeps the hash of these files; when they change, the next start
+  waits until the owner agrees again. A talk with the drafter starts in the main checkout, never in the branch of a ticket that did not
+  pass, and never for a pull request of a person who is not a collaborator.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
   `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
   The developer works only in the folder of the branch of its team.
