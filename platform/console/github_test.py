@@ -174,10 +174,12 @@ class LoadIssuesTest(unittest.TestCase):
 
     def test_masks_the_value_after_an_auth_scheme_in_a_title(self) -> None:
         tickets, _, _ = self.read([issue(1, "RIV-1 TOKEN: Bearer inventedVal555"),
-                                   issue(2, 'RIV-2 FIX: {"token": "inventedVal666"}')])
+                                   issue(2, 'RIV-2 FIX: {"token": "inventedVal666"}'),
+                                   issue(3, "RIV-3 secret API_KEY: inventedVal777")])
         serialized = json.dumps(tickets, ensure_ascii=False)
         self.assertNotIn("inventedVal555", serialized)
         self.assertNotIn("inventedVal666", serialized)
+        self.assertNotIn("inventedVal777", serialized)
 
     def test_multipage_reads_twice_and_catches_closed_issue_shift_when_count_agrees(self) -> None:
         all_issues = [issue(n, f"T-{n} item") for n in range(1, 107)]

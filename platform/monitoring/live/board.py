@@ -13,12 +13,17 @@ from typing import Any
 
 TAIL_BYTES = 512 * 1024
 DEPLOY_LOGS = {"ChimesERP": "Library/Logs/chimeserp/nightly-deploy.log"}
-# The name of a secret can have a prefix (GITHUB_TOKEN) or quotes (JSON). A value in quotes is hidden first and complete,
-# to its closing quote or to the end of the line. Then a plain value: one word, after an auth scheme or a second name
-# ("TOKEN: Bearer value"). A plain value of more than one word has no end mark, so only its first word is hidden.
-_NAME = r"""(?i)(?<![a-z0-9])((?:password|token|secret|api[_-]?key|authorization|bearer)\b(?:\\*["']?\s*[:=]\s*|\s+))"""
-QUOTED = re.compile(_NAME + r"""(\\*["'])(?:.*?(?<!\\)\2|.*)""")
-SECRET = re.compile(_NAME + r"""((?:(?:bearer|basic|token|secret)\b(?:\s*[:=]\s*|\s+))*)([^\s,;]+)""")
+# The name of a secret, then all that belongs to its value. The name can have a prefix (GITHUB_TOKEN) or quotes (JSON).
+# Between the name and the value there can be more names, auth schemes and keys ("secret API_KEY: Bearer value"): they are
+# hidden together with the value. A value in quotes goes to its closing quote or to the end of the line. A plain value is
+# one word: with more words it has no end mark.
+_NAMES = r"(?:password|token|secret|api[_-]?key|authorization|bearer)"
+_LINK = (r"""(?:[{\[]*(?:\\*["'][\w.-]+\\*["']|[^\s,;:="'{\[]+)\s*[:=]+\s*"""  # a key and its : or =
+         r"""|(?:[\w-]*""" + _NAMES + r"""|basic)\b\s+)""")                  # a second name or a scheme
+_VALUE = r"""(?:[{\[]*(\\*["'])(?:.*?(?<!\\)\%d|.*)|[^\s,;]+)"""
+# (?=(x))\N takes x and never gives it back, so a long text stays fast.
+SECRET = re.compile(r"(?i)(?<![a-z0-9])(" + _NAMES + r"""\b(?:\\*["']?\s*[:=]\s*|\s+))"""
+                    r"(?:(?=((?:" + _LINK + r")+))\2(?:" + _VALUE % 3 + r")?|" + _VALUE % 4 + r")")
 PREFIXED_VALUE = re.compile(r"(?<![A-Za-z0-9_])(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA|eyJ)[A-Za-z0-9_.-]{16,}")
 LONG_VALUE = re.compile(r"[A-Za-z0-9_]{32,}")
 RUN_NAME = re.compile(r"^\d{8}-\d{6}-(qwen|codex|gemini)-(.+)$")
@@ -27,8 +32,7 @@ WORKTREE = re.compile(r"^(.*?)/(?:\.worktrees|\.claude/worktrees)/[^/]+(?:/.*)?$
 
 def mask(value: Any) -> Any:
     if isinstance(value, str):
-        value = QUOTED.sub(lambda m: m.group(1) + "***", value)
-        value = SECRET.sub(lambda m: m.group(1) + m.group(2) + "***", value)
+        value = SECRET.sub(lambda m: m.group(1) + "***", value)
         return LONG_VALUE.sub("***", PREFIXED_VALUE.sub("***", value))
     return value
 
