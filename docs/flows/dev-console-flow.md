@@ -81,7 +81,7 @@ gate 6 stands first there.
 - Each project has its own people, rules and chat. The page shows one project at a time.
 - Orange means one thing: the owner must do something. On the list of projects it marks the project.
 - A card that waits for the owner stays at its gate with the flag `owner:decide`. 需求 lists all of them, with the question, the choices and a link to the ticket.
-- The numbers of the 19 gates on 總覽 add up to 還沒做完.
+- The numbers of the gates 2 to 19 on 總覽 add up to 還沒做完. Gate 1 counts talks that have no ticket yet.
 - A written ticket never stands before 需求. The ordered rules of the design ("Where a card is, from its records") decide its gate.
 - On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 需求 it is the one of the drafter.
 - The talk is the real Claude Code in the page. The talk of a ticket opens on the page of its card; a new need opens on 需求.

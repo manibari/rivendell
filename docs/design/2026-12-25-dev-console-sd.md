@@ -408,7 +408,7 @@ A result of gate 8, 9, 10 or 12 is **current** when no work commit of the ticket
 work; a merge of main into the branch and a release commit are not work commits. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
-A result of gate 12 is also not current after main or the branch changed: the branch is tested again.
+A pass of gate 12 is also not current after main or the branch changed: the branch is tested again. A failure of gate 12 stays current until a work commit.
 "Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault that this version brought. It is current until a work
 commit or a newer merge of the ticket. At gates 14 and 18 all other faults and each new need are new tickets at gate 1, and the result of the card is a pass. A severe fault that was there before this version is also a new ticket, with `priority:high`: the version before has it too, so going back does not help.
 
@@ -536,7 +536,7 @@ Open, not decided by the owner:
 
 Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合適，積壓幾百張 ticket」.
 
-- Each open ticket is at one of the 19 gates. A plan (an issue with sub-issues) and the pinned issue 「每日重點」 are not cards.
+- Each open ticket is at one of the gates 2 to 19. Gate 1 holds talks, not tickets. A plan (an issue with sub-issues) and the pinned issue 「每日重點」 are not cards.
   Stock is the cards that wait at gate 3 or 6 (owner: 「票都寫好了，還沒排進來，這應該要在開發端卡住吧」「是沒審，還是還沒輪到」
   「都不該在需求前面啊」). The rules in "Where a card is, from its records" decide the gate; this table only gives the words on the
   screen for the cards that these rules put at gate 3 or 6:
@@ -587,7 +587,8 @@ Owner 2026-12-26: 「總覽就是我有多少票，現在在哪裡，最上面�
 | 你在追蹤 | The cards that the owner follows, with the gate and the last result | Records of the card |
 | 票現在在哪 | The five parts and their 19 gates. Each one has its number and its cards | Records of the card, labels |
 
-- The numbers of the 19 gates add up to 還沒做完. The page never shows two different totals.
+- The numbers of the gates 2 to 19 add up to 還沒做完, which counts open issues. Gate 1 counts the open talks about a new need; they have no
+  issue yet, so its number is not in that total, and the page says so. The page never shows two different totals.
 - The stock shows as a number at gate 3 or 6. A click opens the list. Gate 3 has the four groups of the stock page (see "Hundreds of cards").
 - No stages, no "N left to the goal" and no forecast date. Owner: 「你這個設計絕對不行，這個是在已經有確定的框架下才能搞的」
   「實際上，大多數專案的框架不是這樣的」. The tickets of a project grow while the work goes on.
