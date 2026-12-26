@@ -412,6 +412,8 @@ A result of gate 12 is also not current after main or the branch changed: the br
 "Failed" means: at gate 14 a fault of this merge, at gate 17 every failed check, at gate 18 a severe fault that this version brought. It is current until a work
 commit or a newer merge of the ticket. At gates 14 and 18 all other faults and each new need are new tickets at gate 1, and the result of the card is a pass. A severe fault that was there before this version is also a new ticket, with `priority:high`: the version before has it too, so going back does not help.
 
+N is the newest record of the gates 3, 4 and 5 together: only this one counts in the rules 12 to 15.
+
 The first rule that is true decides.
 
 | Order | Fact | Gate |
@@ -427,10 +429,10 @@ The first rule that is true decides.
 | 9 | Open pull request | 12 |
 | 10 | In main; no current acceptance, or one with open items | 10 |
 | 11 | In main | The first gate from 14 to 18 that the project records and that has no pass after the merge. After 18: 19 |
-| 12 | The newest result of the gates 3, 4 and 5 is a return of gate 3 or 4. With no record of these gates, the label `gate:returned` is that return | 2 |
-| 13 | The newest drawing has no answer of the owner | 5 |
-| 14 | The owner said no to the newest drawing | 4 |
-| 15 | The owner agreed to the newest drawing, or gate 4 has a pass that says that the card has no screen | 6 |
+| 12 | N is a return of gate 3 or 4. With no N, the label `gate:returned` is that return | 2 |
+| 13 | N is a drawing that waits for the owner | 5 |
+| 14 | N is a "no" of the owner to a drawing | 4 |
+| 15 | N is a "yes" of the owner to a drawing, or a pass of gate 4 that says that the card has no screen | 6 |
 | 16 | A label of gate 6 or later in the label table | The gate of that label |
 | 17 | Gate 3 has a pass, from its record or else its label | 4 |
 | 18 | None of these, also `gate:waiting` or `status:in-progress` alone | 3 |
