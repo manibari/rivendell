@@ -16,6 +16,9 @@ if _SCRIPT_DIR not in sys.path:
 
 from ticket_runner_config import (
     classify_done_issue,
+    gate_allows,
+    issue_labels,
+    runner_gate_labels,
     lookup_repo_profile,
     render_prompt,
     run_ready_check,
@@ -426,7 +429,11 @@ class TicketRunner:
         except ReadFailure:
             pass
 
-        stop_claude_session(session_id, self.owned_sessions)
+        if not self.close_session(session_id):
+            self.state.update(status="error", stop_reason="session_stop_failed",
+                              unclosed_session_id=session_id)
+            print(f"無法確認工作階段 {session_id} 已關閉，排程器停止接票 / "
+                  f"Cannot confirm session {session_id} closed. Runner stopped.", file=sys.stderr)
         return self.settle_ticket(
             repo=repo,
             ticket=ticket,
@@ -437,6 +444,17 @@ class TicketRunner:
             result=result,
             reason=reason,
         )
+
+    def close_session(self, session_id: str) -> bool:
+        for _ in range(3):
+            if stop_claude_session(session_id, self.owned_sessions):
+                return True
+            try:
+                if find_agent(list_claude_agents(), session_id) is None:
+                    return True
+            except ReadFailure:
+                continue
+        return False
 
     def settle_previous_session(
         self,
@@ -574,6 +592,13 @@ class TicketRunner:
             )
             return None
 
+        names = runner_gate_labels(profile)
+        latest = self.call_with_read_retries(
+            lambda: fetch_issue(repo, issue_number), f"gh issue {repo}#{issue_number}"
+        )
+        if not gate_allows(repo, ticket, issue_number, set(issue_labels(latest)), names):
+            return None
+
         prompt = render_prompt(repo, ticket, issue_number, str(profile["review_label"]))
         deferred_signals: list[int] = []
 
@@ -656,6 +681,8 @@ class TicketRunner:
         return None
 
     def check_post_ticket_stop_rules(self) -> tuple[bool, int]:
+        if self.state["stop_reason"] == "session_stop_failed":
+            return True, 1
         if self.state["consecutive_failures"] >= MAX_CONSECUTIVE_FAILURES:
             self.state["status"] = "stopped"
             self.state["stop_reason"] = "two_failures"

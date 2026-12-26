@@ -5,7 +5,7 @@ import re
 from .gates import ACTIVE, Facts, describe, label_gate, passed_three, stop_group, timestamp
 from .git_facts import TICKET, WORK, iso
 from .records import row, settings
-from .sources import load_court as base_court, make_err, parse_iso_timestamp
+from .sources import load_court as base_court, make_err, optional_stat, parse_iso_timestamp
 from .stations import classify_runs, find_team_by_labels
 
 PURPOSES = {"writer": 7, "write": 7, "dev": 7, "code": 7, "test": 8, "tests": 8,
@@ -36,7 +36,7 @@ def purpose(data, folder, fallback):
         if data.get("read_only") and data["gate"] in (7, 8):
             return None
         return data["gate"] if type(data["gate"]) is int and data["gate"] in ACTIVE else None
-    if folder and (folder / "brief.md").is_file():
+    if folder and optional_stat(folder / "brief.md") is not None:
         with (folder / "brief.md").open(errors="replace") as handle:
             brief = handle.read(600)
         if re.search(r"\bcross[- ]review\b", brief, re.I):

@@ -73,6 +73,11 @@ def _normalize_questions(questions: list, court_path: Path) -> list[dict[str, st
     return normalized
 
 
+def gate_labels(gate: dict) -> tuple[str, str]:
+    return (str(gate.get("passed_label") or "gate:passed"),
+            str(gate.get("returned_label") or "gate:returned"))
+
+
 def load_court(project_dir: Path) -> CourtConfig:
     court_path = project_dir / ".sk" / "court.json"
     if not court_path.is_file():
@@ -89,13 +94,14 @@ def load_court(project_dir: Path) -> CourtConfig:
     has_model = isinstance(gate, dict) and isinstance(gate.get("model"), str) and bool(gate["model"].strip())
     if not has_repo or not has_model or not isinstance(questions, list) or not questions:
         raise GateError(f"{court_path} 格式不完整 / Invalid gate configuration in {court_path}", 1)
+    passed, returned = gate_labels(gate)
     return CourtConfig(
         project=str(data.get("project") or project_dir.name),
         repo=data["repo"].strip(),
         model=gate["model"].strip(),
         max_returns=int(gate.get("max_returns", 2)),
-        passed_label=str(gate.get("passed_label") or "gate:passed"),
-        returned_label=str(gate.get("returned_label") or "gate:returned"),
+        passed_label=passed,
+        returned_label=returned,
         questions=_normalize_questions(questions, court_path),
     )
 

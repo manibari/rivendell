@@ -17,7 +17,9 @@ State files (default `~/.local/state/sk/runner/`, override with `SK_RUNNER_STATE
      current ticket.
    - `stop_reason` (str | null): Stop reason (`"queue_empty"`, `"max_reached"`,
      `"stop_requested"`, `"two_failures"`, `"disk_full"`, `"read_error"`,
-     `"signal"`, or null while running).
+     `"signal"`, `"session_stop_failed"`, or null while running).
+   - `unclosed_session_id` (str, only after `"session_stop_failed"`): The
+     finished session that `claude stop` did not close.
    - `current` (dict | null): Active ticket and Claude session (or start intent
      with `session_id: null` written before `claude --bg`), or null when idle:
      - `repo` (str): Repository slug (`owner/name`).

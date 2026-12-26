@@ -5,10 +5,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 import os
 import re
+import stat
 import subprocess
 
 from .records import row
-from .sources import OK, make_err
+from .sources import OK, make_err, optional_stat
 
 TICKET = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b", re.I)
 WORK = re.compile(r"^(?!Merge\b|chore\(release\)|release\b)", re.I)
@@ -98,8 +99,8 @@ def tree_change(path):
         try:
             changed = max(changed, file.lstat().st_mtime)
         except FileNotFoundError:
-            if file.parent.exists():
-                changed = max(changed, file.parent.stat().st_mtime)
+            if parent := optional_stat(file.parent):
+                changed = max(changed, parent.st_mtime)
     return changed
 
 
@@ -109,7 +110,7 @@ def writers(path, now):
         if line.startswith("worktree "):
             tree = line[9:]
         if line.startswith("branch refs/heads/") and (ids := TICKET.findall(line.upper())):
-            if len(set(ids)) == 1 and Path(tree).is_dir():
+            if len(set(ids)) == 1 and (entry := optional_stat(Path(tree))) and stat.S_ISDIR(entry.st_mode):
                 trees[tree] = ids[0]
     active = {}
     with ThreadPoolExecutor(8) as pool:
