@@ -59,8 +59,8 @@ the owner wants it to read and understand (see "A skin on Claude Code").
 | Part | Place | Does | Does not |
 |---|---|---|---|
 | Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into teams (developer and QA), places and stock | write anything |
-| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`, `GET` and `POST .../chat/{thread}`. Each route has the project in its path | hold business rules |
-| Drafter | `platform/console/drafter.py` | Starts `claude`, sends its stream to the page, opens the agreed cards | hold a prompt loop, a memory or a second copy of the talk |
+| Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{ticket or new}` for a talk; `GET` and `POST .../plan` for the draft cards and the agreement. Each route has the project in its path | hold business rules |
+| Drafter | `platform/console/drafter.py` | Starts `claude` in tmux, connects its terminal to the WebSocket, keeps the draft of `sk tickets plan`. The console, not the agent, opens the agreed cards, through `scripts/tickets.py` | hold a prompt loop, a memory or a second copy of the talk |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
 | Runner | `scripts/ticket_runner.py` (RIV-061) | Starts one executive session for each approved ticket, watches it, clears it | select tickets that the gate did not pass |
 | Page | `apps/dashboard-web/src/app/dev/console/` | The org chart and the chat panel | decide a status by itself |
@@ -430,8 +430,10 @@ Owner 2026-12-26: 「一頁太多資訊了」「如果我要看細節就是到�
 - 開發 is a list, one row for each team (owner: 「應該也要是專案列表的概念，我點進去才會看細節」), with its branch. The list and the page
   of one team have the same four columns: 還沒做, 開發中, QA 中, 過了等合併. A card moves from left to right.
 - 合併上線 has three steps from left to right: merge, system QA, live. The cards are in groups: by branch, then by version.
-- A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of its step with
-  the card marked and its issue, pull request, release and labels above. There is no separate card page.
+- A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of
+  that card: its step, who works on it, its issue, pull request, release and labels, and the steps that it passed. Its talk with the
+  drafter opens at the bottom of the same page. (The mockup that the owner saw on 2026-12-27 has this page. It replaces the
+  first plan, which had no page for a card.)
 - The live version stands next to the project name, on each page. A click lists the versions: live, waiting, and the
   cards of each one.
 - A talk is with one session, never with a step (owner: 「我不會跟地方說，而是針對某個 session 對話」). 總覽 and 需求 have the
@@ -498,6 +500,9 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 - A person who can type in a talk can control this Mac: Claude Code runs shell commands with `!`, and Shift+Tab changes its mode.
   Thus the terminal is a stronger right than the other pages. Its WebSocket needs the login of the owner, checks `Origin` and `Host`,
   accepts only a known project and a ticket ID with letters, digits, `_` and `-`, and gives no secret of the server to the process.
+  The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
+  right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
+  Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
   A page on plain HTTP in the local network sends the keys without encryption. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
   `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.

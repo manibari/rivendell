@@ -47,7 +47,7 @@ flowchart TD
 | 合併上線 | Three steps: merge, system QA, live | the system QA, when the owner selects it. The other steps are a program |
 | 還沒審, or 停住 | The open tickets that nobody works on, in four groups | the drafter, who gives one proposal for 20 cards |
 | 設定 | The models of each person, which cards a team takes, 加一組 | nobody |
-| A card | The page of its step, with the card marked, its issue, pull request, version and labels | the session that holds the card |
+| A card | Its own page: its step, who works on it, its issue, pull request, version and labels, the steps that it passed, and its talk | the session that holds the card, or the drafter about this card |
 
 「總覽」 goes back in one click.
 
