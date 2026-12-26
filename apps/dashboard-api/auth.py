@@ -18,7 +18,7 @@ LIB_DIR = Path(os.environ.get(
 ))
 sys.path.insert(0, str(LIB_DIR))
 
-from lib.db import get_conn
+from lib.db import get_conn  # noqa: E402
 
 ALGORITHM = "HS256"
 SESSION_DAYS = 30

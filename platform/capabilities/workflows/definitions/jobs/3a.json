@@ -96,10 +96,10 @@
       "gate": null
     },
     {
-      "text": "slide-office-hours（status: signed-off 才准生成）· gstack-design-review (gstack) · check-html-figure.mjs",
+      "text": "slide-office-hours（status: signed-off 才准生成）· slide-review（逐頁排版，定版前要通過）· gstack-design-review (gstack) · check-html-figure.mjs",
       "gaps": [],
       "stage": "Check",
-      "note": "硬閘門；視覺一致；圖檔切版與字級",
+      "note": "硬閘門；逐頁切版、字級、色塊；視覺一致；圖檔切版與字級",
       "id": "3a-check",
       "order": 3,
       "skill_refs": [
@@ -109,12 +109,17 @@
           "mode": "core"
         },
         {
+          "source": "rivendell",
+          "name": "slide-review",
+          "mode": "core"
+        },
+        {
           "source": "gstack",
           "name": "gstack-design-review",
           "mode": "core"
         }
       ],
-      "action": "硬閘門；視覺一致；圖檔切版與字級",
+      "action": "硬閘門；逐頁切版、字級、色塊；視覺一致；圖檔切版與字級",
       "condition": null,
       "gate": null
     },

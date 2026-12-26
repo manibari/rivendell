@@ -116,7 +116,7 @@
       "gate": null
     },
     {
-      "text": "qa-planner → qa-auto → gstack-review (gstack) ｜ 視情況：qa-journey（有旅程要走）、qa-dataflow（動到資料寫入時 HARD GATE）、gstack-qa、gstack-design-review (gstack)",
+      "text": "qa-planner → qa-auto → gstack-review (gstack) ｜ 視情況：qa-feature-tree（每個按鈕有沒有測到、還差幾個）、qa-journey（有旅程要走）、qa-dataflow（動到資料寫入時 HARD GATE）、gstack-qa、gstack-design-review (gstack)",
       "gaps": [],
       "stage": "Check",
       "note": "QA 計畫 → 自動測試 → diff 審查",
@@ -137,6 +137,11 @@
           "source": "gstack",
           "name": "gstack-review",
           "mode": "core"
+        },
+        {
+          "source": "rivendell",
+          "name": "qa-feature-tree",
+          "mode": "conditional"
         },
         {
           "source": "rivendell",

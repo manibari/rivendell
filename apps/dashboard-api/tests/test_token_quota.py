@@ -581,8 +581,8 @@ class UsageLimitHitTest(unittest.TestCase):
         self.now = time.time()
 
     def tearDown(self) -> None:
-        for patch in self.patches:
-            patch.stop()
+        for active in self.patches:
+            active.stop()
         self.tmp.cleanup()
 
     def window(self, result: dict, source: str) -> dict:

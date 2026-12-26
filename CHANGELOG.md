@@ -42,6 +42,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.22.1 — main 的檢查恢復綠燈 — 2026-12-26
+
+- RIV-077 CI-GREEN: the checks of main pass again and a red check stops a merge (1a85dd6)
+
 ## 0.22.0 — 門下省審票：五個問題，不合理就退回 — 2026-12-26
 
 - RIV-066 TICKET-GATE: the gate reads each new ticket before work starts and returns an unreasonable one with the reason (4a2f170)
