@@ -5,10 +5,15 @@ Date: 2026-12-25. The owner approved the structure: 「中書(擬稿) -> 門下(
 「開發跟 QA 應該要是同一組的前後關係吧」「就像 太守 <-> 刺史 的關係」.
 Second decision of the same day: 「每個專案有自己的一套體制」「不要讓所有專案都共用一套體系」「這樣太亂」.
 Flow: `docs/flows/dev-console-flow.md`. Mockup: `apps/dashboard-web/mockups/dev-console/console.html`.
+That mockup is from before the 19 gates; RIV-065 replaces it with the one that the owner approved on 2026-12-27.
 
 Third decision, 2026-12-26: plain names (「不要用州府這種感覺的好嗎，之前用這個是因為要讓你好理解」), an overview with three numbers and the
 place of each ticket, and a settings page. The owner on the names, the dispatcher and the settings page: 「可以，把設計文件改成這一版」.
-After that the owner described a new overview (see 總覽). It is drawn; the owner did not confirm the drawing yet.
+After that the owner described a new overview (see 總覽).
+
+Fourth decision, 2026-12-26 and 2026-12-27: 19 gates in five parts, five states, the record and the time of each card (see "The 19 gates").
+The owner: 「我覺得你的區域邊界不明確 / 感受不到是一關一關的感覺」「你不要把應關卡省略掉好不好」, then on the mockup 「我覺得可以了」, and on the
+real tickets of the trial page 「目前看起來正確」.
 
 The quotes above are the first words of the owner. Later decisions changed them; the text below holds the last one.
 
@@ -24,7 +29,11 @@ The quotes above are the first words of the owner. Later decisions changed them;
 | developer | 開發 | Does the cards of its team |
 | QA | QA | Checks one card of its team |
 | system QA | 整體 QA | Checks the whole system after each merge |
-| stock | 還沒審, 停住 | Open tickets that nobody works on: written but not checked, or "in progress" with no session |
+| part | 需求, 準備, 開發, 合併, 上線 | Five groups of gates. Each part is one page |
+| step at a gate, "the 19 gates" | 關 | One of the 19 steps of a card. The word "gate" alone means the person of gate 3 (審票) |
+| state | 排隊, 處理中, 卡住, 等你, 暫緩 | What happens to the card at its gate now |
+| record | 走過的紀錄 | One line for each result at a gate: time, gate, who, model, result, reason |
+| stock | 排隊 at 審票 or 派工 | Open tickets that nobody works on |
 | session | session | The memory behind a person for one card |
 
 A person stays. A session belongs to one card and ends with it.
@@ -101,8 +110,8 @@ them now. The quotes of the owner in this file keep the words that they used.
 | 中書省, 中書舍人 | drafter, 需求助理 |
 | 門下省, 給事中 | gate, 審票員 |
 | 尚書省, 都省 | dispatcher, 調度 |
-| 地方, 州 | the step 開發, team, 組 |
-| 中央 | the step 合併上線 |
+| 地方, 州 | the part 開發, team, 組 |
+| 中央 | the parts 合併 and 上線 |
 | 刺史 (in the first quotes 太守) | developer, 開發 |
 | 監察御史 (in the first quotes 刺史) | QA |
 | 侍御史, 御史臺 | system QA, 整體 QA |
@@ -210,7 +219,7 @@ Owner 2026-12-26: 「中書省的定位要跟 claude code 一樣，不要我講�
    draft makes a new revision. The button sends the talk ID and the revision that the owner saw. When the draft changed after that, the
    console opens nothing and shows the new one. A revision opens its cards one time only, also after a second click.
    One agreement opens all cards of the plan as GitHub issues. The agent has no permission to open an issue; the console opens
-   them after the button. Thus the rule does not depend on the model. `sk tickets plan` does not exist yet (RIV-067).
+   them after the button. Thus the rule does not depend on the model. `sk tickets plan` does not exist yet (RIV-081).
    One exception: a new need from the system QA. The console opens that issue without the button, because the owner said so.
    The limit of 3 waiting cards does not stop it.
 
@@ -292,18 +301,21 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | What is live | Deployment `production` with its status | The number next to the project name comes from here, not from the release |
 | End of a card | Issue closed as `completed`, after the deployment succeeded | Not done: `not planned`. The same as another one: `duplicate`, with the link |
 
-| Station | Label |
+| Label | Gate, when no record says something else |
 |---|---|
-| Stock: at 審票 with no label, at 開發 when it says "in progress" | none of the labels below, or `status:in-progress` with no session and no `owner:decide` (a fault that the stock line counts) |
-| The drafter | `gate:returned`. A plan that is not agreed is not an issue yet |
-| The gate | `gate:waiting` |
-| 開發: to assign, queue, in work | `gate:passed`, `status:queued`, `status:in-progress` |
-| 開發: QA waits or checks, returned | `status:qa`, `status:returned` |
-| 開發: passed, waits for the other cards of its branch | `status:passed` |
-| 合併上線: merge | `status:merge` |
-| 合併上線, system QA | `status:review` (it exists and means "waits for acceptance") |
-| 合併上線: release | `status:release` |
+| none of the labels below | 3 |
+| `gate:returned` | 2. A plan that is not agreed is not an issue yet |
+| `gate:waiting` | 3 |
+| `gate:passed` | 4 |
+| `status:queued`, `status:returned` | 6 |
+| `status:in-progress` | 7 with a live session. With none, the records decide; a card with no record goes to 3 |
+| `status:qa` | 9, or 10 after the review passed |
+| `status:passed` | 11 |
+| `status:merge` | 12 |
+| `status:review` | It is in main. 10 while it has no acceptance, else 14 |
+| `status:release` | 15 |
 
+The labels of the gates 4, 5, 8, 13 and 16 to 18 do not exist. Their records decide (see "Where a card is, from its records").
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -333,22 +345,109 @@ Checked on 2026-12-26 with the login of the owner:
 Not used: Projects (a second place for the station, and the login has no permission for it) and Discussions (the talk is in
 Claude Code).
 
-## The way of a card and its checks
+## The 19 gates
 
-Owner 2026-12-25 and 2026-12-26: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」「部署完成後，卡片才算結案」
-「中書省擬玩卡，哪就往下派了，不應該還在中書省看到狀態」. A card is at one station only.
-The numbers are proposals; the owner saw them and did not decide them yet.
+Owner 2026-12-25 to 2026-12-27: 「這才是我要的機械檢查」「不然 chimeserp 積票問題會再發生」「部署完成後，卡片才算結案」「上線後就不 QA 了嗎」.
+A card is at one gate only. The numbers of the limits are proposals; the owner saw them and did not decide them yet.
 
-Owner 2026-12-26: 「都省合併、上線、侍御史 在流程上有點不清晰」「刺史跟監察御史 應該還是要在同一個頁面，只是我們知道來自不同單位」.
-So the screen shows the way of a card. Two pages hold the five steps after the gate:
+| Part | Gate | Who | Passed when | Not passed | Unit | Program today |
+|---|---|---|---|---|---|---|
+| 一、需求 | 1 釐清需求 | drafter | The owner agrees with 我的理解 | Asks again | card | No (RIV-067, RIV-081) |
+| | 2 開票 | drafter | The issue has acceptance items | Writes again | card | `scripts/tickets.py` |
+| | 3 審票 | gate | The five questions pass | 2 | card | `sk gate` |
+| 二、準備 | 4 系統設計 | developer | It says which data changes and who may see it | 2 | card | A person or Claude |
+| | 5 看畫面 | owner | The owner says yes. A card with no screen skips it | 4 | card | A person or Claude |
+| | 6 派工 | dispatcher | A team starts the card | Waits for a team | card | No (RIV-070) |
+| 三、開發 | 7 寫程式 | developer | The change is committed | The same developer continues | card | `sk code exec` |
+| | 8 測試 | developer | All tests pass | 7, the same developer | card | Tests of the project |
+| | 9 互審 | another maker | Each item passes | 6, first in the queue | card | `sk pr review` |
+| | 10 逐條驗收 | QA | Each acceptance item has evidence | 6, first in the queue | card | No (RIV-070) |
+| | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10 | Waits | card | No (RIV-070) |
+| 四、合併 | 12 合併前測試 | dispatcher | Tests pass with the newest main | 6, first in the queue | branch | `sk pr merge` checks it |
+| | 13 合併 | dispatcher | It is in main | 12 | branch | `sk pr merge` |
+| | 14 整體 QA | system QA | The whole system works | The merge is reverted, then 6. A new need goes to 1 | branch | No |
+| 五、上線 | 15 出版本 | dispatcher | It has a version number | Does it again | version | `sk release` |
+| | 16 部署 | dispatcher | The deployment succeeded | The version before | version | No |
+| | 17 上線檢查 | dispatcher | The site answers with the correct version | The version before, then 6 | version | No |
+| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault: the version before, then 6. Others go to 1 | card | No |
+| | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
-| Page | Step | Who | Goes on when |
-|---|---|---|---|
-| 開發 | 1 do the card | developer | The work is ready |
-| 開發 | 2 check this card | QA | Passed. Else back to step 1 |
-| 合併上線 | 1 merge into main | dispatcher | Merged. One branch at a time |
-| 合併上線 | 2 check the whole system | system QA | Passed. Else the merge is reverted and the card goes back to 開發 |
-| 合併上線 | 3 live, close | dispatcher | The deployment succeeded |
+- **Gate 7 holds only a card that a session writes now, or a session that stopped.** All other work waits at gate 6. Owner 2026-12-27:
+  「寫程式 82 張，是在等還在已經在寫」「還在等的為什麼不是在派工」. On that day none of the 82 had a session.
+- A card that gate 9, 10, 12, 14, 17 or 18 returns goes to gate 6 and stands first. The dispatcher gives it to the same team
+  first; the session of the developer continues there. The card shows 退回重做 and its round.
+- After two returns the card leaves its branch (see "Card, branch, main, version").
+- Today a version is made at the merge, so gate 15 comes right after 13 in time. The console shows a card with a version at the gate
+  that its records give. The order of the table is the target.
+
+### The state of a card
+
+The first rule that is true decides.
+
+| Order | State | Rule |
+|---|---|---|
+| 1 | 暫緩 | The issue has the hold label of the project. It has no live session |
+| 2 | 處理中 | A live run record or session works on this card now |
+| 3 | 等你 | At gate 5 a drawing has no answer, or the issue has `owner:decide` |
+| 4 | 卡住 | A session stopped with no result; or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
+| 5 | 排隊 | All others. The card says what it waits for |
+
+A hold label with a live session shows 處理中, because work goes on; that is a fault that `sk loop check` reports.
+At gate 6 a card is 排隊, not 卡住, also after a long time: the time on the card shows it. The program starts a stopped session one time again;
+after the second stop the card is 卡住 and the owner gets a message. The owner gets messages for 卡住, 等你 and 結案 only.
+
+### Where a card is, from its records
+
+The console computes the gate from GitHub and the run records. It never guesses a gate that has no record: such a gate shows 沒有紀錄.
+The first rule that is true decides.
+
+| Order | Fact | Gate |
+|---|---|---|
+| 1 | A live run on this card | 9 for a review run, 10 for an acceptance run, else 7 |
+| 2 | Open pull request, still a draft, no live run | 6, 寫到一半 |
+| 3 | Open pull request; the newest acceptance failed | 6, 退回重做 |
+| 4 | Open pull request; the newest acceptance has open items and no failed one | 10 |
+| 5 | Open pull request; for at least one model, its newest review says "changes needed" | 6, 退回重做 |
+| 6 | Open pull request; no review | 9 |
+| 7 | Open pull request; review passed, no acceptance | 10 |
+| 8 | Open pull request; review and acceptance passed | 11 while another card of the branch did not pass, else 12 |
+| 9 | In main; the newest acceptance failed | 6, 退回重做 |
+| 10 | In main; no acceptance, or one with open items | 10 |
+| 11 | In main; accepted, not walked on the live site | 18, or 14 when the project records the system QA |
+| 12 | In main; accepted and walked on the live site | 19 |
+| 13 | A drawing with no answer of the owner | 5 |
+| 14 | The owner agreed to the drawing | 6 |
+| 15 | `gate:returned` | 2 |
+| 16 | A gate record or `gate:passed` | 4 |
+| 17 | None of these | 3 |
+
+A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
+names in `.sk/court.json`. "In main" means that a commit on main names the ticket. Records win over a station label.
+Each program leaves one such comment on the issue at its gate.
+
+### The time of a card
+
+Owner 2026-12-27: 「我要在票上加一個時間功能」, 「現在先這樣，讓我知道花多久」. There is no due date and no reminder.
+
+| Time | From | To |
+|---|---|---|
+| 開票到現在 | The issue was created | Now, or the time it closed |
+| 在這一關 | The newest record of another gate | Now |
+| 花最久的一關 | The sum of the steps of each gate | The gate with the largest sum |
+
+- The time of a step is the time from the record before it to its own record. Work and waiting are together; the records cannot
+  separate them. The page says so.
+- A gate with no record adds its time to the next gate that has one.
+- With no record at all, the page says that there is no record. It does not show 0.
+- A card on a page shows 在這一關. The page of a card shows the three times and the record with the hour and the minute.
+
+### How the owner follows a card
+
+- The search field on each page finds a card by its number or its words, closed cards too.
+- 「追蹤這張」 keeps the card at the top of 總覽 with its gate and its last result.
+- The page of a card shows the 19 gates, what happens now, what comes next, and the record.
+- At gate 5 the drawings of the card are on its page, at the desktop and the phone width.
+- A gate shows its number of cards and how many are 在做, 在等, 卡住, 等你 and 暫緩.
 
 ### Card, branch, main, version
 
@@ -358,11 +457,11 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
 
 | Step | Unit | Why |
 |---|---|---|
-| developer | One card, in the branch of the team. Its commits name the card | The work of one card can be taken out again |
-| QA | One card | Is this card correct? A passed card waits in the branch (`status:passed`) |
-| Dispatcher, merge | The whole branch, one at a time, when all its cards passed | One pull request that lists its cards. The version number is given here |
-| system QA | main after that merge | It finds what is correct alone and wrong together |
-| Dispatcher, live | One version | The newest version that the system QA passed. It holds each version below it |
+| Gates 7 and 8, developer | One card, in the branch of the team. Its commits name the card | The work of one card can be taken out again |
+| Gate 10, QA | One card | Is this card correct? A passed card waits in the branch (`status:passed`) |
+| Gates 12 and 13, dispatcher | The whole branch, one at a time, when all its cards passed | One pull request that lists its cards. The version number is given here |
+| Gate 14, system QA | main after that merge | It finds what is correct alone and wrong together |
+| Gates 15 to 17, dispatcher | One version | The newest version that the system QA passed. It holds each version below it |
 
 - The dispatcher puts cards of one subject in one branch, for example one plan of the drafter. Proposal: 5 cards at most, and one day at most.
 - A card that does not pass after two rounds leaves the branch: a new branch from main gets the commits of the cards that passed,
@@ -374,29 +473,29 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
 - One pull request for each branch, with one itemized review for each card. The owner confirmed it on 2026-12-26
   (「可以，改成每個 branch 一個 PR」); it replaces 「每張票走一個 PR」 of 2026-12-23. In use since version 0.23.0 (RIV-078).
 
-| Station | Limit that a program enforces |
+| Gate | Limit that a program enforces |
 |---|---|
-| The drafter | While 3 cards of a project wait for the owner, the drafter opens no new card. A card in work can still get `owner:decide` |
-| The gate | One session for each card, 3 at the same time. A card with no pass does not go on |
-| 開發, developer | 1 card in work for each team; no next card while 2 cards have `status:qa` in that team |
-| 開發, QA | 1 card in check for each team, the others wait; a waiting card is a fault only after 30 min with no check in that team. The model is not the model that wrote the card |
-| 合併上線, merge | One branch at a time: newest main, tests, merge. The next one waits for the result of the system QA (open proposal 3). No branch with a card that did not pass. When only newest main was added and there was no conflict, the program writes `sk/qa` again on the new commit after the tests pass. A conflict goes back to the team |
-| 合併上線, system QA | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code. The model is not the model that wrote the card |
-| 合併上線, release | Version, deployment, health check, close. No card without the pass of the system QA |
+| 1 and 2, drafter | While 3 cards of a project wait for the owner, the drafter opens no new card. A card in work can still get `owner:decide` |
+| 3, gate | One session for each card, 3 at the same time. A card with no pass does not go on |
+| 7, developer | 1 card in work for each team; no next card while 2 cards of that team wait at gate 9 or 10 |
+| 10, QA | 1 card in check for each team, the others wait; a waiting card is a fault only after 30 min with no check in that team. The model is not the model that wrote the card |
+| 12 and 13, merge | One branch at a time: newest main, tests, merge. The next one waits for the result of the system QA (open proposal 3). No branch with a card that did not pass. When only newest main was added and there was no conflict, the program writes `sk/qa` again on the new commit after the tests pass. A conflict goes to gate 6 |
+| 14, system QA | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code. The model is not the model that wrote the card |
+| 15 to 19 | Version, deployment, health check, QA on the live site, close. No card without the pass of the system QA |
 
 - The system QA finds two kinds of things. A fault of this merge (an acceptance item, an old function, access, data, speed) stops the
   release. A new need, or an old fault that this merge did not make, does not stop it: the program sends it to 需求 by itself
   (owner 2026-12-26: 「你的整體QA 玩一定會有新的需求，自動拋到需求處寫票啊」). The drafter looks for the same ticket first, writes the
   issue with a link to the merge and the label `from:system-qa`, and the gate checks it as every other one. The owner is asked
-  only when the drafter cannot decide it. The number is on 合併上線, so the owner sees what came back.
-- A fault that the system QA finds goes back to the team, and the QA checks the repair again. It repairs nothing.
+  only when the drafter cannot decide it. The number is on the page 合併, so the owner sees what came back.
+- A fault that the system QA finds goes to gate 6, to the same team first, and the QA checks the repair again. It repairs nothing.
 - 15 cards at most from merge to live. At the limit the dispatcher assigns no new card.
 - `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
   `.sk/court.json` changes a limit.
 - Session: a new card opens a new session. A card that returns to the same team continues its session. In another team it starts
   a new session.
 - Return: the first return goes to the same team, the second to a team with another model. The owner can choose differently.
-- No action for 30 min of awake time: the program starts the step again one time, then the card waits for the owner.
+- No action of a session for 30 min of awake time: the program starts the step again one time, then the card is 卡住 and the owner gets a message.
 - `sk loop check` lists each card that breaks a rule and exits 1. `sk check` calls it, and the overview shows it.
 
 Open, not decided by the owner:
@@ -405,7 +504,7 @@ Open, not decided by the owner:
 2. Deployment. Proposal: one batch each night. A version holds all versions before it, so an urgent card takes the earlier
    ones live too.
 3. The next merge waits until the system QA checked the last one. Then a fault belongs to one branch only, and the program
-   reverts that branch by a pull request. The card with the fault goes back to the team; the others go into the next branch. It is slower: the checks of the system QA set the number of merges in a day.
+   reverts that branch by a pull request. The card with the fault goes to gate 6; the others go into the next branch. It is slower: the checks of the system QA set the number of merges in a day.
 4. A fault after the deployment. Proposal: the health check fails, the program puts the version before back, and opens a card.
 5. How the owner gets a message for `owner:decide`: GitHub sends none for an action of the same account.
 6. What always goes to the owner. Proposal: money amounts, who may see what, deleting data, a card with 3 returns.
@@ -415,23 +514,23 @@ Open, not decided by the owner:
 
 Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合適，積壓幾百張 ticket」.
 
-- Flow and stock are two things. A card is in the flow when it has a station label or `owner:decide`, except `status:in-progress`
-  with no session and no `owner:decide`. A plan (an issue with sub-issues) and the pinned issue 「每日重點」 are neither. All other
-  open issues are stock. The stock has no place of its own before 需求: these tickets are written already (owner: 「票都寫好了，還沒排進來，這應該要在開發端卡住吧」
-  「是沒審，還是還沒輪到」「都不該在需求前面啊」). The console says which one it is:
+- Each open ticket is at one of the 19 gates. A plan (an issue with sub-issues) and the pinned issue 「每日重點」 are not cards.
+  Stock is the cards that wait at gate 3 or 6 (owner: 「票都寫好了，還沒排進來，這應該要在開發端卡住吧」「是沒審，還是還沒輪到」
+  「都不該在需求前面啊」). The console says which one it is:
 
-  | The ticket | Stands at | Shown as |
+  | The ticket | Gate | Shown as |
   |---|---|---|
-  | Written, no pass of the gate | 審票 | 還沒審 |
-  | Passed the gate, no team is free | 開發 | 審過了，還沒輪到 |
-  | "In progress", but no session works on it | 開發 | 停住，沒人在做 |
+  | Written, no pass of gate 3 | 3 審票 | 還沒審過 |
+  | "In progress", but no session and no record | 3 審票 | 標「進行中」，但找不到程式，重新審票 |
+  | Ready, no team is free | 6 派工 | 等派工 |
+  | Returned, nobody writes it | 6 派工 | 退回重做, with the reason |
 
-  A ticket from before the gate has no pass, so it stands at 審票. The program does not guess a pass.
+  A ticket from before gate 3 has no pass, so it stands there. The program does not guess a pass.
 - The gate takes a ticket from the stock only when a reviewer is free, and the dispatcher gives a card out only when a team has a free place. New stock does not make the flow longer.
 - The stock page has four groups: "in progress" with no session, not touched for 30 days, similar to another one, still valid.
 - The drafter checks the first three groups and gives one proposal for 20 cards. The owner agrees one time, then GitHub changes.
   A card whose number is in a commit on main is not finished by that fact; the QA checks it before it closes.
-- A column shows 4 cards, then 「還有 N 張」, which adds 20. The cards that wait for the owner are first. A title has two lines
+- A gate shows 6 cards, then 「還有 N 張」. The cards that wait for the owner are first. A title has two lines
   at most.
 - Tested in the mockup with 300 cards in each of 8 places (2,400) at 4 widths: no sideways scroll, a page opens in less than
   50 ms. Open `console.html?x=300`.
@@ -441,10 +540,10 @@ Owner 2026-12-26: 「uiux 要考量到極端狀況，現在 chimeserp 剛好合�
 
 Owner 2026-12-26: 「一頁太多資訊了」「如果我要看細節就是到對應的流程頁看」「專案竟然沒有地方看版本號嗎」.
 
-- Every project has the same pages: 總覽, 需求, 審票, 開發, 合併上線, and 設定.
-- 開發 is a list, one row for each team (owner: 「應該也要是專案列表的概念，我點進去才會看細節」), with its branch. The list and the page
-  of one team have the same four columns: 還沒做, 開發中, QA 中, 過了等合併. A card moves from left to right.
-- 合併上線 has three steps from left to right: merge, system QA, live. The cards are in groups: by branch, then by version.
+- Every project has the same pages: 總覽, one page for each of the five parts (需求, 準備, 開發, 合併, 上線), and 設定.
+- The page of a part has one column for each of its gates, from left to right. The head of a column says who does it, when a card
+  passes, where it goes when it does not pass, and 「程式還沒做」 when no program does it yet. A card moves from left to right.
+- 開發 also shows each team with its branch and how many of its cards passed. 合併 groups the cards by branch, 上線 by version.
 - A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of
   that card: its step, who works on it, its issue, pull request, release and labels, and the steps that it passed. Its talk with the
   drafter opens at the bottom of the same page. (The mockup that the owner saw on 2026-12-27 has this page. It replaces the
@@ -452,7 +551,7 @@ Owner 2026-12-26: 「一頁太多資訊了」「如果我要看細節就是到�
 - The live version stands next to the project name, on each page. A click lists the versions: live, waiting, and the
   cards of each one.
 - A talk is with one session, never with a step (owner: 「我不會跟地方說，而是針對某個 session 對話」). 總覽 and 需求 have the
-  input of the drafter. In a team, at the gate and at the system QA, 「跟他說」 selects the session, shows what it did, and
+  input of the drafter. On the page of a card, 「跟他說」 selects the session, shows what it did, and
   opens the input. The dispatcher is a program and has no input.
 
 ### 總覽
@@ -461,14 +560,13 @@ Owner 2026-12-26: 「總覽就是我有多少票，現在在哪裡，最上面�
 
 | Part | Shows | Source |
 |---|---|---|
-| Three numbers | 還沒做完: all open tickets, and the change of this week. 等你處理: cards with `owner:decide`, stalled, or with no system QA. 這週做完: closed as completed in 7 days, and the live version | Issues; deployment |
-| 票現在在哪 | Four places from left to right: 需求, 審票, 開發, 合併上線. Each one has its number and its cards | Station labels |
+| Three numbers | 還沒做完: all open tickets, and the change of this week. 等你處理: cards with the state 等你. 這週做完: closed as completed in 7 days, and the live version | Issues; deployment |
+| 你在追蹤 | The cards that the owner follows, with the gate and the last result | Records of the card |
+| 票現在在哪 | The five parts and their 19 gates. Each one has its number and its cards | Records of the card, labels |
 
-- The numbers of the four places add up to 還沒做完. The page never shows two different totals.
-- The stock shows as numbers, not as single tickets: 審票 has three groups (still valid, similar to another one, not touched for
-  30 days), and 開發 has 停住 and 還沒輪到. A click opens the list.
-- 開發 shows for each team: its name, its branch, one bar for each card, and how many passed. With 3 teams or less, also the
-  cards that did not pass yet. With more teams, one row for each team.
+- The numbers of the 19 gates add up to 還沒做完. The page never shows two different totals.
+- The stock shows as a number at gate 3 or 6. A click opens the list. Gate 3 has three groups there: still valid, similar to another
+  one, not touched for 30 days.
 - No stages, no "N left to the goal" and no forecast date. Owner: 「你這個設計絕對不行，這個是在已經有確定的框架下才能搞的」
   「實際上，大多數專案的框架不是這樣的」. The tickets of a project grow while the work goes on.
 - Tested in the mockup with 2 and with 10 teams at 4 widths.
