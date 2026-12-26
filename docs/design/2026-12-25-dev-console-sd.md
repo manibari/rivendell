@@ -376,8 +376,8 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 - "Writes now" has two proofs: a live run record of a writer for this ticket, or a worktree whose branch names the ticket and that
   changed in the last 20 minutes (a Claude session that writes by itself leaves no run record). When the run record says that the run
   ended, only a change after that end counts as the second proof. A session that is known to be stopped is thus never a writer. A run that only reads, for example a scout, is not a writer.
-- The column "Not passed" says where a card goes. A card that comes back to gate 6 stands first there. The dispatcher gives it to the same team
-  first; the session of the developer continues there. The card shows 退回重做 and its round.
+- The column "Not passed" says where a card goes. A card that comes back to gate 6 stands first there. At the first return the dispatcher gives it to the
+  same team, and the session continues; at the second return a team with another model gets it, with a new session. The card shows 退回重做 and its round.
 - Gate 4 leaves a record that says if the card has a screen. With a screen, gate 4 passes when the drawing is on the issue. Without one, the card goes to 6.
 - After two returns the card leaves its branch (see "Card, branch, main, version").
 - Today a version is made at the merge, so gate 15 comes right after 13 in time. The console shows a card with a version at the gate
@@ -515,7 +515,7 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
   (owner 2026-12-26: 「你的整體QA 玩一定會有新的需求，自動拋到需求處寫票啊」). The drafter looks for the same ticket first, writes the
   issue with a link to the merge and the label `from:system-qa`, and the gate checks it as every other one. The owner is asked
   only when the drafter cannot decide it. The number is on the page 合併, so the owner sees what came back.
-- A fault of this merge that the system QA finds goes to gate 6, to the same team first, and the QA checks the repair again. It repairs nothing.
+- A fault of this merge that the system QA finds goes to gate 6, and the QA checks the repair again. It repairs nothing.
 - 15 cards at most from merge to live. At the limit the dispatcher assigns no new card.
 - `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
   `.sk/court.json` changes a limit.
