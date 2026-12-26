@@ -440,7 +440,7 @@ The first rule that is true decides.
 | 16 | N is a drawing that waits for the owner | 5 |
 | 17 | N is a "no" of the owner to a drawing | 4 |
 | 18 | N is a "yes" of the owner to a drawing, or a pass of gate 4 that says that the card has no screen | 6 |
-| 19 | A label of gate 6 or later in the label table | The gate of that label |
+| 19 | A label of gate 6 or later in the label table | The gate of that label. For a gate from 14 to 18 that the project does not record: the next one that it records, or 19 |
 | 20 | Gate 3 has a pass, from its record or else its label | 4 |
 | 21 | None of these, also `gate:waiting` or `status:in-progress` alone | 3 |
 
