@@ -188,7 +188,10 @@ def export(rows=None):
 def sync_accepted(rows):
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("Duplicate ticket ID")
+    # A ticket that acceptance returned has several deliveries. Its acceptance is for the
+    # version on the ticket, not for the version that failed.
     completed = {r["id"]: r["closedAt"] for r in rows if r["status"] == "done"}
+    versions = {r["id"]: r["version"] for r in rows if r["version"] != "-"}
     count = 0
 
     def verify(match):
@@ -196,7 +199,9 @@ def sync_accepted(rows):
         delivery = json.loads(match[1])
         ids = delivery.get("work_ids")
         if (delivery.get("verified_on", False) is not None or not ids
-                or not all(completed.get(key) for key in ids)):
+                or not all(completed.get(key) for key in ids)
+                or any(versions.get(key, delivery["version"]) != delivery["version"]
+                       for key in ids if delivery.get("version"))):
             return match[0]
         latest = max(datetime.fromisoformat(completed[key].replace("Z", "+00:00")) for key in ids)
         count += 1

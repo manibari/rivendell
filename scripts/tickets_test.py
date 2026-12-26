@@ -139,6 +139,18 @@ class TicketTests(unittest.TestCase):
         self.assertIn("Updated 0", self.command("sync-accepted"))
         self.assertIn("RIV-007", self.command(*NEW))
 
+    def test_sync_accepted_leaves_the_version_that_failed(self):
+        self.seed("COMPLETED")
+        data = json.loads(self.db.read_text())
+        data["issues"][-1]["body"] = "zh: a\nmodule: test\nversion: 1.2.4\n\nnote"
+        self.db.write_text(json.dumps(data))
+        block = '```json\n{"version": "%s", "verified_on": null, "work_ids": ["RIV-001"]}\n```\n'
+        self.ledger.write_text(block % "1.2.3" + block % "1.2.4")
+        self.assertIn("Updated 1", self.command("sync-accepted"))
+        failed, passed = self.ledger.read_text().split("```json")[1:]
+        self.assertIn('"verified_on": null', failed)
+        self.assertNotIn("null", passed)
+
     def test_no_command_except_accept_closes_an_issue(self):
         self.seed("review", None)
         self.ledger.write_text("")
