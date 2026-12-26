@@ -23,7 +23,7 @@ flowchart TD
         G3 -->|No| G2
     end
     subgraph P2[二、準備]
-        G4{4 系統設計<br/>developer} --> G5{5 看畫面<br/>owner}
+        G4{4 系統設計<br/>developer} -->|With a screen: the drawing is there| G5{5 看畫面<br/>owner}
         G5 -->|No| G4
         G4 -->|No screen| G6[6 派工<br/>dispatcher]
         G5 -->|Yes| G6
@@ -66,8 +66,8 @@ flowchart TD
     G18 -.->|Another fault or a new need: the drafter writes a new ticket| G1
 ```
 
-The diagram says where each card goes. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that comes back to
-gate 6 stands first there.
+The diagram says where each card goes. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that did not pass a check
+comes back to gate 6 and stands first there; a card whose writer only stopped keeps its normal place.
 
 ## Side paths (not often)
 
