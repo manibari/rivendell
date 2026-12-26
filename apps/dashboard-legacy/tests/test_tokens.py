@@ -1,12 +1,30 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from lib import tokens
 
 
-class TokenParserTest(unittest.TestCase):
+class RepoHomeTest(unittest.TestCase):
+    """Give each test a home folder that holds code/rivendell as a repo.
+
+    The project name comes from the real folders on the disk, so a test that uses the
+    home of the machine passes only on a machine that has the repo there.
+    """
+
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        (Path(home.name) / "code" / "rivendell" / ".git").mkdir(parents=True)
+        env = patch.dict(os.environ, {"HOME": home.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+
+class TokenParserTest(RepoHomeTest):
     def test_repeated_request_usage_is_counted_once(self) -> None:
         usage = {
             "input_tokens": 10,
@@ -88,7 +106,7 @@ class TokenParserTest(unittest.TestCase):
 
 
 
-class CodexParserTest(unittest.TestCase):
+class CodexParserTest(RepoHomeTest):
     def _rollout(self, events: list[dict]) -> str:
         return "".join(json.dumps(e) + "\n" for e in events)
 

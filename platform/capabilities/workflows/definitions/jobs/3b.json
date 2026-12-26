@@ -71,7 +71,7 @@
       "gate": null
     },
     {
-      "text": "slide-office-hours · sales-material-health（素材沒過期）· gstack-design-review (gstack)",
+      "text": "slide-office-hours · slide-review（逐頁排版）· sales-material-health（素材沒過期）· gstack-design-review (gstack)",
       "gaps": [],
       "stage": "Check",
       "note": "",
@@ -85,6 +85,11 @@
         },
         {
           "source": "rivendell",
+          "name": "slide-review",
+          "mode": "core"
+        },
+        {
+          "source": "rivendell",
           "name": "sales-material-health",
           "mode": "core"
         },
@@ -94,7 +99,7 @@
           "mode": "core"
         }
       ],
-      "action": "slide-office-hours · sales-material-health（素材沒過期）· gstack-design-review (gstack)",
+      "action": "slide-office-hours · slide-review（逐頁排版）· sales-material-health（素材沒過期）· gstack-design-review (gstack)",
       "condition": null,
       "gate": null
     },

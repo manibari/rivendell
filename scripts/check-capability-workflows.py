@@ -6,14 +6,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apps" / "dashboard-legacy"))
 
-from lib.capabilities import load_definitions, project_roles, validate  # noqa: E402
+from lib.capabilities import load_definitions, local_skills, project_roles, validate  # noqa: E402
 from lib.roles import parse_roles  # noqa: E402
 
 
 def main() -> int:
     errors = validate()
     _, jobs = load_definitions()
-    local = {p.parent.name for p in (ROOT / "skills").glob("*/*/SKILL.md")}
+    local = local_skills()
     external = {
         ref["name"]
         for job in jobs.values()

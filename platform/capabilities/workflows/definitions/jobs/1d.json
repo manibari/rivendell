@@ -28,7 +28,7 @@
       "gate": null
     },
     {
-      "text": "cloudflare-tunnel-provision → tunnel-proxy-deploy ｜ 視情況：docker-compose-setup",
+      "text": "cloudflare-tunnel-provision → tunnel-proxy-deploy ｜ 視情況：docker-compose-setup · app-installer（客戶自己開的安裝檔：dmg／msi，不靠 docker）",
       "gaps": [],
       "stage": "Do",
       "note": "從零開網域；FastAPI + Next.js 走 tunnel 的反代坑",
@@ -48,6 +48,11 @@
         {
           "source": "rivendell",
           "name": "docker-compose-setup",
+          "mode": "conditional"
+        },
+        {
+          "source": "rivendell",
+          "name": "app-installer",
           "mode": "conditional"
         }
       ],

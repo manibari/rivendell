@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from routes import workflows
-from lib.capabilities import project_roles, validate
+from lib.capabilities import local_skills, project_roles, validate
 from lib.roles import parse_roles
 
 
@@ -27,7 +27,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(validate(), [])
         root = Path(__file__).resolve().parents[3]
         role_doc = root / "docs" / "skills-by-role.md"
-        local = {path.parent.name for path in (root / "skills").glob("*/*/SKILL.md")}
+        local = local_skills()
         external = {ref["name"] for job in workflows.load_definitions()[1].values() for step in job["steps"] for ref in step["skill_refs"] if ref["source"] == "gstack"}
         self.assertEqual(project_roles(), parse_roles(role_doc, local | external))
         self.assertEqual(project_roles()["totals"]["jobs"], 44)
