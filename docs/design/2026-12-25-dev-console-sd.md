@@ -425,7 +425,7 @@ The first rule that is true decides.
 | 1 | Somebody works on it now | The gate of that work: 7 for a writer, 8 for its test run, 9 for a review, 10 for an acceptance, and for each other gate the work that the table of the 19 gates names there (for example 12 and 13 the merge program, 14 the system QA, 16 the deployment). A run with a purpose that is not in that table does not count |
 | 2 | Its writer stopped with no result, and after that came no work commit and no writer run that ended well | 6, 寫到一半 |
 | 3 | A current result of gate 8, 9, 10, 12, 14, 17 or 18 is "failed" | 6, 退回重做 |
-| 4 | Open pull request, still a draft | 6, 寫到一半 |
+| 4 | Open pull request, still a draft, and the card has no current pass of gate 10. A card that has one goes on to rule 8 | 6, 寫到一半 |
 | 5 | Open pull request; the project records gate 8, and there is no current pass of it | 8 |
 | 6 | Open pull request; no current review, or a review that was started has no current pass yet | 9 |
 | 7 | Open pull request; no current acceptance, or one with open items | 10 |
