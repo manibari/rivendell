@@ -128,11 +128,16 @@ def set_status(row, status):
     write_issue(f"/{row['number']}", labels=labels)
 
 
+def releasable(row):
+    """True for a first release, or for a ticket that acceptance returned to work."""
+    return row["version"] == "-" or row["status"] == "in-progress"
+
+
 def released(row, version, commit):
     """Record a release on the issue. Checks come before the first write."""
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
-    if row["version"] not in ("-", version):
+    if row["version"] != version and not releasable(row):
         raise ValueError(f"{row['id']} already has version {row['version']}")
     if row["version"] == version and row["status"] == "review":
         return  # a second run after a partial failure: nothing to add

@@ -37,3 +37,44 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual([c for c in git.call_args_list if c.args[0] == "tag"],
                          [call("tag", "-a", "v1.3.0", "-m", "1.3.0 — Together")])
         self.assertEqual(mark.call_args_list, [call(row, "1.3.0", "abc1234") for row in rows])
+
+    def released_again(self, status):
+        """Release a ticket that has version 1.2.3. Give the result, the files and the writes."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        old = ["1.2.3", "## Unreleased\n\n## 1.2.3 — First — 2026-12-26\n\n- RIV-070 old\n",
+               '```json\n{"version": "1.2.3", "work_ids": ["RIV-070"]}\n```\n']
+        for name, text in zip(release.FILES, old):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        row = dict(id="RIV-070", number=7, status=status, version="1.2.3", note="", url="u",
+                   slug="TEST", title="Work", zh="", module="release")
+        argv = ["release", "--ticket", "RIV-070", "--kind", "fix", "--title", "Again"]
+        with (patch.object(release, "ROOT", root), patch("sys.argv", argv),
+              patch.object(release.tickets, "read_tickets", return_value=[row]),
+              patch.object(release.tickets, "export"),
+              patch.object(release.tickets, "write_issue") as write,
+              patch.object(release.tickets, "set_status") as label,
+              patch.object(release.subprocess, "run") as run,
+              patch.object(release, "git", side_effect=lambda op, *a:
+                           "abc1234" if op == "rev-parse" else "") as git):
+            run.return_value.returncode = 1
+            code = release.main()
+        new = [(root / name).read_text() for name in release.FILES]
+        return code, old, new, write, label, git
+
+    def test_returned_ticket_gets_a_new_version(self):
+        code, old, new, write, label, _ = self.released_again("in-progress")
+        self.assertEqual(code, 0)
+        self.assertEqual(new[0], "1.2.4\n")
+        self.assertIn(old[1].split("## Unreleased\n\n")[1], new[1])
+        self.assertTrue(new[2].startswith(old[2].rstrip()))
+        self.assertIn("version: 1.2.4", write.call_args_list[-1].kwargs["body"])
+        self.assertEqual(label.call_args.args[1], "review")
+
+    def test_waiting_ticket_keeps_its_version(self):
+        code, old, new, write, label, git = self.released_again("review")
+        self.assertEqual(code, 1)
+        self.assertEqual(new, old)
+        write.assert_not_called()
+        label.assert_not_called()
+        self.assertFalse([c for c in git.call_args_list if c.args[0] in ("commit", "tag")])

@@ -62,7 +62,7 @@ def prepare(args):
         ticket = row["id"]
         if row["status"] not in tickets.ACTIVE:
             raise ValueError(f"{ticket} is closed")
-        if row["version"] != "-":
+        if not tickets.releasable(row):
             raise ValueError(f"{ticket} already has version {row['version']}")
         short_hash = ticket_hash(row["note"], ticket)
         bullets.append("- " + tickets.heading(row) + (f" ({short_hash})" if short_hash else ""))
