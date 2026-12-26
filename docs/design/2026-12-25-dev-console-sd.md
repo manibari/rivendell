@@ -410,10 +410,12 @@ The console computes the gate from GitHub and the run records. It never guesses 
 
 A result of gate 8, 9, 10 or 12 is **current** when no work commit of the ticket came after it. A work commit names the ticket and changes the
 work; a merge of main into the branch, a release commit, and a commit that
-changes only the ticket list or the delivery list (`TODOS.md`, `docs/development/`) are not work commits. Such a commit in main also does not put the ticket "in main".
-A commit that is only on a branch, with no open pull request of the ticket, counts as work only when its title does not start with `docs(qa)` (evidence of the QA) and it is newer than the last merge of the ticket, if there is one.
+changes only the ticket list or the delivery list (`TODOS.md`, `docs/development/`) are not work commits. Evidence of the QA is also not work: a commit
+whose title starts with `docs(qa)` and that changes only files below `docs/` or pictures, in a pull request, on a branch and in main. With a program file in it, it is work. Such a commit in main also does not put the ticket "in main".
+A commit that is only on a branch, with no open pull request of the ticket, counts as work only when it is newer than the last merge of the ticket, if there is one.
 (On 2026-12-27 ChimesERP had 3,376 commits with evidence of the QA on one branch, and old branches of work that never came to main. Without this limit 139 cards stood at a wrong gate.) For a ticket with no merge, the rules 14 to 22 decide:
-work that somebody began on a ticket that the gate never checked does not take it past gate 3. The owner saw these cards at 審票 on 2026-12-27 (「目前看起來正確」). A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
+work that somebody began on a ticket that the gate never checked does not take it past gate 3. This is a choice of the design. The owner saw the page with this result on 2026-12-27 and said
+「目前看起來正確」 about the page as a whole, not about these cards. A move of the card to another branch also ends its results of these gates. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
 A pass of gate 12 is also not current after main or the branch changed, or after the merge stopped or was refused: the branch is tested again. A failure of gate 12 stays current until a work commit of the card (or as the next lines say), or until the card moves to another branch.
