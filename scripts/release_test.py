@@ -38,7 +38,7 @@ class ReleaseTests(unittest.TestCase):
                          [call("tag", "-a", "v1.3.0", "-m", "1.3.0 — Together")])
         self.assertEqual(mark.call_args_list, [call(row, "1.3.0", "abc1234") for row in rows])
 
-    def released_again(self, status):
+    def released_again(self, status, version="1.2.3"):
         """Release a ticket that has version 1.2.3. Give the result, the files and the writes."""
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         old = ["1.2.3", "## Unreleased\n\n## 1.2.3 — First — 2026-12-26\n\n- RIV-070 old\n",
@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
         for name, text in zip(release.FILES, old):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text)
-        row = dict(id="RIV-070", number=7, status=status, version="1.2.3", note="", url="u",
+        row = dict(id="RIV-070", number=7, status=status, version=version, note="", url="u",
                    slug="TEST", title="Work", zh="", module="release")
         argv = ["release", "--ticket", "RIV-070", "--kind", "fix", "--title", "Again"]
         with (patch.object(release, "ROOT", root), patch("sys.argv", argv),
@@ -68,13 +68,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(new[0], "1.2.4\n")
         self.assertIn(old[1].split("## Unreleased\n\n")[1], new[1])
         self.assertTrue(new[2].startswith(old[2].rstrip()))
-        self.assertIn("version: 1.2.4", write.call_args_list[-1].kwargs["body"])
+        write.assert_called_once()  # the comment
+        self.assertIn("version: 1.2.4", label.call_args.kwargs["body"])
         self.assertEqual(label.call_args.args[1], "review")
 
-    def test_waiting_ticket_keeps_its_version(self):
-        code, old, new, write, label, git = self.released_again("review")
-        self.assertEqual(code, 1)
-        self.assertEqual(new, old)
-        write.assert_not_called()
-        label.assert_not_called()
-        self.assertFalse([c for c in git.call_args_list if c.args[0] in ("commit", "tag")])
+    def test_refused_release_changes_nothing(self):
+        # A ticket that waits for acceptance, and a returned one with a newer version than VERSION.
+        for args in (("review",), ("in-progress", "1.10.0")):
+            with self.subTest(args=args):
+                code, old, new, write, label, git = self.released_again(*args)
+                self.assertEqual(code, 1)
+                self.assertEqual(new, old)
+                write.assert_not_called()
+                label.assert_not_called()
+                self.assertFalse([c for c in git.call_args_list if c.args[0] in ("commit", "tag")])

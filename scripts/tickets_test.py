@@ -284,14 +284,17 @@ else:
         self.command(*NEW)
         self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
         for status in ("open", "in-progress"):
-            self.assertIn("only a failed acceptance", self.command("set-status", "RIV-001", status, code=1))
+            self.assertIn("only acceptance and a release",
+                          self.command("set-status", "RIV-001", status, code=1))
         self.assertEqual(self.version("RIV-001"), ("1.2.3", "review"))
 
     def test_an_old_recovery_command_does_not_replace_a_newer_version(self):
         self.command(*NEW)
         self.returned("RIV-001", "1.10.0")
         before = self.db.read_text()
-        self.assertIn("newer version", self.command("mark-released", "RIV-001", "1.9.9", "abc1234", code=1))
+        for version in ("1.9.9", "1.10.0"):
+            self.assertIn("needs a newer one", self.command("mark-released", "RIV-001", version, "abc1234", code=1))
+        self.assertIn("only acceptance and a release", self.command("set-status", "RIV-001", "review", code=1))
         self.assertEqual(self.db.read_text(), before)
 
     def test_recovery_completes_a_new_and_a_returned_ticket(self):

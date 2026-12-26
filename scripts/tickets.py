@@ -117,7 +117,8 @@ def create(row):
     return write_issue(title=heading(row), body=body(row), labels=labels_for(row))
 
 
-def set_status(row, status):
+def set_status(row, status, **fields):
+    """Change the status label. Other fields go in the same write."""
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
     labels = [label for label in row["labels"] if label not in ("status:in-progress", "status:review")]
@@ -125,7 +126,7 @@ def set_status(row, status):
         label = "status:" + status
         ensure_labels([label])
         labels.append(label)
-    write_issue(f"/{row['number']}", labels=labels)
+    write_issue(f"/{row['number']}", labels=labels, **fields)
 
 
 def releasable(row):
@@ -144,18 +145,17 @@ def released(row, version, commit):
         raise ValueError(f"{row['id']} is closed")
     if row["version"] != version and not releasable(row):
         raise ValueError(f"{row['id']} already has version {row['version']}")
-    if row["version"] != "-" and older(version, row["version"]):
-        raise ValueError(f"{row['id']} already has the newer version {row['version']}")
     if row["version"] == version and row["status"] == "review":
         return  # a second run after a partial failure: nothing to add
+    if row["version"] != "-" and not older(row["version"], version):
+        raise ValueError(f"{row['id']} already has version {row['version']}: a returned ticket needs a newer one")
     path = f"/{row['number']}"
-    # The comment comes first, then the version, then the label. A ticket that has this
-    # version and status:review thus has its comment, also when it was in review before
-    # the release. A run that failed after the comment posts a second comment on the
-    # next run; that duplicate is accepted.
+    # The comment comes first. The version and the label go in one write, so a ticket
+    # that is in-progress with this version is always one that acceptance returned.
+    # A run that failed after the comment posts a second comment on the next run;
+    # that duplicate is accepted.
     write_issue(path + "/comments", body=f"released in {version} ({commit})")
-    write_issue(path, body=body(dict(row, version=version)))
-    set_status(row, "review")
+    set_status(row, "review", body=body(dict(row, version=version)))
 
 
 def snapshot_line(row):
@@ -329,9 +329,9 @@ def run(args):
         accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
         row = lookup(rows, args.ticket)
-        if row["version"] != "-" and args.status != "review":
-            raise ValueError("有版本的票只有驗收沒過才會退回 / "
-                             f"{row['id']} has version {row['version']}: only a failed acceptance returns it")
+        if row["version"] != "-" and args.status != row["status"]:
+            raise ValueError("有版本的票，狀態只由驗收和出版本改變 / "
+                             f"{row['id']} has version {row['version']}: only acceptance and a release change its status")
         set_status(row, args.status)
     elif args.command == "mark-released":
         released(lookup(rows, args.ticket), args.version, args.commit)
