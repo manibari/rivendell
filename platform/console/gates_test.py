@@ -31,6 +31,7 @@ class GateTest(unittest.TestCase):
             (Facts(pr=1, history=ready, waiting=True), 11),
             (Facts(pr=1, history=ready+[record(12)]), 13),
             (Facts(pr=1, history=ready), 12),
+            (Facts(work=T), 6),
             (Facts(merged=T), 10),
             (Facts(merged=T, history=ready), 15),
             (Facts(history=[record(5), record(4, "fail")]), 2),
@@ -103,7 +104,7 @@ class GateTest(unittest.TestCase):
         f = Facts(created=T, history=[record(3, minutes=4), record(4, minutes=10),
                                       record(3, minutes=14), record(4, minutes=15)])
         self.assertEqual(times(f, T+1200), dict(open_minutes=20, here_minutes=6,
-                                               longest=dict(gate=3, minutes=8)))
+                                               longest=dict(gate=4, minutes=12)))
 
     def test_forms(self):
         def parse(body, forms=()):

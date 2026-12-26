@@ -62,7 +62,8 @@ def activity(f, runs, runner, change, home, court, labels):
         if g == 9 and start:
             f.reviews[model] = max(start, f.reviews.get(model, 0))
         if run["live"]:
-            f.active = g
+            if f.active != 8 or g != 7:
+                f.active = g
             continue
         summary = folder / "summary.json"
         if run["finished"]:
@@ -73,6 +74,9 @@ def activity(f, runs, runner, change, home, court, labels):
         if g in (7, 8):
             ended = max(ended, end)
         success = run["finished"] and data.get("exit") == 0 and not data.get("stopped")
+        if g == 13 and (data.get("refused") or data.get("result") == "refused"):
+            f.merge_stop = max(f.merge_stop, end)
+            continue
         events.append((end, g, success, start or end, model))
     stops = []
     for end, g, success, start, model in sorted(events):
@@ -94,7 +98,9 @@ def activity(f, runs, runner, change, home, court, labels):
         stops.append(group)
     if runner and runner["live"]:
         data = json.loads((home / ".local/state/sk/runner/state.json").read_text())
-        f.active = purpose(data.get("current") or {}, None, 7) or f.active
+        running = purpose(data.get("current") or {}, None, 7)
+        if f.active != 8 or running != 7:
+            f.active = running or f.active
     if not f.active and change > ended:
         f.active = 7
     f.stopped = tuple(stops)
@@ -123,7 +129,8 @@ def move_time(pr, history, node, ticket):
 
 def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, now):
     nodes, pulls = snapshot or ({}, {})
-    rows, merges, main, changes = local
+    rows, merges, main, changes, *extra = local
+    ignored = extra[0] if extra else set()
     facts = {}
     for issue in issues:
         number = issue["number"]
@@ -148,7 +155,7 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
             f.branch = parse_iso_timestamp(pr["commits"][-1]["committedDate"])
             for commit in pr["commits"]:
                 title = commit["messageHeadline"]
-                if (commit["parents"]["totalCount"] < 2 and WORK.match(title)
+                if (commit.get("oid") not in ignored and commit["parents"]["totalCount"] < 2 and WORK.match(title)
                         and ticket in TICKET.findall(title.upper())):
                     f.work = max(f.work, parse_iso_timestamp(commit["committedDate"]))
         activity(f, runs.get(ticket, []), runner if runner and runner["ticket"] == ticket else None,

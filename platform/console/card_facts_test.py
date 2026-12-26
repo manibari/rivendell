@@ -1,5 +1,6 @@
 """Check source failures and the full card view."""
 import json
+from time import monotonic
 from unittest.mock import patch
 
 from test_fixtures import DEFAULT_COURT, NOW, OrgFixtureTestCase, make_issue
@@ -69,7 +70,9 @@ class CardFactsTest(OrgFixtureTestCase):
         self.write_issues([make_issue(i, f"RIV-{i}", "A", "Task", labels=["status:queued"])
                            for i in range(1, 851)])
         nodes = [self.node(i, "Gate: model") for i in range(1, 851)]
+        start = monotonic()
         org = self.build([nodes[i:i+100] for i in range(0, 850, 100)])
+        self.assertLess(monotonic() - start, 45)
         self.assertTrue(org["sources"]["cards"]["ok"])
         self.assertEqual(len(org["cards"]), 850)
         self.assertEqual(sum(c["gate"] == 4 for c in org["cards"]), 849)

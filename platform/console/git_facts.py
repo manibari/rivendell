@@ -25,7 +25,7 @@ def iso(ts):
     return datetime.fromtimestamp(ts, timezone.utc).isoformat()
 
 
-def history(log):
+def history(log, work_shas=None):
     commits = {}
     for line in log.splitlines():
         sha, parents, ts, subject = line.split("\x1f", 3)
@@ -59,13 +59,13 @@ def history(log):
             if match := VERSION.match(title):
                 version = max(version or (0, ""), (at, match[1]))
                 continue
-            if len(links) > 1 and key != sha:
+            if len(links) > 1 or not WORK.match(title):
                 continue
-            ids = set(TICKET.findall(title.upper()))
-            tickets.update(ids)
-            if WORK.match(title) and len(links) < 2:
-                for ticket in ids:
-                    latest_work[ticket] = max(latest_work.get(ticket, 0), at)
+            if work_shas is not None and key not in work_shas:
+                continue
+            for ticket in set(TICKET.findall(title.upper())):
+                tickets.add(ticket)
+                latest_work[ticket] = max(latest_work.get(ticket, 0), at)
         if release := VERSION.match(subject):
             for ticket in unreleased:
                 rows[ticket].append(row(iso(stamp), 15, "出版本", "", "pass", release[1]))
@@ -120,19 +120,47 @@ def writers(path, now):
     return active
 
 
+def branch_history(log, rows):
+    # Keep the IDs of list-only commits so PR headlines cannot add them back.
+    ignored = set()
+    latest = {}
+    for block in log.split("\0")[1:]:
+        header, *paths = block.split("\n")
+        sha, stamp, title = header.split("\x1f", 2)
+        if not any(p and p != "TODOS.md" and not p.startswith("docs/development/") for p in paths):
+            ignored.add(sha)
+            continue
+        if WORK.match(title):
+            for ticket in TICKET.findall(title.upper()):
+                latest[ticket] = max(latest.get(ticket, 0), int(stamp))
+    for ticket, at in latest.items():
+        rows[ticket].append(row(iso(at), 7, "開發", "", "pass", "分支已提交程式"))
+    return ignored
+
+
 def read_git(path, now):
     errors = (OSError, subprocess.SubprocessError, ValueError, OverflowError, StopIteration)
     status = {}
+    ignored = set()
     try:
-        rows, merged, main = history(git(path, "log", "origin/main", "--format=%H%x1f%P%x1f%ct%x1f%s"))
+        log = git(path, "log", "origin/main", "--format=%H%x1f%P%x1f%ct%x1f%s")
+        work = git(path, "log", "origin/main", "--full-history", "--no-merges", "--format=%H",
+                   "--", ".", ":(exclude)TODOS.md", ":(exclude)docs/development")
+        rows, merged, main = history(log, set(work.splitlines()))
         status["git"] = dict(OK)
     except errors:
-        rows, merged, main = {}, {}, 0
+        rows, merged, main = defaultdict(list), {}, 0
         status["git"] = make_err("無法讀取本機的主分支紀錄")
+    try:
+        branches = git(path, "log", "--branches", "--remotes", "--not", "origin/main",
+                       "--no-merges", "--no-renames", "--name-only", "--format=%x00%H%x1f%ct%x1f%s")
+        ignored = branch_history(branches, rows)
+    except errors:
+        status["git"] = make_err("無法完整讀取本機的分支紀錄")
     try:
         changes = writers(path, now)
         status["worktrees"] = dict(OK)
     except errors:
         changes = {}
         status["worktrees"] = make_err("無法讀取工作目錄的變更")
-    return (rows, merged, main, changes), status
+    return (rows, merged, main, changes, ignored), status

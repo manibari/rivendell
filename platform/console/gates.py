@@ -10,7 +10,7 @@ LABELS = {
     "merge": 12, "censor": 10, "release": 15,
 }
 WAITS = {
-    2: "退回開票", 3: "等待審票", 4: "等待系統設計", 5: "等你確認畫面", 6: "等待派工",
+    2: "退回開票", 3: "等待審票", 4: "等待系統設計", 5: "等你確認畫面", 6: "等派工",
     8: "等待測試", 9: "等待互審", 10: "等待逐條驗收", 11: "等待同分支的票通過驗收",
     12: "等待合併前測試", 13: "等待合併", 14: "等待整體品質檢查", 15: "等待出版本", 16: "等待部署",
     17: "等待上線檢查", 18: "等待上線後品質檢查", 19: "等待結案",
@@ -58,6 +58,11 @@ def label_gate(labels, stations):
     return max((gate for key, gate in LABELS.items() if gate and stations[key] in labels), default=None)
 
 
+def merge_reset(f):
+    return max((timestamp(r) for r in f.history if r["gate"] == 13
+                and r["result"] == "fail" and timestamp(r) >= f.moved), default=0)
+
+
 def current(f):
     latest = {}
     for r in sorted(f.history, key=timestamp):
@@ -78,10 +83,14 @@ def current(f):
         if timestamp(check) < since:
             del latest[key]
     if check and check["result"] == "pass" and (
-            timestamp(check) < max(f.main, f.branch, f.merge_stop, f.work, f.branch_work, f.moved)
+            timestamp(check) < max(f.main, f.branch, f.merge_stop, f.work, f.branch_work, f.moved, merge_reset(f))
             or 13 in f.stopped or 12 in f.stopped):
         del latest[key]
     return sorted(latest.values(), key=timestamp)
+
+
+def release_gate(f, passed):
+    return next((n for n in range(14, 19) if n in f.recorded and n not in passed), 19)
 
 
 def gate(f):
@@ -94,32 +103,39 @@ def gate(f):
     if any(r["gate"] in RETURNS and r["result"] == "fail"
            and (not r.get("cards") or f.ticket in r["cards"]) for r in rows):
         return 6, "退回重做，等待優先派工"
-    if not f.pr and not f.merged and f.stopped:
-        g = min(12, f.stopped[-1])
-        if g in (9, 10, 12):
-            return g, WAITS[g]
     reviews = {r["model"]: timestamp(r) for r in rows if r["gate"] == 9 and r["result"] == "pass"}
     pending = any(start >= max(f.work, f.moved) and
                   start > (reviews.get(model, 0) if model else max(reviews.values(), default=0))
                   for model, start in f.reviews.items())
     if f.pr:
+        review_due = (pending or 9 in f.stopped or 9 not in passed
+                      or any(r["gate"] == 9 and r["result"] != "pass" for r in rows))
+        acceptance_due = 10 not in passed or 10 in f.stopped
         if f.draft:
-            return 6, "寫到一半，合併請求仍是草稿"
+            if review_due or acceptance_due:
+                return 6, "寫到一半，合併請求仍是草稿"
+            return 11, "等待合併請求結束草稿狀態"
         if 8 in f.recorded and 8 not in passed:
             return 8, WAITS[8]
-        if pending or 9 in f.stopped or 9 not in passed or any(r["gate"] == 9 and r["result"] != "pass" for r in rows):
+        if review_due:
             return 9, WAITS[9]
-        if 10 not in passed or 10 in f.stopped:
+        if acceptance_due:
             return 10, WAITS[10]
         if f.waiting or any(r["gate"] == 12 and r["result"] == "fail" for r in rows):
             return 11, WAITS[11]
         if 12 in passed:
             return 13, WAITS[13]
         return 12, WAITS[12]
+    if f.work > f.merged:
+        return 6, "寫到一半，尚未提出合併請求"
+    if not f.merged and f.stopped:
+        g = 12 if f.stopped[-1] == 13 else f.stopped[-1]
+        if g in (9, 10, 12):
+            return g, WAITS[g]
     if f.merged:
         if 10 not in passed or 10 in f.stopped:
             return 10, WAITS[10]
-        g = next((n for n in range(14, 19) if n in f.recorded and n not in passed), 19)
+        g = release_gate(f, passed)
         return g, WAITS[g]
     newest = next((r for r in reversed(rows) if 2 <= r["gate"] <= 5), None)
     if newest is None:
@@ -139,15 +155,20 @@ def gate(f):
             return 6, WAITS[6]
         if g == 4 and result == "pass" and newest["note"] == "無畫面":
             return 6, WAITS[6]
-    if f.label and f.label >= 6 and not any(r["gate"] == f.label for r in rows):
-        return f.label, WAITS[f.label]
+    if f.label and f.label >= 6:
+        g = f.label
+        if 9 <= g <= 12 and 8 in f.recorded and 8 not in passed:
+            g = 8
+        if g == 15:
+            g = release_gate(f, passed)
+        return g, WAITS[g]
     if 3 in passed or (f.label == 4 and not any(r["gate"] == 3 for r in rows)):
         return 4, WAITS[4]
     return 3, WAITS[3]
 
 
 def repeated_stop(f):
-    return any(count >= 2 for count in Counter(f.stopped).values())
+    return any(count >= 2 for count in Counter(7 if g == 8 else g for g in f.stopped).values())
 
 
 def state(f, g, now):
@@ -166,21 +187,26 @@ def state(f, g, now):
 
 
 def times(f, now):
-    if not f.history or not f.created:
+    if not f.created:
         return dict(open_minutes=None, here_minutes=None, longest=None)
+    end = f.closed or now
     total = Counter()
     previous = here = f.created
-    g = gate(f)[0]
-    for r in sorted(f.history, key=timestamp):
+    records = [r for r in f.history if timestamp(r) <= end]
+    g = gate(replace(f, history=records))[0]
+    for r in sorted(records, key=timestamp):
         at = max(previous, timestamp(r))
         total[r["gate"]] += at - previous
         previous = at
         if r["gate"] != g:
             here = at
-    longest, seconds = total.most_common(1)[0]
-    return dict(open_minutes=int(max(0, (f.closed or now) - f.created) // 60),
-                here_minutes=int(max(0, now - here) // 60),
-                longest=dict(gate=longest, minutes=int(seconds // 60)))
+    longest = None
+    if total:
+        total[g] += max(0, end - previous)
+        number, seconds = total.most_common(1)[0]
+        longest = dict(gate=number, minutes=int(seconds // 60))
+    return dict(open_minutes=int(max(0, end - f.created) // 60),
+                here_minutes=int(max(0, end - here) // 60), longest=longest)
 
 
 def round_number(f):
@@ -217,7 +243,7 @@ def branch_checks(cards):
             repaired = {c.ticket for c in group.values() if c.work > timestamp(check)}
             if not repaired.issuperset(names):
                 work = 0
-        stopped = max(c.merge_stop for c in group.values())
+        stopped = max(max(c.merge_stop, merge_reset(c)) for c in group.values())
         for number, f in group.items():
             if timestamp(check) >= f.moved:
                 result[number] = replace(f, branch_result=check, branch_work=work, merge_stop=stopped)
@@ -232,11 +258,11 @@ def describe(cards, now):
         f = replace(facts, waiting=facts.pr in blocked)
         g, why = gate(f)
         s = state(f, g, now)
-        if s == "暫緩":
+        if s == "暫緩" and g != 6:
             why = "已標記暫緩"
-        elif s == "等你" and g != 5:
+        elif s == "等你" and g not in (5, 6):
             why = "等你決定下一步"
-        elif s == "卡住":
+        elif s == "卡住" and g != 6:
             why = "工作兩次中止，尚無結果" if repeated_stop(f) else "合併請求已超過一天沒有進展"
         if not f.history:
             why = "沒有紀錄，" + why

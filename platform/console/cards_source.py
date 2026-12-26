@@ -13,7 +13,7 @@ FIELDS = {
               "... on CrossReferencedEvent{source{... on PullRequest{number createdAt headRefName title repository{nameWithOwner}}}}}} "
               "comments(last:30){nodes{createdAt body}}",
     "pullRequests": "title body headRefName isDraft createdAt updatedAt commits(last:30){nodes{commit{"
-                    "committedDate messageHeadline parents(first:2){totalCount}}}}",
+                    "oid committedDate messageHeadline parents(first:2){totalCount}}}}",
 }
 
 

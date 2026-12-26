@@ -90,7 +90,7 @@ class RevisionTest(unittest.TestCase):
     def test_label_order(self):
         self.assertEqual(gate(Facts(label=2))[0], 2)
         self.assertEqual(gate(Facts(label=10, history=[record(3)]))[0], 10)
-        self.assertEqual(gate(Facts(label=10, history=[record(10)]))[0], 3)
+        self.assertEqual(gate(Facts(label=10, history=[record(10)]))[0], 10)
         self.assertEqual(gate(Facts(label=10, history=[record(5, "sent")]))[0], 5)
         self.assertEqual(gate(Facts(label=15, pr=1))[0], 9)
 
