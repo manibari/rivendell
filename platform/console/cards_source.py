@@ -8,9 +8,11 @@ from .records import parse_comment
 from .sources import OK, make_err, parse_iso_timestamp
 
 FIELDS = {
-    "issues": "createdAt updatedAt labels(first:100){nodes{name} pageInfo{hasNextPage}} "
+    "issues": "createdAt closedAt updatedAt labels(first:100){nodes{name} pageInfo{hasNextPage}} "
+              "timelineItems(last:10,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{"
+              "... on CrossReferencedEvent{source{... on PullRequest{number createdAt headRefName title repository{nameWithOwner}}}}}} "
               "comments(last:30){nodes{createdAt body}}",
-    "pullRequests": "title body headRefName isDraft updatedAt commits(last:30){nodes{commit{"
+    "pullRequests": "title body headRefName isDraft createdAt updatedAt commits(last:30){nodes{commit{"
                     "committedDate messageHeadline parents(first:2){totalCount}}}}",
 }
 
@@ -69,6 +71,12 @@ def issues(repo, forms):
             record = parse_comment(comment, forms)
             if record:
                 history.append(record)
+        # A mention in another PR does not establish that this card moved.
+        issue["previous"] = []
+        for event in issue.pop("timelineItems", {}).get("nodes", []):
+            source = (event or {}).get("source") or {}
+            if source.get("repository", {}).get("nameWithOwner", "").lower() == repo.lower():
+                issue["previous"].append(source)
         issue["history"] = history
         result[issue["number"]] = issue
     return result
@@ -76,6 +84,7 @@ def issues(repo, forms):
 
 def pulls(repo):
     result = {}
+    candidates = {}
     for pr in pages(repo, "pullRequests"):
         commits = [node["commit"] for node in pr.pop("commits")["nodes"]]
         if not commits or type(pr["isDraft"]) is not bool:
@@ -88,9 +97,11 @@ def pulls(repo):
         pr["commits"] = commits
         ids = re.findall(r"\b[A-Z][A-Z0-9]*-\d+\b", (pr["title"] + " " + pr["headRefName"]).upper())
         ids += re.findall(r"\brefs\s+(#\d+)", pr.pop("body"), re.I)
-        for key in ids:
-            if key not in result or result[key]["updatedAt"] < pr["updatedAt"]:
-                result[key] = pr
+        for key in set(ids):
+            candidates.setdefault(key, []).append(pr)
+    for key, items in candidates.items():
+        newest = max(items, key=lambda p: p.get("createdAt") or p["updatedAt"])
+        result[key] = dict(newest, previous=[p for p in items if p is not newest])
     return result
 
 

@@ -20,17 +20,27 @@ def settings(raw):
         raise ValueError("court.json 的 record_forms 必須是清單")
     seen = set()
     for form in forms:
-        if (not isinstance(form, dict) or not {"head", "gate", "result"} <= form.keys()
-                or form.keys() - {"head", "gate", "result", "who", "note", "failed", "pending", "screen"}
+        if (not isinstance(form, dict) or not {"gate", "result"} <= form.keys()
+                or ("head" in form) == ("contains" in form)
+                or form.keys() - {"head", "contains", "gate", "result", "who", "note", "failed", "pending", "screen"}
                 or type(form["gate"]) is not int or not 1 <= form["gate"] <= 19
                 or any(not isinstance(v, str) or not v.strip() for k, v in form.items()
-                       if k not in ("gate", "screen"))
-                or form["result"] not in RESULTS or form["head"] in seen
+                       if k not in ("gate", "screen", "contains"))
+                or form["result"] not in RESULTS
                 or ("screen" in form and (form["gate"] != 4 or type(form["screen"]) is not bool))):
             raise ValueError("court.json 的 record_forms 格式錯誤")
-        seen.add(form["head"])
+        key = form.get("head")
+        if "contains" in form:
+            words = form["contains"]
+            if (not isinstance(words, list) or not 1 <= len(words) <= 5
+                    or any(not isinstance(w, str) or not w.strip() for w in words)):
+                raise ValueError("court.json 的 contains 需要一至五段文字")
+            key = frozenset(words)
+        if key in seen:
+            raise ValueError("court.json 的 record_forms 有重複條件")
+        seen.add(key)
     return dict(records=gates, hold_label=hold.strip(),
-                record_forms=sorted(forms, key=lambda f: -len(f["head"])))
+                record_forms=sorted(forms, key=lambda f: -len(f.get("head", ""))))
 
 
 def row(at, gate, who, model, result, note):
@@ -57,10 +67,16 @@ def parse_comment(comment, forms=()):
     lines = list(plain_lines(comment["body"]))
     if not lines:
         return None
-    head = lines[0]
+    head = comment["body"].splitlines()[0]
+    if head.strip() != lines[0]:
+        return None
+    if head.startswith("Rewrite:"):
+        return row(at, 2, "開票員", "", "pass", "已重新開票")
     text = "\n".join(lines)
     for form in forms:
-        if not head.startswith(form["head"]):
+        if "head" in form and not head.startswith(form["head"]):
+            continue
+        if "contains" in form and not all(word in head for word in form["contains"]):
             continue
         result = form["result"]
         for key, value in (("pending", "open"), ("failed", "fail")):
@@ -73,7 +89,14 @@ def parse_comment(comment, forms=()):
         note = form.get("note", RESULTS[result])
         if form.get("screen") is False:
             note = "無畫面"
-        return row(at, form["gate"], form.get("who", "專案"), "", result, note)
+        record = row(at, form["gate"], form.get("who", "專案"), "", result, note)
+        if form["gate"] == 12 and result == "fail":
+            cards = re.search(r"^Cards:[ \t]*(.+)$", text, re.M)
+            if cards:
+                ids = [item.strip().upper() for item in cards[1].split(",")]
+                if all(re.fullmatch(r"[A-Z][A-Z0-9]*-\d+", item) for item in ids):
+                    record["cards"] = ids
+        return record
 
     gate = re.search(r"^Gate:\s*([^,\n]+)", text, re.M)
     if gate and (head.startswith("Gate:") or head.startswith(("門下省：退回", "門下省：放行"))):

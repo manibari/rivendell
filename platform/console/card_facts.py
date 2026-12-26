@@ -10,7 +10,9 @@ from .stations import classify_runs, find_team_by_labels
 
 PURPOSES = {"writer": 7, "write": 7, "dev": 7, "code": 7, "test": 8, "tests": 8,
             "review": 9, "reviewer": 9, "cross review": 9, "accept": 10,
-            "acceptance": 10, "qa": 10, "pre-merge": 12, "merge": 13}
+            "acceptance": 10, "qa": 10, "pre-merge": 12, "merge": 13,
+            "system-qa": 14, "release": 15, "deploy": 16, "deployment": 16,
+            "smoke": 17, "live-qa": 18, "close": 19}
 
 
 def load_court(path, home):
@@ -31,6 +33,8 @@ def purpose(data, folder, fallback):
         g = PURPOSES.get(str(role).lower())
         return None if data.get("read_only") and g in (7, 8) else g
     if "gate" in data:
+        if data.get("read_only") and data["gate"] in (7, 8):
+            return None
         return data["gate"] if type(data["gate"]) is int and data["gate"] in ACTIVE else None
     if folder and (folder / "brief.md").is_file():
         with (folder / "brief.md").open(errors="replace") as handle:
@@ -45,7 +49,7 @@ def purpose(data, folder, fallback):
 def activity(f, runs, runner, change, home, court, labels):
     _, _, qa, _ = classify_runs(runs, court["teams"], find_team_by_labels(court["teams"], labels))
     ended = 0
-    stops = []
+    events = []
     for run in runs:
         folder = home / ".local/state/sk/code-runs" / run["folder"]
         path = folder / "run.json"
@@ -53,6 +57,10 @@ def activity(f, runs, runner, change, home, court, labels):
         g = purpose(data, folder, 10 if run in qa else 7)
         if g is None:
             continue
+        model = run.get("model") or data.get("model") or ""
+        start = run["started_ts"] or 0
+        if g == 9 and start:
+            f.reviews[model] = max(start, f.reviews.get(model, 0))
         if run["live"]:
             f.active = g
             continue
@@ -64,18 +72,53 @@ def activity(f, runs, runner, change, home, court, labels):
                or path.stat().st_mtime)
         if g in (7, 8):
             ended = max(ended, end)
-        if run["finished"] and data.get("exit") == 0 and not data.get("stopped"):
-            stops.clear()
+        success = run["finished"] and data.get("exit") == 0 and not data.get("stopped")
+        events.append((end, g, success, start or end, model))
+    stops = []
+    for end, g, success, start, model in sorted(events):
+        if g not in (7, 8, 9, 10, 12, 13) or end < f.work:
             continue
-        last = max([f.work] + [timestamp(r) for r in f.history if r["gate"] == g])
-        if end >= last and (g in (7, 8) or (run["started_ts"] or end) >= last):
-            stops.append(g)
+        if g in (9, 10, 12, 13) and start < f.moved:
+            continue
+        group = 7 if g == 8 else g
+        if success:
+            stops = [stop for stop in stops if stop != group]
+            continue
+        if g in (12, 13):
+            f.merge_stop = max(f.merge_stop, end)
+        if any(timestamp(r) >= start and r["gate"] == g
+               and (g != 9 or not model or model == r["model"]) for r in f.history):
+            continue
+        if g == 13 and any(r["gate"] == 12 and timestamp(r) >= end for r in f.history):
+            continue
+        stops.append(group)
     if runner and runner["live"]:
         data = json.loads((home / ".local/state/sk/runner/state.json").read_text())
         f.active = purpose(data.get("current") or {}, None, 7) or f.active
     if not f.active and change > ended:
         f.active = 7
     f.stopped = tuple(stops)
+
+
+def move_time(pr, history, node, ticket):
+    created = parse_iso_timestamp(pr.get("createdAt"))
+    if not created:
+        return 0
+    if any(r["gate"] == 13 and r.get("pr") and r["pr"] != pr["number"]
+           and timestamp(r) < created for r in history):
+        return created
+    previous = list(pr.get("previous", []))
+    for source in node.get("previous", []):
+        title = source["title"] + " " + source["headRefName"]
+        if ticket in TICKET.findall(title.upper()):
+            previous.append(source)
+    for old in previous:
+        at = parse_iso_timestamp(old.get("createdAt"))
+        if (at and at < created and old.get("number") != pr["number"]
+                and old.get("headRefName") and pr.get("headRefName")
+                and old["headRefName"] != pr["headRefName"]):
+            return created
+    return 0
 
 
 def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, now):
@@ -88,14 +131,18 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
         node = nodes.get(number, {})
         labels = node.get("labels", issue["labels"])
         history = sorted(node.get("history", []) + rows.get(ticket, []), key=timestamp)
-        f = Facts(history=history, main=main, merged=merges.get(ticket, 0),
+        f = Facts(history=history, ticket=ticket, main=main, merged=merges.get(ticket, 0),
                   created=parse_iso_timestamp(node.get("createdAt")) or 0,
+                  closed=parse_iso_timestamp(node.get("closedAt")) or 0,
                   updated=parse_iso_timestamp(node.get("updatedAt")) or 0,
                   recorded=tuple(court["records"]), label=label_gate(labels, court["stations"]),
                   hold=court["hold_label"] in labels, owner="owner:decide" in labels)
         f.work = max((timestamp(r) for r in history if r["gate"] == 7), default=0)
-        pr = pulls.get(f"#{number}") or pulls.get(ticket)
+        matches = [pulls[k] for k in (f"#{number}", ticket) if k in pulls]
+        pr = max(matches, key=lambda p: p.get("createdAt") or p["updatedAt"], default=None)
         if pr:
+            previous = pr.get("previous", []) + [p for p in matches if p is not pr]
+            f.moved = move_time(dict(pr, previous=previous), history, node, ticket)
             f.pr, f.draft = pr["number"], pr["isDraft"]
             f.updated = max(f.updated, parse_iso_timestamp(pr["updatedAt"]))
             f.branch = parse_iso_timestamp(pr["commits"][-1]["committedDate"])

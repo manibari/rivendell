@@ -11,7 +11,7 @@ from .records import row
 from .sources import OK, make_err
 
 TICKET = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b", re.I)
-WORK = re.compile(r"^(feat|fix|perf|refactor)\b")
+WORK = re.compile(r"^(?!Merge\b|chore\(release\)|release\b)", re.I)
 VERSION = re.compile(r"^(?:chore\(release\)|release):?.*?(v?\d+\.\d+\.\d+)")
 
 
@@ -40,6 +40,7 @@ def history(log):
     rows = defaultdict(list)
     merged = {}
     latest_work = {}
+    unreleased = set()
     for sha in reversed(main):
         parents, stamp, subject = commits[sha]
         pending = list(parents[1:])
@@ -65,11 +66,21 @@ def history(log):
             if WORK.match(title) and len(links) < 2:
                 for ticket in ids:
                     latest_work[ticket] = max(latest_work.get(ticket, 0), at)
+        if release := VERSION.match(subject):
+            for ticket in unreleased:
+                rows[ticket].append(row(iso(stamp), 15, "出版本", "", "pass", release[1]))
+            unreleased.clear()
         for ticket in tickets:
             merged[ticket] = stamp
-            rows[ticket].append(row(iso(stamp), 13, "合併", "", "pass", "已合併至主分支"))
+            merge = row(iso(stamp), 13, "合併", "", "pass", "已合併至主分支")
+            if match := re.search(r"Merge pull request #(\d+)|\(#(\d+)\)$", subject):
+                merge["pr"] = int(match[1] or match[2])
+            rows[ticket].append(merge)
             if version:
                 rows[ticket].append(row(iso(max(stamp, version[0])), 15, "出版本", "", "pass", version[1]))
+                unreleased.discard(ticket)
+            else:
+                unreleased.add(ticket)
     for ticket, at in latest_work.items():
         rows[ticket].append(row(iso(at), 7, "開發", "", "pass", "已提交程式"))
     return rows, merged, commits[main[0]][1]

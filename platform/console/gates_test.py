@@ -29,10 +29,12 @@ class GateTest(unittest.TestCase):
             (Facts(pr=1, merged=T), 9),
             (Facts(pr=1, history=[review, record(10, "open")]), 10),
             (Facts(pr=1, history=ready, waiting=True), 11),
+            (Facts(pr=1, history=ready+[record(12)]), 13),
             (Facts(pr=1, history=ready), 12),
             (Facts(merged=T), 10),
             (Facts(merged=T, history=ready), 15),
             (Facts(history=[record(5), record(4, "fail")]), 2),
+            (Facts(history=[record(3, "fail"), record(2, minutes=2)]), 3),
             (Facts(history=[record(5, "sent")]), 5),
             (Facts(history=[record(5, "fail")], label=6), 4),
             (Facts(history=[record(5)]), 6),
@@ -83,8 +85,8 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate(replace(f, history=f.history+[record(9)]))[0], 10)
         f = Facts(pr=1, history=[record(9), record(10), record(12, "fail")])
         self.assertEqual(gate(f)[0], 6)
-        self.assertEqual(gate(replace(f, main=T+61))[0], 12)
-        self.assertEqual(gate(replace(f, branch=T+61))[0], 12)
+        self.assertEqual(gate(replace(f, main=T+61))[0], 6)
+        self.assertEqual(gate(replace(f, branch=T+61))[0], 6)
         for g in (8, 9, 10, 12, 14, 17, 18):
             self.assertEqual(gate(Facts(history=[record(g, "fail")]))[0], 6)
         f = Facts(merged=T+61, history=[record(10), record(18, "fail")])
