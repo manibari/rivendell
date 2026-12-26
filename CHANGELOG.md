@@ -47,6 +47,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.24.1 — 設計文件改成 19 關、五種狀態、每張票的時間 — 2026-12-27
+
+- RIV-083 GATES-DESIGN: the design states 19 gates, five states and the time of a card (90c01ef)
+
 ## 0.24.0 — 主控台讀得到 GitHub 上每張票在哪一關、誰在做 — 2026-12-27
 
 - RIV-064 CONSOLE-ORG-API: a read-only API returns the offices, the people and their tickets of one project (e5ccf56)

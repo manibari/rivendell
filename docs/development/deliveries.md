@@ -739,3 +739,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-083-1227",
+  "title": "設計文件改成 19 關、五種狀態、每張票的時間",
+  "version": "0.24.1",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-083"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/113"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.24.0",
+    "kind": "patch",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/113"
+  }
+}
+```
