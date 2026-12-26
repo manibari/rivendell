@@ -338,7 +338,9 @@ class LiveBoardTest(unittest.TestCase):
                      "bearer: demoValue", "GITHUB_TOKEN=demoValue", "client_secret: demoValue", "api-key: demoValue",
                      '{"token": "demoValue"}', "{'access_token': 'demoValue'}", 'password: "x demoValue y"',
                      '"Authorization": "Bearer demoValue"', "curl -H 'Authorization: Bearer demoValue'",
-                     "token:Bearer:demoValue", "Bearer\tdemoValue"):
+                     "token:Bearer:demoValue", "Bearer\tdemoValue",
+                     'password: "secret phrase demoValue"', "token='bearer of demoValue'", 'password: "cut demoValue',
+                     r'{\"token\": \"a demoValue\"}', r'password: "a \" demoValue"', 'Bearer "a demoValue"'):
             with self.subTest(text=text):
                 self.assertNotIn("demoValue", board.mask(text))
                 self.assertIn("***", board.mask(text))
