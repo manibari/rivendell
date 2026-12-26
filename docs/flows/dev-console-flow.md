@@ -16,7 +16,7 @@ The records on GitHub say at which gate a card is.
 ```mermaid
 flowchart TD
     subgraph P1[一、需求]
-        G1[1 釐清需求<br/>drafter] -->|the owner agrees| G2[2 開票<br/>drafter]
+        G1[1 釐清需求<br/>drafter] -->|the owner agrees,<br/>or it comes from the system QA| G2[2 開票<br/>drafter]
         G2 --> G3{3 審票<br/>gate}
         G3 -->|No| G2
     end
@@ -53,17 +53,18 @@ flowchart TD
     G9 -->|No| G6
     G10 -->|No| G6
     G11 -->|All cards of the branch passed| G12
-    G12 -->|No| G6
+    G12 -->|No: the cards that caused it| G6
+    G12 -->|No: the other cards wait| G11
     G14 -->|A fault of this merge: revert it| G6
-    G14 -.->|An old fault or a new need: a new ticket| G1
+    G14 -.->|An old fault or a new need: the drafter writes a new ticket| G1
     G14 -->|Yes| G15
     G17 -->|No: the version before| G6
     G18 -->|A severe fault of this version: the version before| G6
-    G18 -.->|Another fault or a new need: a new ticket| G1
+    G18 -.->|Another fault or a new need: the drafter writes a new ticket| G1
 ```
 
-A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that gate 8 or later returns stands first at gate 6. A return of
-gate 3 or 4 goes to gate 2, and a drawing that the owner refuses goes to gate 4.
+The diagram says where each card goes. A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A card that comes back to
+gate 6 stands first there.
 
 ## Side paths (not often)
 
@@ -81,8 +82,8 @@ gate 3 or 4 goes to gate 2, and a drawing that the owner refuses goes to gate 4.
 - Each project has its own people, rules and chat. The page shows one project at a time.
 - Orange means one thing: the owner must do something. On the list of projects it marks the project.
 - A card that waits for the owner stays at its gate with the flag `owner:decide`. 需求 lists all of them, with the question, the choices and a link to the ticket.
-- The numbers of the 19 gates on 總覽 add up to 還沒做完.
-- A written ticket never stands before 需求. Not checked: at 審票. Ready, or returned from gate 8 or later, and nobody writes it: at 派工.
+- The numbers of the gates 2 to 19 on 總覽 add up to 還沒做完. Gate 1 counts talks that have no ticket yet.
+- A written ticket never stands before 需求. The ordered rules of the design ("Where a card is, from its records") decide its gate.
 - On a phone, one level is visible at a time. The input is at the bottom when a session is selected; on 總覽 and 需求 it is the one of the drafter.
 - The talk is the real Claude Code in the page. The talk of a ticket opens on the page of its card; a new need opens on 需求.
   When the page closes, the talk goes on. The same card opens it again.
