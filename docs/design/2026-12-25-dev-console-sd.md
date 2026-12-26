@@ -314,7 +314,7 @@ Owner 2026-12-26: 「你的系統要跟 github 高度聯動，github 就是你�
 | `status:review` | 10. It means "in main, waits for acceptance" |
 | `status:release` | 15 |
 
-"Where a card is, from its records" has the full order. The labels are its rule 14: a record always wins.
+"Where a card is, from its records" has the full order. The labels are only its rules 14 to 17. A record of the same gate always wins.
 A project can have its own label names; `stations` in `.sk/court.json` maps them. An issue with
 sub-issues is a plan, not a card, and has no station. A move to a station removes the label of the
 station before, also a `gate:*` label. `sk loop check` reports a card with two station labels.
@@ -364,11 +364,11 @@ A card is at one gate only. The numbers of the limits are proposals; the owner s
 | | 11 等同組的票 | dispatcher | All cards of the branch passed gate 10 | Waits | card | No (RIV-070) |
 | 四、合併 | 12 合併前測試 | dispatcher | Tests pass with the newest main | 6, first in the queue | branch | `sk pr merge` checks it |
 | | 13 合併 | dispatcher | It is in main | 12 | branch | `sk pr merge` |
-| | 14 整體 QA | system QA | The whole system works | The merge is reverted, then 6. A new need goes to 1 | branch | No |
+| | 14 整體 QA | system QA | The whole system works | A fault of this merge: it is reverted, then 6. An old fault or a new need is a new ticket at 1 | branch | No |
 | 五、上線 | 15 出版本 | dispatcher | It has a version number | Does it again | version | `sk release` |
 | | 16 部署 | dispatcher | The deployment succeeded | The version before | version | No |
 | | 17 上線檢查 | dispatcher | The site answers with the correct version | The version before, then 6 | version | No |
-| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault: the version before, then 6. Others go to 1 | card | No |
+| | 18 上線後 QA | system QA | Each card is walked on the live site | A severe fault: the version before, then 6. Other faults are new tickets at 1 | card | No |
 | | 19 結案 | dispatcher | The issue is closed | - | card | `sk tickets accept` |
 
 - **Gate 7 holds only a card that somebody writes now.** All other work waits at gate 6, also the work of a session that stopped. Owner 2026-12-27:
@@ -392,12 +392,12 @@ The first rule that is true decides.
 | 1 | 暫緩 | The issue has the hold label of the project. When somebody works on it all the same, `sk loop check` reports a fault |
 | 2 | 處理中 | Somebody works on the card at its gate now: a writer, a reviewer, a QA or a program |
 | 3 | 等你 | At gate 5 a drawing has no answer, or the issue has `owner:decide` |
-| 4 | 卡住 | Its session stopped two times with no result (the card stands at gate 6); or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
+| 4 | 卡住 | A session stopped two times with no result; or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
 | 5 | 排隊 | All others. The card says what it waits for |
 
 
-At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a session stops, the card goes to gate 6 and the program starts
-it again one time. After the second stop it is 卡住 there.
+At gate 6 a long wait is 排隊, not 卡住: the time on the card shows it. When a writer stops, the card goes to gate 6. When a test, a review,
+an acceptance or a merge stops, the card stays at its gate. In both cases the program starts it again one time; after the second stop it is 卡住 there.
 The owner gets messages for 卡住, 等你 and 結案 only.
 
 ### Where a card is, from its records
@@ -408,7 +408,9 @@ A result of gate 8, 9, 10 or 12 is **current** when no work commit of the ticket
 work; a merge of main into the branch and a release commit are not work commits. An older result stays in the record of the card, but
 no rule below reads it. Thus each repair needs a new review and a new acceptance. Only current results count, and of these the newest one of
 each gate; at gate 9 the newest one of each model.
-A return from gate 14, 17 or 18 is current until a work commit or a newer merge of the ticket.
+A result of gate 12 is also not current after main or the branch changed: the branch is tested again.
+"Failed" at gate 14, 17 or 18 means a fault of this merge that stops the release, or a severe fault on the live site. It is current until a work
+commit or a newer merge of the ticket. An old fault, a new need, or a fault on the live site that is not severe is a new ticket at gate 1; the result of the card is then a pass.
 
 The first rule that is true decides.
 
@@ -427,13 +429,14 @@ The first rule that is true decides.
 | 11 | In main | The first gate from 14 to 18 that the project records and that has no pass after the merge. After 18: 19 |
 | 12 | A drawing with no answer of the owner | 5 |
 | 13 | The owner agreed to the drawing, or gate 4 has a pass that says that the card has no screen | 6 |
-| 14 | A station label, except `status:in-progress` | The gate in the label table ("Each fact and its GitHub feature") |
-| 15 | A record that gate 3 passed | 4 |
-| 16 | None of these, also `status:in-progress` alone | 3 |
+| 14 | A label of gate 6 or later in the label table | The gate of that label |
+| 15 | The newest result of gate 3, from its record or else its label, is a pass | 4 |
+| 16 | The newest result of gate 3 is a return | 2 |
+| 17 | None of these, also `gate:waiting` or `status:in-progress` alone | 3 |
 
 "Open pull request" comes before "in main": a ticket that was merged and has a new open pull request is in its next round.
-"The project records" a gate when `.sk/court.json` names it in the list `records`. Without the list: 15 and 18. A gate that the project
-does not record never holds a card. No program records 8, 14, 16 and 17 yet, so today they hold no waiting card, and a card after them has no proof of them:
+"The project records" a gate when `.sk/court.json` names it in the list `records`. Without the list: 15 and 18. The list is only for gates 8 and 14 to 18:
+one of these that the project does not record never holds a card. No program records 8, 14, 16 and 17 yet, so today they hold no waiting card, and a card after them has no proof of them:
 the page shows 沒有紀錄 at each one and never 「過了」. The owner saw this on the real tickets on 2026-12-27 (「目前看起來正確」). The ticket that
 builds the program of a gate also adds the gate to `records`; from then on a card cannot pass it without a pass.
 A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
@@ -497,14 +500,14 @@ Counted on 2026-12-26: of the last 109 merges of ChimesERP, 106 held one ticket,
 | 10, QA | 1 card in check for each team, the others wait; a waiting card is a fault only after 30 min with no check in that team. The model is not the model that wrote the card |
 | 12 and 13, merge | One branch at a time: newest main, tests, merge. The next one waits for the result of the system QA (open proposal 3). No branch with a card that did not pass. When only newest main was added and there was no conflict, the program writes `sk/qa` again on the new commit after the tests pass. A conflict goes to gate 6 |
 | 14, system QA | Checks after each merge: acceptance, old functions, access, data, speed. It changes no code. The model is not the model that wrote the card |
-| 15 to 19 | Version, deployment, health check, QA on the live site, close. No card without the pass of the system QA |
+| 15 to 19 | Version, deployment, health check, QA on the live site, close. When the project records gate 14, no card without its pass |
 
 - The system QA finds two kinds of things. A fault of this merge (an acceptance item, an old function, access, data, speed) stops the
   release. A new need, or an old fault that this merge did not make, does not stop it: the program sends it to 需求 by itself
   (owner 2026-12-26: 「你的整體QA 玩一定會有新的需求，自動拋到需求處寫票啊」). The drafter looks for the same ticket first, writes the
   issue with a link to the merge and the label `from:system-qa`, and the gate checks it as every other one. The owner is asked
   only when the drafter cannot decide it. The number is on the page 合併, so the owner sees what came back.
-- A fault that the system QA finds goes to gate 6, to the same team first, and the QA checks the repair again. It repairs nothing.
+- A fault of this merge that the system QA finds goes to gate 6, to the same team first, and the QA checks the repair again. It repairs nothing.
 - 15 cards at most from merge to live. At the limit the dispatcher assigns no new card.
 - `sk code exec` refuses a run that breaks a limit. There is no option to skip. Only a pull request that edits
   `.sk/court.json` changes a limit.

@@ -54,15 +54,15 @@ flowchart TD
     G10 -->|No| G6
     G11 -->|All cards of the branch passed| G12
     G12 -->|No| G6
-    G14 -->|No: revert the merge| G6
-    G14 -.->|A new need| G1
+    G14 -->|A fault of this merge: revert it| G6
+    G14 -.->|An old fault or a new need: a new ticket| G1
     G14 -->|Yes| G15
     G17 -->|No: the version before| G6
     G18 -->|Severe: the version before| G6
-    G18 -.->|A new need| G1
+    G18 -.->|Not severe, or a new need: a new ticket| G1
 ```
 
-A card at gate 6 waits; a card at gate 7 has a session that writes it. A returned card stands first at gate 6.
+A card at gate 6 waits; a card at gate 7 has somebody who writes it now. A returned card stands first at gate 6.
 
 ## Side paths (not often)
 
