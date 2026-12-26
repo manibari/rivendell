@@ -311,16 +311,12 @@ def load_runner(repo: str, home_path: Path, home_str: str) -> tuple[dict[str, An
     current_repo = str(current.get("repo") or "").strip().lower()
     if not repo or current_repo != repo.strip().lower():
         return None, dict(OK)
-    pid = (
-        current.get("session_pid")
-        if current.get("session_pid") is not None
-        else (current.get("pid") if current.get("pid") is not None else raw.get("pid"))
-    )
+    # The runner's own PID says nothing about the session: it stays alive after the session is gone.
     return {
         "repo": current_repo,
         "ticket": str(current.get("ticket") or "").strip().upper(),
         "session_id": clean_run_text(current.get("session_id"), home_str),
         "session_state": clean_run_text(current.get("session_state"), home_str),
         "started_at": clean_run_text(current.get("started_at"), home_str),
-        "live": pid_alive(pid),
+        "live": pid_alive(current.get("session_pid")),
     }, dict(OK)

@@ -153,6 +153,23 @@ class OrgEdgeRulesTest(OrgFixtureTestCase):
         ])
         self.assertEqual([card["id"] for card in org["cards"]], ["RIV-470"])
 
+    def test_a_lost_session_is_not_working_while_the_runner_lives(self) -> None:
+        self.write_issues([make_issue(72, "RIV-482", "WORK", "In progress", labels=["status:in-progress"])])
+        for state, pid in (("missing", None), ("working", 99999999)):
+            self.write_runner({
+                "pid": os.getpid(),
+                "current": {
+                    "repo": "manibari/rivendell",
+                    "ticket": "RIV-482",
+                    "session_id": "runner-lost-1",
+                    "session_state": state,
+                    "session_pid": pid,
+                    "started_at": (NOW - timedelta(minutes=2)).isoformat(),
+                },
+            })
+            card = stock_by_id(self.run_build(), "RIV-482")
+            self.assertEqual((card["station"], card["state"]), ("stock", "no-session"), state)
+
     def test_runner_without_session_id_or_dead_pid_does_not_mark_working(self) -> None:
         self.write_issues([
             make_issue(70, "RIV-480", "WORK", "In progress", labels=["status:in-progress"]),
