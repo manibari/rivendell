@@ -392,7 +392,7 @@ The first rule that is true decides.
 | 1 | 暫緩 | The issue has the hold label of the project. When somebody works on it all the same, `sk loop check` reports a fault |
 | 2 | 處理中 | Somebody works on the card at its gate now: a writer, a reviewer, a QA or a program |
 | 3 | 等你 | At gate 5 a drawing has no answer, or the issue has `owner:decide` |
-| 4 | 卡住 | A session stopped two times with no result; or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
+| 4 | 卡住 | A session stopped two times one after the other with no result, and since then no run of that gate ended well and no work commit came; or the card is at gate 8, 9, 10 or 12 with an open pull request and nothing changed for 24 h |
 | 5 | 排隊 | All others. The card says what it waits for |
 
 
@@ -448,7 +448,7 @@ one of these that the project does not record never holds a card that waits. Wor
 the page shows 沒有紀錄 at each one and never 「過了」. The owner saw this on the real tickets on 2026-12-27 (「目前看起來正確」). The ticket that
 builds the program of a gate also adds the gate to `records`; from then on a card cannot pass it without a pass.
 A record counts only with its fixed form: `Gate:`, `Reviewer:` and `Verdict:`, `Acceptor:` and `Acceptance:`, or the forms that the project
-names in `.sk/court.json`. "In main" means that a commit on main names the ticket. Git on main proves three more records: the last commit of the ticket (7), its merge (13) and the version of that merge (15).
+names in `.sk/court.json` (a fixed start of the first line, or words that the first line must contain). "In main" means that a commit on main names the ticket. Git on main proves three more records: the last commit of the ticket (7), its merge (13) and the first version that holds that merge (15).
 Each program leaves one such comment on the issue at its gate.
 
 ### The time of a card
