@@ -342,10 +342,14 @@ class LiveBoardTest(unittest.TestCase):
                      'password: "secret phrase demoValue"', "token='bearer of demoValue'", 'password: "cut demoValue',
                      r'{\"token\": \"a demoValue\"}', r'password: "a \" demoValue"', 'Bearer "a demoValue"',
                      "secret API_KEY: demoValue", 'secret key: "a demoValue"', "secret key: Bearer demoValue",
-                     '{"token": {"value": "a demoValue"}}', "secret: demoValue:"):
+                     '{"token": {"value": "a demoValue"}}', "secret: demoValue:",
+                     '{"token": { "value": "a demoValue" }}', '{"token": [ "demoValue" ]}',
+                     '{"token": {"a": "x", "b": ["y", "demoValue"]}, "c": 1}', '{\n "token": {\n  "v": "demoValue"\n }\n}',
+                     '{"token": {"a": "} x", "b": "demoValue"', "token: {don't, demoValue}"):
             with self.subTest(text=text):
                 self.assertNotIn("demoValue", board.mask(text))
                 self.assertIn("***", board.mask(text))
+        self.assertEqual(board.mask('{"token": ["x"], "user": "bob"}'), '{"token": ***, "user": "bob"}')
         for text in ("used_tokens: 512", "tokenizer: fast", "bearer", "TOKEN:", "/tokens page", "secretary: Ann"):
             with self.subTest(text=text):
                 self.assertEqual(board.mask(text), text)

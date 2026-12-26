@@ -15,26 +15,50 @@ TAIL_BYTES = 512 * 1024
 DEPLOY_LOGS = {"ChimesERP": "Library/Logs/chimeserp/nightly-deploy.log"}
 # The name of a secret, then all that belongs to its value. The name can have a prefix (GITHUB_TOKEN) or quotes (JSON).
 # Between the name and the value there can be more names, auth schemes and keys ("secret API_KEY: Bearer value"): they are
-# hidden together with the value. A value in quotes goes to its closing quote or to the end of the line. A plain value is
-# one word: with more words it has no end mark.
+# hidden together with the value. An object or a list is hidden to its closing bracket, a value in quotes to its closing
+# quote; with no closing mark, to the end. A plain value is one word: with more words it has no end mark.
 _NAMES = r"(?:password|token|secret|api[_-]?key|authorization|bearer)"
-_LINK = (r"""(?:[{\[]*(?:\\*["'][\w.-]+\\*["']|[^\s,;:="'{\[]+)\s*[:=]+\s*"""  # a key and its : or =
-         r"""|(?:[\w-]*""" + _NAMES + r"""|basic)\b\s+)""")                  # a second name or a scheme
-_VALUE = r"""(?:[{\[]*(\\*["'])(?:.*?(?<!\\)\%d|.*)|[^\s,;]+)"""
-# (?=(x))\N takes x and never gives it back, so a long text stays fast.
-SECRET = re.compile(r"(?i)(?<![a-z0-9])(" + _NAMES + r"""\b(?:\\*["']?\s*[:=]\s*|\s+))"""
-                    r"(?:(?=((?:" + _LINK + r")+))\2(?:" + _VALUE % 3 + r")?|" + _VALUE % 4 + r")")
+_START = r"(?i)(?<![a-z0-9])(" + _NAMES + r"""\b(?:\\*["']?\s*[:=]\s*|\s+))"""
+_LINKS = (r"""(?=((?:(?:\\*["'][\w.-]+\\*["']|[^\s,;:="'{\[]+)\s*[:=]+\s*"""  # keys, each with its : or =
+          r"""|(?:[\w-]*""" + _NAMES + r"""|basic)\b\s+)*))\2""")              # more names, schemes; never given back
+SECRET = re.compile(_START + _LINKS)
+VALUE = re.compile(r"""(\\*["'])(?:.*?(?<!\\)\1[^\s,;}\]]*|.*)|[^\s,;]+""")
+BRACKET = re.compile(r"""(\\*["'])(?:.*?(?<!\\)\1)|(["'])|[{}\[\]]""")
 PREFIXED_VALUE = re.compile(r"(?<![A-Za-z0-9_])(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA|eyJ)[A-Za-z0-9_.-]{16,}")
 LONG_VALUE = re.compile(r"[A-Za-z0-9_]{32,}")
 RUN_NAME = re.compile(r"^\d{8}-\d{6}-(qwen|codex|gemini)-(.+)$")
 WORKTREE = re.compile(r"^(.*?)/(?:\.worktrees|\.claude/worktrees)/[^/]+(?:/.*)?$")
 
 
+def _hide_block(text: str, start: int) -> int:
+    """Return the end of the object or list that opens at start; the end of the text when it does not close."""
+    depth = 0
+    for found in BRACKET.finditer(text, start):
+        if found.group(2):  # a quote with no closing quote
+            break
+        if found.group() in ("{", "["):
+            depth += 1
+        elif found.group() in ("}", "]"):
+            depth -= 1
+            if not depth:
+                return found.end()
+    return len(text)
+
+
 def mask(value: Any) -> Any:
-    if isinstance(value, str):
-        value = SECRET.sub(lambda m: m.group(1) + "***", value)
-        return LONG_VALUE.sub("***", PREFIXED_VALUE.sub("***", value))
-    return value
+    if not isinstance(value, str):
+        return value
+    parts, at = [], 0  # one pass from left to right, so a long text stays fast
+    while found := SECRET.search(value, at):
+        end = found.end()
+        if value[end:end + 1] in ("{", "["):
+            end = _hide_block(value, end)
+        elif plain := VALUE.match(value, end):
+            end = plain.end()
+        parts += [value[at:found.end(1)], "***" if end > found.end(1) else ""]
+        at = end
+    value = "".join(parts) + value[at:]
+    return LONG_VALUE.sub("***", PREFIXED_VALUE.sub("***", value))
 
 
 def stamp(seconds: float) -> str:
