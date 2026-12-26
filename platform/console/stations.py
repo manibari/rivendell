@@ -1,6 +1,7 @@
 """Station label mapping and GitHub-truth card placement rules."""
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 STATIONS = ("draft", "gate", "assign", "dev", "qa", "merge", "censor", "release")
@@ -33,6 +34,11 @@ STATION_KEY_ORDER = (
     "returned-to-drafter",
     "gate",
 )
+
+
+def label_key(label: str) -> str:
+    """Return a key that is different for each label and does not show it. Two masked labels can have the same text."""
+    return hashlib.sha256(label.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def parse_stations_map(
@@ -70,7 +76,7 @@ def parse_stations_map(
                     return None, f"court.json 的 gate.{gate_key} 必須是非空文字"
                 if gate_value.strip() != merged[station_key]:
                     return None, f"court.json 的 gate.{gate_key} 與 stations.{station_key} 不一致"
-    return {key: str(mask_fn(label)) for key, label in merged.items()}, ""
+    return merged, ""  # original names, only for label_key; no route returns them
 
 
 def find_team_by_dev(teams: list[dict[str, Any]], executor: str) -> dict[str, Any] | None:
@@ -82,7 +88,7 @@ def find_team_by_dev(teams: list[dict[str, Any]], executor: str) -> dict[str, An
 
 def find_team_by_labels(teams: list[dict[str, Any]], labels: list[str]) -> dict[str, Any] | None:
     for label in labels:
-        if not label.startswith("team:"):
+        if not label.startswith("team:") or "***" in label:  # a masked name does not say which team
             continue
         raw = label[5:].strip()
         if not raw:
@@ -180,11 +186,11 @@ def place_card(
     person_session_ts: dict[str, float],
     minutes_fn: Any,
 ) -> tuple[dict[str, Any], bool]:
-    label_set = set(issue["labels"])
-    matched_keys = [key for key in STATION_KEY_ORDER if station_map[key] in label_set]
+    label_set = set(issue["label_keys"])
+    matched_keys = [key for key in STATION_KEY_ORDER if label_key(station_map[key]) in label_set]
     is_conflict = len(matched_keys) >= 2
     winning_key = matched_keys[0] if matched_keys else None
-    has_owner_flag = "owner:decide" in label_set
+    has_owner_flag = label_key("owner:decide") in label_set
 
     label_team = find_team_by_labels(teams, issue["labels"])
     run_team, writer_runs, qa_runs, last_writer_finished = classify_runs(ticket_runs, teams)

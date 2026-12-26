@@ -6,7 +6,7 @@ import json
 import os
 import unittest
 
-from test_fixtures import NOW, OrgFixtureTestCase, card_by_id, make_issue, stock_by_id, team_by_id
+from test_fixtures import DEFAULT_COURT, NOW, OrgFixtureTestCase, card_by_id, make_issue, stock_by_id, team_by_id
 
 
 class OrgEdgeRulesTest(OrgFixtureTestCase):
@@ -230,6 +230,21 @@ class OrgEdgeRulesTest(OrgFixtureTestCase):
         org_dead_open = self.run_build()
         card_dead_open = stock_by_id(org_dead_open, "RIV-481")
         self.assertEqual((card_dead_open["station"], card_dead_open["state"]), ("stock", "open"))
+
+    def test_long_labels_with_the_same_masked_text_stay_apart(self) -> None:
+        gate, release = "station_gate_" + "a" * 30, "station_deploying_" + "b" * 30
+        team = "team:" + "c" * 40
+        self.write_court({**DEFAULT_COURT, "stations": {"gate": gate, "release": release}})
+        self.write_issues([
+            make_issue(90, "RIV-490", "GAT", "At the gate only", labels=[gate, team]),
+            make_issue(91, "RIV-491", "REL", "At release only", labels=[release]),
+        ])
+        org = self.run_build()
+        self.assertEqual(card_by_id(org, "RIV-490")["station"], "gate")
+        self.assertEqual(card_by_id(org, "RIV-491")["station"], "release")
+        self.assertEqual(org["conflicts"], [])
+        for name in (gate, release, team):
+            self.assertNotIn(name, json.dumps(org, ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import subprocess
 from typing import Any
 
 from .sources import OK, extract_module, extract_zh, make_err, mask
+from .stations import label_key
 
 # "RIV-064 CONSOLE-ORG: text" or "ERP-3930 [FE] text"; the part between the ID and the text is optional.
 TICKET_TITLE_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d+)[\s:：]+(?:([A-Z0-9-]+):\s*|\[([^\]]+)\]\s*)?(.+)$", re.DOTALL)
@@ -154,15 +155,13 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         masked_title = str(mask(title_text))
         # An issue with no ticket ID stays in the list as "#12". A dropped issue would look like no work.
         matched = TICKET_TITLE_RE.fullmatch(masked_title)
-        labels = sorted({
-            str(mask(
-                lbl["name"].strip() if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
-                else str(lbl).strip()
-            ))
+        raw_labels = sorted({
+            lbl["name"].strip() if isinstance(lbl, dict) else lbl.strip()
             for lbl in (item["labels"] if isinstance(item.get("labels"), list) else [])
             if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
             or (isinstance(lbl, str) and lbl.strip())
         })
+        labels = sorted({str(mask(label)) for label in raw_labels})
         sub_total, sub_done = _extract_sub_issues(item)
         raw_slug = (matched.group(2) or matched.group(3) or "") if matched else ""
         raw_title = matched.group(4).strip() if matched else masked_title
@@ -175,6 +174,7 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             "zh": str(mask(extract_zh(item.get("body")))),
             "module": str(mask(extract_module(labels, item.get("body")))),
             "labels": labels,
+            "label_keys": [label_key(label) for label in raw_labels],
             "url": str(mask(raw_url)),
             "sub_issues_total": sub_total,
             "sub_issues_done": sub_done,

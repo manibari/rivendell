@@ -15,7 +15,7 @@ from .sources import (
     load_runner,
     minutes_since,
 )
-from .stations import DEFAULT_STATIONS, STATIONS, place_card
+from .stations import DEFAULT_STATIONS, place_card
 
 STOCK_PAGE_SIZE = 50
 
