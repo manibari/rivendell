@@ -877,3 +877,47 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-086-1227",
+  "title": "主控台多了「用量」頁：看得到哪個帳號快用完、各專案用了多少、哪張票最花",
+  "version": "0.28.0",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-086"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/119"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.27.1",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/119"
+  }
+}
+```
+
+```json
+{
+  "id": "riv-089-1227",
+  "title": "驗過但判不出來的票顯示「卡住」，寫出缺什麼、下一步誰做",
+  "version": "0.29.0",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-089"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/126"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.28.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/126"
+  }
+}
+```

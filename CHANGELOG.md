@@ -53,6 +53,16 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+
+## 0.29.0 — 驗過但判不出來的票顯示「卡住」，寫出缺什麼、下一步誰做 — 2026-12-27
+
+- RIV-089 CONSOLE-UNJUDGED: a ticket whose acceptance could not judge an item shows as stuck, with the items and who acts next (528c9f5)
+
+## 0.28.0 — 主控台多了「用量」頁：看得到哪個帳號快用完、各專案用了多少、哪張票最花 — 2026-12-27
+
+- RIV-086 CONSOLE-USAGE: the console shows the quota of each account, the tokens of each project and the tickets that use the most (5e9e6a0)
+
 ## 0.27.1 — 補上兩種少見的密碼寫法，畫面上也遮起來 — 2026-12-27
 
 - RIV-082 MASK-RARE-FORMS: the mask covers two rare forms of a secret (34e55b2)

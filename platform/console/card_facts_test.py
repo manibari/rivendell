@@ -93,6 +93,15 @@ class CardFactsTest(OrgFixtureTestCase):
         self.assertEqual(sum(c["gate"] == 4 for c in org["cards"]), 849)
         self.assertEqual(sum(c["gate"] == 9 for c in org["cards"]), 1)
 
+    def test_unreadable_acceptance(self):
+        self.write_issues([make_issue(1, "RIV-101", "A", "One", labels=["status:review"])])
+        org = self.build([[self.node(1, None)]])
+        self.assertFalse(org["sources"]["cards"]["ok"])
+        card = (org["cards"] + org["stock"]["items"])[0]
+        self.assertEqual((card["gate"], card["state19"]), (10, "卡住"))
+        self.assertIn("讀不到 GitHub 留言", card["why"])
+        self.assertNotIn("沒有紀錄", card["why"])
+
     def test_failed_page(self):
         org = self.build([[self.node(1, "Gate: pass")], None])
         self.assertFalse(org["sources"]["cards"]["ok"])

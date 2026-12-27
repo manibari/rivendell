@@ -143,6 +143,27 @@ test("搜尋、紀錄、連結與追蹤", async ({ page }) => {
   await expect(page.getByLabel("你在追蹤")).toContainText("ABC-14");
 });
 
+test("逐條驗收在窄螢幕完整顯示原因與下一步", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  const board = fixture();
+  const why = "12/24 驗過，3 條判不出來：要看正式站 2、測試站做不出來 1。下一步：有正式站權限的人、準備測試資料的人";
+  const card = board.cards.find(c => c.gate === 10)!;
+  card.state19 = "卡住";
+  card.why = why;
+  await route(page, board);
+  for (const [path, selector] of [["/build#g10", "#g10"], ["/card/10", "article"]]) {
+    await page.goto(base + path);
+    const section = page.locator(selector);
+    await expect(section).toContainText("卡住");
+    const reason = section.getByText(why, { exact: true });
+    await expect(reason).toBeVisible();
+    expect(await reason.evaluate(el => el.scrollHeight <= el.clientHeight &&
+      el.scrollWidth <= el.clientWidth && el.clientHeight > parseFloat(getComputedStyle(el).lineHeight)
+    )).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  }
+});
+
 test("來源失敗不把缺值當零", async ({ page }) => {
   const board = fixture();
   board.sources.cards.ok = false;

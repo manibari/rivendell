@@ -293,6 +293,10 @@ def accept(row, args):
         raise ValueError("作者不可驗收 / Writer cannot accept")
     path = f"/{row['number']}"
     write_issue(path + "/comments", body=text)
+    if passed is None:
+        pending = sum(line.strip().startswith("- [open: ") for line in text.splitlines())
+        print(f"已記錄驗收，{pending} 條未判讀", row["id"])
+        return
     if not passed:
         set_status(row, "in-progress")
         raise ValueError("驗收未通過，已轉回進行中 / Acceptance failed, moved to in-progress")

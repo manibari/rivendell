@@ -729,7 +729,9 @@ Claude's reading, not yet confirmed by the owner:
 After release, an executor who wrote no part of the ticket checks each acceptance
 criterion. Use the step 5c item format with unique item names, one per criterion. Start the
 file with `Acceptor: <executor> (<model>)` and end it with `Acceptance: pass`
-or `Acceptance: fail`. Run `sk tickets accept RIV-NNN --file acceptance.md --pr N`.
+or `Acceptance: fail`. If any criterion cannot be judged, use the
+[open item reasons and verdict rules](references/review-form.md#2-acceptance-comment)
+to decide when to end with `Acceptance: open`. Run `sk tickets accept RIV-NNN --file acceptance.md --pr N`.
 Omit `--pr N` only when the delivery records the writers. The ticket must be open,
 in review and versioned. The tool posts the evidence. On pass it closes as completed.
 On failure it returns the ticket to in-progress. Fix and repeat the review.

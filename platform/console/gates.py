@@ -1,7 +1,10 @@
 """Apply the gate, state and time tables to one snapshot."""
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
+from .records import OPEN_REASONS
 from .sources import parse_iso_timestamp
 
 LABELS = {
@@ -26,7 +29,7 @@ RETURNS = (8, 9, 10, 12, 14, 17, 18)
 @dataclass
 class Facts:
     history: list = field(default_factory=list)
-    created: float = 0
+    created: float | None = None
     updated: float = 0
     recorded: tuple = (15, 18)
     label: int | None = None
@@ -98,8 +101,37 @@ def passed_three(rows, label):
     return last["result"] == "pass" if last else label == 4
 
 
+def open_acceptance(rows):
+    return next((r for r in rows if r["gate"] == 10 and r["result"] == "open"), None)
+
+
+def acceptance_why(record):
+    date = datetime.fromtimestamp(timestamp(record), ZoneInfo("Asia/Taipei"))
+    items = record.get("open", [])
+    total = sum(item["count"] for item in items)
+    reasons, actors = [], []
+    for item in items:
+        label, actor = OPEN_REASONS.get(item["reason"], ("沒有寫原因", "重新驗收並寫原因"))
+        reasons.append(f"{label} {item['count']}")
+        actors.append(actor)
+    count = f"{total} 條" if total else "有項目"
+    detail = "、".join(reasons) or "沒有寫原因"
+    action = "、".join(actors) or "重新驗收並寫原因"
+    return f"{date.month}/{date.day} 驗過，{count}判不出來：{detail}。下一步：{action}"
+
+
 def gate(f):
     rows = current(f)
+    g, why = next_gate(f, rows)
+    if g == 10 and f.active != 10 and (record := open_acceptance(rows)):
+        for item in record.get("open", []):
+            if item["reason"] == "not-built":
+                return 6, f"還有 {item['count']} 條沒做，等待派工"
+        return 10, acceptance_why(record)
+    return g, why
+
+
+def next_gate(f, rows):
     passed = {r["gate"] for r in rows if r["result"] == "pass"}
     if f.active in ACTIVE:
         return f.active, ACTIVE[f.active]
@@ -191,6 +223,13 @@ def state(f, g, now):
         return "暫緩"
     if f.active == g:
         return "處理中"
+    if g == 10:
+        record = open_acceptance(current(f))
+        if record:
+            return "等你" if any(i["reason"] == "owner" for i in record.get("open", [])) else "卡住"
+        # The source requires a valid creation time. A missing snapshot supplies zero.
+        if f.created == 0:
+            return "卡住"
     if g == 5 or f.owner:
         return "等你"
     if repeated_stop(f):
@@ -274,13 +313,17 @@ def describe(cards, now):
         f = replace(facts, waiting=facts.pr in blocked)
         g, why = gate(f)
         s = state(f, g, now)
+        unreadable = g == 10 and f.created == 0
+        specific = g == 10 and open_acceptance(current(f)) is not None
         if s == "暫緩" and g != 6:
             why = "已標記暫緩"
-        elif s == "等你" and g not in (5, 6):
+        elif unreadable and s == "卡住":
+            why = "讀不到 GitHub 留言，無法確認驗收結果"
+        elif s == "等你" and g not in (5, 6) and not specific:
             why = "等你決定下一步"
-        elif s == "卡住" and g != 6:
+        elif s == "卡住" and g != 6 and not specific:
             why = "工作兩次中止，尚無結果" if repeated_stop(f) else "合併請求已超過一天沒有進展"
-        if not f.history:
+        if not f.history and not unreadable:
             why = "沒有紀錄，" + why
         result[number] = dict(gate=g, state19=s, why=why, round=round_number(f),
                               history=f.history, time=times(f, now))
