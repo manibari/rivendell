@@ -551,3 +551,29 @@ def _parse_gateway(path: Path, fallback_project: str) -> dict:
 def _parse_jsonl_granular(path: Path, fallback_project: str) -> dict:
     from monitoring.usage.usage_ingest import aggregate_file
     return aggregate_file(path, "claude", fallback_project, _cwd_to_project_name)
+
+
+def get_project_source_usage(start: datetime, end: datetime) -> tuple[dict, float]:
+    """Split input plus output by project and source over an exact time range."""
+    projects = defaultdict(lambda: defaultdict(int))
+    gemini_usd = 0.0
+    # Stored days follow the original timestamp, which may use a different zone.
+    with closing(read_connect()) as conn:
+        rows = conn.execute("""
+            SELECT project_dir, cwd, source, model, SUM(input) AS i, SUM(output) AS o,
+                   SUM(cache_read) AS r, SUM(cache_create) AS c
+            FROM usage_rows WHERE day BETWEEN ? AND ?
+              AND julianday(ts) BETWEEN julianday(?) AND julianday(?)
+            GROUP BY project_dir, cwd, source, model
+        """, ((start - timedelta(days=1)).date().isoformat(),
+              (end + timedelta(days=1)).date().isoformat(), start.isoformat(), end.isoformat()))
+        for row in rows:
+            source = "gemini" if row["source"] == "gateway" else row["source"]
+            directory = row["project_dir"]
+            name = _cwd_to_project_name(row["cwd"], directory, source) or (
+                _dir_to_project_name(directory) if source == "claude" else directory)
+            projects[name][source] += row["i"] + row["o"]
+            if source == "gemini":
+                gemini_usd += estimate_gemini_cost(row["model"], row["i"], row["o"],
+                                                   row["r"], row["c"])
+    return projects, round(gemini_usd, 12)
