@@ -254,7 +254,7 @@ def _pick_tier(conn: sqlite3.Connection, since: int, until: int) -> str:
 
 def query(since: int, until: int, keys: list[str] | None = None, points: int = 600,
           db_dir: Path | None = None) -> dict[str, Any]:
-    """Bucketed series for [since, until): {tier, step, ts, avg: {k: [...]}, max: {k: [...]}}.
+    """Bucketed series for [since, until): {tier, step, ts, avg: {k: [...]}, min: {k: [...]}, max: {k: [...]}}.
 
     `status` is ok, empty (no rows in the window) or unavailable (no store).
     `collector` reports whether new samples are still arriving.
@@ -270,10 +270,10 @@ def query(since: int, until: int, keys: list[str] | None = None, points: int = 6
         tier = _pick_tier(conn, since, until)
         latest = conn.execute("SELECT MAX(ts) FROM metrics_5s").fetchone()[0]
         if tier == "5s":
-            cur = conn.execute("SELECT ts, data, NULL FROM metrics_5s WHERE ts >= ? AND ts < ? ORDER BY ts",
+            cur = conn.execute("SELECT ts, data, NULL, NULL FROM metrics_5s WHERE ts >= ? AND ts < ? ORDER BY ts",
                                (since, until))
         else:
-            cur = conn.execute(f"SELECT ts, avg, max FROM metrics_{tier} WHERE ts >= ? AND ts < ? ORDER BY ts",
+            cur = conn.execute(f"SELECT ts, avg, min, max FROM metrics_{tier} WHERE ts >= ? AND ts < ? ORDER BY ts",
                                (since, until))
         rows = cur.fetchall()
     finally:
@@ -285,19 +285,23 @@ def query(since: int, until: int, keys: list[str] | None = None, points: int = 6
     ts_axis = [start + i * step for i in range(n)]
     sums: dict[str, list[float]] = {}
     counts: dict[str, list[int]] = {}
+    lows: dict[str, list[float | None]] = {}
     peaks: dict[str, list[float | None]] = {}
     want = set(keys) if keys else None
-    for ts, a, m in rows:
+    for ts, a, mn_blob, mx_blob in rows:
         i = (ts - start) // step
         avg = _unpack(a)
-        mx = avg if m is None else _unpack(m)
+        mn = avg if mn_blob is None else _unpack(mn_blob)
+        mx = avg if mx_blob is None else _unpack(mx_blob)
         for k, v in avg.items():
             if want is not None and k not in want:
                 continue
             if k not in sums:
-                sums[k], counts[k], peaks[k] = [0.0] * n, [0] * n, [None] * n
+                sums[k], counts[k], lows[k], peaks[k] = [0.0] * n, [0] * n, [None] * n, [None] * n
             sums[k][i] += v
             counts[k][i] += 1
+            lv = mn.get(k, v)
+            lows[k][i] = lv if lows[k][i] is None else min(lows[k][i], lv)
             pv = mx.get(k, v)
             peaks[k][i] = pv if peaks[k][i] is None else max(peaks[k][i], pv)
     avg_out = {k: [round(s / c, 3) if c else None for s, c in zip(sums[k], counts[k])] for k in sums}
@@ -310,6 +314,7 @@ def query(since: int, until: int, keys: list[str] | None = None, points: int = 6
         "until": until,
         "ts": ts_axis,
         "avg": avg_out,
+        "min": lows,
         "max": peaks,
         "collector": {
             "last_sample": latest,

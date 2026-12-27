@@ -662,7 +662,12 @@ export type SensorsData =
   | { status: "unavailable"; error: string }
   | {
       status: "ok";
-      temperatures: { groups: SensorGroup[]; other: Record<string, number> };
+      temperatures: {
+        groups: SensorGroup[];
+        other: Record<string, number>;
+        warn_c?: number;
+        critical_c?: number;
+      };
       fans: SensorFan[];
       power: {
         system: SensorPower[];

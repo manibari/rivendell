@@ -9,11 +9,16 @@ export const card = {
 } as const;
 
 export type Flag = { label: string; color: string } | null;
+export type TempLimits = { warn_c?: number; critical_c?: number };
 
 // Status colors are reserved for state and always ship with a text label.
-export function heat(c: number): Flag {
-  if (c >= 95) return { label: "過熱", color: "var(--status-err)" };
-  if (c >= 85) return { label: "偏高", color: "var(--status-warn)" };
+export function heat(celsius: number, limits?: TempLimits): Flag {
+  if (limits?.critical_c !== undefined && celsius >= limits.critical_c) {
+    return { label: "過熱", color: "var(--status-err)" };
+  }
+  if (limits?.warn_c !== undefined && celsius >= limits.warn_c) {
+    return { label: "偏高", color: "var(--status-warn)" };
+  }
   return null;
 }
 
