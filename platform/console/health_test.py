@@ -15,7 +15,6 @@ if _PLATFORM_DIR not in sys.path:
     sys.path.insert(0, _PLATFORM_DIR)
 
 from console import crashes as crashes_mod  # noqa: E402
-from console import health as health_mod  # noqa: E402
 from console.health import HISTORY_MAX_POINTS, read_health  # noqa: E402
 from monitoring.system import history as system_history  # noqa: E402
 from monitoring.system.sensors import TEMP_CRIT_C, TEMP_WARN_C  # noqa: E402

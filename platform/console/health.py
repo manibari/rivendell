@@ -8,7 +8,7 @@ import sys
 import time
 from typing import Any, Callable, Collection, Sequence
 
-from .crashes import ERROR_WINDOW_SEC, FUTURE_SKEW_SEC, SENSORS_HREF, _JETSAM_CACHE, read_crashes
+from .crashes import ERROR_WINDOW_SEC, FUTURE_SKEW_SEC, SENSORS_HREF, read_crashes
 from .sources import OK, make_err, parse_iso_timestamp
 
 _PLATFORM_DIR = str(Path(__file__).resolve().parents[1])
