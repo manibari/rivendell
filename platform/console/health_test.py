@@ -266,6 +266,27 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         self.assertEqual([row["reason"] for row in result["errors"]], ["排程執行時有錯誤訊息", "排程執行時有錯誤訊息"])
         self.assertEqual(result["errors"][0]["href"], "/ops/health/errors")
 
+    def test_unreadable_errors_use_the_same_window_as_entries(self) -> None:
+        warning = "1 份錯誤紀錄讀不到"
+        for days, reason, visible in ((10, "", False), (7, warning, True), (2, warning, True),
+                                      (None, warning, False), (-1, warning, False)):
+            with self.subTest(days=days):
+                times = []
+                if days is not None:
+                    times.append((datetime.fromtimestamp(NOW, timezone.utc) - timedelta(days=days)).isoformat())
+                payload = make_errors([{"name": "job-error.log", "mtime": t, "tail": ""} for t in times])
+                payload.update(unreadable=1, unreadable_mtimes=times)
+                result = read_health(
+                    read_sensors=make_sensors,
+                    read_history=lambda *args: make_history(),
+                    read_errors=lambda: payload,
+                    crash_dirs=(),
+                    now=NOW,
+                    known_agents=(),
+                )
+                self.assertEqual(result["sources"]["errors"], {"ok": not reason, "reason": reason})
+                self.assertEqual([row["at"] for row in result["errors"]], times if visible else [])
+
     def test_errors_failure_is_isolated(self) -> None:
         def fail_errors() -> dict:
             raise OSError("cannot read reports")

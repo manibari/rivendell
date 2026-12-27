@@ -31,6 +31,7 @@ def api_recent_errors() -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
     available = False
     unreadable = 0
+    unreadable_mtimes: list[str] = []
     try:
         is_dir = reports.is_dir()
     except OSError:
@@ -50,16 +51,18 @@ def api_recent_errors() -> dict[str, Any]:
                 continue
             if st.st_size == 0 or st.st_mtime < cutoff:
                 continue
+            mtime = datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()
             try:
                 text = f.read_text(errors="replace")
             except OSError:
                 unreadable += 1
+                unreadable_mtimes.append(mtime)
                 text = ""
             tail = "\n".join(text.splitlines()[-12:])
             errors.append({
                 "name": f.name,
                 "size": st.st_size,
-                "mtime": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(),
+                "mtime": mtime,
                 "tail": tail[:2000],
             })
     errors.sort(key=lambda e: e["mtime"], reverse=True)
@@ -69,4 +72,5 @@ def api_recent_errors() -> dict[str, Any]:
         "errors": errors,
         "available": available,
         "unreadable": unreadable,
+        "unreadable_mtimes": unreadable_mtimes,
     }

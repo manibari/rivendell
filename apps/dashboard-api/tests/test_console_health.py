@@ -218,6 +218,7 @@ class ConsoleHealthApiTest(unittest.TestCase):
         self.assertEqual((missing["recent_days"], missing["total"], missing["errors"]), (14, 0, []))
         self.assertFalse(missing["available"])
         self.assertEqual(missing["unreadable"], 0)
+        self.assertEqual(missing["unreadable_mtimes"], [])
 
         with (
             patch.object(console_health.system_sensors, "snapshot", return_value=make_sensors()),
@@ -250,6 +251,7 @@ class ConsoleHealthApiTest(unittest.TestCase):
         self.assertEqual(list(partial.keys())[:3], ["recent_days", "total", "errors"])
         self.assertTrue(partial["available"])
         self.assertEqual(partial["unreadable"], 2)
+        self.assertEqual(partial["unreadable_mtimes"], [partial["errors"][0]["mtime"]])
 
         with (
             patch.object(console_health.system_sensors, "snapshot", return_value=make_sensors()),

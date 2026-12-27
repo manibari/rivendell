@@ -228,6 +228,13 @@ def _parse_errors(raw_errors: Any, now_ts: float, known_agents: Collection[str])
     raw_unreadable = raw_errors.get("unreadable", 0)
     unreadable = raw_unreadable if isinstance(raw_unreadable, int) and not isinstance(raw_unreadable, bool) and raw_unreadable > 0 else 0
     cutoff, recent = now_ts - ERROR_WINDOW_SEC, []
+    # Keep stat failures and legacy counts. Future entries are flagged below.
+    unreadable_mtimes = raw_errors.get("unreadable_mtimes")
+    if isinstance(unreadable_mtimes, list):
+        for mtime in unreadable_mtimes:
+            ts = parse_iso_timestamp(mtime)
+            if unreadable and ts is not None and not cutoff <= ts <= now_ts:
+                unreadable -= 1
     for item in raw_errors["errors"]:
         if not isinstance(item, dict):
             unreadable += 1
