@@ -855,3 +855,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-082-1227",
+  "title": "補上兩種少見的密碼寫法，畫面上也遮起來",
+  "version": "0.27.1",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-082"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/112"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.27.0",
+    "kind": "patch",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/112"
+  }
+}
+```
