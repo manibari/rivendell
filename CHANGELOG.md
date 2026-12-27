@@ -52,6 +52,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.27.1 — 補上兩種少見的密碼寫法，畫面上也遮起來 — 2026-12-27
+
+- RIV-082 MASK-RARE-FORMS: the mask covers two rare forms of a secret (34e55b2)
+
 ## 0.27.0 — 結案的票照日期排，看得到今天結了哪些、各花多久 — 2026-12-27
 
 - RIV-088 CONSOLE-CLOSED: gate 19 lists the closed tickets by date, the newest first (fc10377)
