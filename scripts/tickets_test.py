@@ -181,6 +181,18 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(data["issues"][-1]["stateReason"], "COMPLETED")
         self.assertEqual(data["issues"][-1]["state"], "CLOSED")
 
+    def test_accept_open(self):
+        args = self.acceptance()
+        before = json.loads(self.db.read_text())["issues"]
+        form = self.text.replace("Acceptance: pass", (
+            "- [open: full-tests] b — suite / pending / test.py:5\n"
+            "- [open: owner] c — approval / pending / test.py:6\nAcceptance: open"))
+        self.form.write_text(form)
+        self.assertIn("2 條未判讀", self.command(*args))
+        data = json.loads(self.db.read_text())
+        self.assertEqual(data["comments"], [form])
+        self.assertEqual(data["issues"], before)
+
     def test_accept_failed(self):
         args = self.acceptance()
         failed = self.text.replace("pass", "fail")

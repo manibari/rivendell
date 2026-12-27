@@ -899,3 +899,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-089-1227",
+  "title": "驗過但判不出來的票顯示「卡住」，寫出缺什麼、下一步誰做",
+  "version": "0.29.0",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-089"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/126"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.28.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/126"
+  }
+}
+```
