@@ -987,3 +987,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-087-1228",
+  "title": "健康頁只算 7 天內讀不到的紀錄，寬螢幕排法照設計圖",
+  "version": "0.30.1",
+  "delivered_on": "2026-12-28",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-087"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/120"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.30.0",
+    "kind": "patch",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/120"
+  }
+}
+```
