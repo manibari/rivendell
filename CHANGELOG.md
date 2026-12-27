@@ -51,6 +51,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.27.0 — 結案的票照日期排，看得到今天結了哪些、各花多久 — 2026-12-27
+
+- RIV-088 CONSOLE-CLOSED: gate 19 lists the closed tickets by date, the newest first (fc10377)
+
 ## 0.26.0 — 主控台正式頁面：總覽、五個部分的 19 關、每張票自己的一頁 — 2026-12-27
 
 - RIV-065 CONSOLE-PAGES: the pages show each card at its gate, with its state, record and time (a76cda2)
