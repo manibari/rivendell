@@ -46,23 +46,66 @@ class ConsoleCrashesTest(unittest.TestCase):
     def setUp(self) -> None:
         crashes_mod._JETSAM_CACHE.clear()
 
-    def test_sanitize_process_name_paths_usernames_and_plain_names(self) -> None:
-        users = ("alice",)
-        self.assertEqual(sanitize_process_name("/Users/alice/Code/AcmeClient/bin/my-worker", usernames=users), "my-worker")
-        self.assertEqual(sanitize_process_name(r"C:\Users\alice\worker.exe", usernames=users), "worker.exe")
-        self.assertEqual(sanitize_process_name("/Users/alice/alice", usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("alice-daemon", usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("MY_ALICE_PROC", usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("Google Chrome Helper (Renderer)", usernames=users), "Google Chrome Helper (Renderer)")
-        self.assertEqual(sanitize_process_name("python3.11", usernames=users), "python3.11")
-        self.assertEqual(sanitize_process_name("com.apple.Virtualization.VirtualMachine", usernames=users), "虛擬機（Docker）")
-        self.assertEqual(sanitize_process_name("/System/Library/com.apple.Virtualization.Virtua", usernames=users), "虛擬機（Docker）")
-        self.assertEqual(sanitize_process_name("Acme:secret=1", usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("客戶專案程式", usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("a" * 61, usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("...", usernames=users), "其他程式")
-        self.assertEqual(sanitize_process_name("   ", usernames=users), "")
-        self.assertEqual(sanitize_process_name(None, usernames=users), "")
+    def test_sanitize_process_name_known_list_paths_and_unknowns(self) -> None:
+        cases = [
+            ("node", "Node.js"),
+            ("NODE", "Node.js"),
+            ("python", "Python"),
+            ("python3", "Python"),
+            ("python3.11", "Python"),
+            ("Python3.13", "Python"),
+            ("com.apple.Virtualization.VirtualMachine", "虛擬機（Docker）"),
+            ("/System/Library/com.apple.Virtualization.Virtua", "虛擬機（Docker）"),
+            ("com.docker.backend", "Docker"),
+            ("com.docker.virtualization", "Docker"),
+            ("claude", "Claude Code"),
+            ("codex", "Codex"),
+            ("Google Chrome", "Google Chrome"),
+            ("Google Chrome Helper", "Google Chrome"),
+            ("Google Chrome Helper (Renderer)", "Google Chrome"),
+            ("Google Chrome Helper (GPU)", "Google Chrome"),
+            ("Safari", "Safari"),
+            ("com.apple.WebKit.WebContent", "Safari"),
+            ("com.apple.WebKit.GPU", "Safari"),
+            ("Code Helper", "編輯器"),
+            ("Code Helper (Renderer)", "編輯器"),
+            ("Electron", "編輯器"),
+            ("ffmpeg", "ffmpeg"),
+            ("whisper-cli", "whisper-cli"),
+            ("ollama", "ollama"),
+            ("postgres", "postgres"),
+            ("WindowServer", "WindowServer"),
+            ("windowserver", "WindowServer"),
+            ("kernel_task", "kernel_task"),
+            ("mds_stores", "mds_stores"),
+            ("Terminal", "Terminal"),
+            ("iTerm2", "iTerm2"),
+            ("iterm2", "iTerm2"),
+            ("next-server", "Next.js"),
+            ("next-server (v15.2.0)", "Next.js"),
+            ("com.apple.Spotlight", "系統程式"),
+            ("com.apple.mds", "系統程式"),
+            ("/Users/alice/.nvm/versions/node/v22/bin/node", "Node.js"),
+            ("/Users/alice/Code/AcmeClient/bin/AcmeClient-worker", "其他程式"),
+            (r"C:\Users\alice\bin\python3.13", "Python"),
+            ("AcmeClient-worker", "其他程式"),
+            ("node-acme", "其他程式"),
+            ("python-acme", "其他程式"),
+            ("python3-acme", "其他程式"),
+            ("claude-acme", "其他程式"),
+            ("Google Chrome-acme", "其他程式"),
+            ("Code Helper-acme", "其他程式"),
+            ("Electron-acme", "其他程式"),
+            ("next-server-acme", "其他程式"),
+            ("com.docker-acme", "其他程式"),
+            ("客戶專案程式", "其他程式"),
+            ("...", "其他程式"),
+            ("   ", ""),
+            (None, ""),
+        ]
+        for raw_name, expected in cases:
+            with self.subTest(raw_name=raw_name):
+                self.assertEqual(sanitize_process_name(raw_name), expected)
 
     def test_jetsam_report_never_leaks_home_path_username_or_project(self) -> None:
         now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)
@@ -71,35 +114,112 @@ class ConsoleCrashesTest(unittest.TestCase):
             write_jetsam(
                 root,
                 now_dt - timedelta(hours=1),
-                [{"name": "/Users/alice/Code/AcmeSecret/bin/alice-runner", "reason": "jettisoned"}],
-                largest_process="/Users/alice/Code/AcmeSecret/bin/alice-runner",
+                [{"name": "/Users/alice/Code/AcmeSecret/bin/AcmeClient-worker", "reason": "jettisoned"}],
+                largest_process="/Users/alice/Code/AcmeSecret/bin/AcmeClient-worker",
             )
-            entries, source = read_crashes((root,), NOW, usernames=("alice",))
+            entries, source = read_crashes((root,), NOW)
         self.assertTrue(source["ok"])
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0][1]["name"], "當時最佔記憶體的是 其他程式")
         dumped = json.dumps(entries, ensure_ascii=False)
-        for private in ("/Users/alice", "alice", "AcmeSecret"):
+        for private in ("/Users/alice", "alice", "AcmeSecret", "AcmeClient-worker"):
             self.assertNotIn(private, dumped)
 
-    def test_future_timestamps_beyond_five_minutes_counted_as_unreadable(self) -> None:
+    def test_any_future_timestamp_counted_as_unreadable_and_now_is_allowed(self) -> None:
+        self.assertFalse(hasattr(crashes_mod, "FUTURE_SKEW_SEC"))
         now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write_jetsam(root, now_dt + timedelta(minutes=4), [{"name": "node", "reason": "jettisoned"}], largest_process="node")
-            write_jetsam(root, now_dt + timedelta(minutes=6), [{"name": "node", "reason": "jettisoned"}], largest_process="node")
-            near_panic = root / "panic-full-2026-12-27-120400.ips"
-            near_panic.write_text("panic data", encoding="utf-8")
-            os.utime(near_panic, (NOW + 240, NOW + 240))
-            far_panic = root / "panic-full-2026-12-27-120600.ips"
-            far_panic.write_text("future panic data", encoding="utf-8")
-            os.utime(far_panic, (NOW + 360, NOW + 360))
+            write_jetsam(root, now_dt, [{"name": "node", "reason": "jettisoned"}], largest_process="node")
+            write_jetsam(root, now_dt + timedelta(seconds=1), [{"name": "node", "reason": "jettisoned"}], largest_process="node")
+            now_panic = root / "panic-full-2026-12-27-120000.ips"
+            now_panic.write_text(
+                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 12:00:00.00 +0000"}) + "\nbody",
+                encoding="utf-8",
+            )
+            os.utime(now_panic, (NOW, NOW))
+            future_panic = root / "panic-full-2026-12-27-120001.ips"
+            future_panic.write_text(
+                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 12:00:01.00 +0000"}) + "\nbody",
+                encoding="utf-8",
+            )
+            os.utime(future_panic, (NOW + 1, NOW + 1))
 
             entries, source = read_crashes((root,), NOW)
 
         self.assertEqual(len(entries), 2)
         self.assertFalse(source["ok"])
         self.assertEqual(source["reason"], "2 份當機報告讀不到")
+
+    def test_read_crashes_without_now_accepts_file_written_during_call(self) -> None:
+        clock = [NOW]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            written = root / "late.panic"
+            written.write_text("panic(cpu 0 caller 0x1): watchdog timeout", encoding="utf-8")
+            os.utime(written, (NOW + 2, NOW + 2))
+
+            real_classify = crashes_mod._classify_panic_file
+
+            def slow_classify(path: Path) -> str:
+                clock[0] = NOW + 3
+                return real_classify(path)
+
+            with (
+                patch.object(crashes_mod.time, "time", side_effect=lambda: clock[0]),
+                patch.object(crashes_mod, "_classify_panic_file", side_effect=slow_classify),
+            ):
+                entries, source = read_crashes((root,))
+
+        self.assertTrue(source["ok"])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0][1]["kind"], "panic")
+
+    def test_panic_file_content_checks_for_ips_and_panic_extensions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good_full_210 = root / "panic-full-2026-12-27-100000.ips"
+            good_full_210.write_text(
+                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 10:00:00.00 +0000"}) + "\nbody",
+                encoding="utf-8",
+            )
+            os.utime(good_full_210, (NOW - 3600, NOW - 3600))
+
+            good_full_110 = root / "panic-full-2026-12-27-100500.ips"
+            good_full_110.write_text(
+                json.dumps({"bug_type": 110, "timestamp": "2026-12-27 10:05:00.00 +0000"}) + "\nbody",
+                encoding="utf-8",
+            )
+            os.utime(good_full_110, (NOW - 3300, NOW - 3300))
+
+            bad_full_text = root / "panic-full-2026-12-27-101000.ips"
+            bad_full_text.write_text("panic text without json header", encoding="utf-8")
+            os.utime(bad_full_text, (NOW - 3000, NOW - 3000))
+
+            bad_full_type = root / "panic-full-2026-12-27-101500.ips"
+            bad_full_type.write_text(
+                json.dumps({"bug_type": "288", "timestamp": "2026-12-27 10:15:00.00 +0000"}) + "\nstackshot",
+                encoding="utf-8",
+            )
+            os.utime(bad_full_type, (NOW - 2700, NOW - 2700))
+
+            good_dot_panic = root / "2026-12-27-102000.panic"
+            good_dot_panic.write_text("Kernel PANIC on cpu 0\nstack", encoding="utf-8")
+            os.utime(good_dot_panic, (NOW - 2400, NOW - 2400))
+
+            bad_dot_panic = root / "2026-12-27-102500.panic"
+            bad_dot_panic.write_text("just normal text without the word", encoding="utf-8")
+            os.utime(bad_dot_panic, (NOW - 2100, NOW - 2100))
+
+            late_word_panic = root / "2026-12-27-103000.panic"
+            late_word_panic.write_text(("X" * PANIC_HEAD_BYTES) + "panic(cpu 0)", encoding="utf-8")
+            os.utime(late_word_panic, (NOW - 1800, NOW - 1800))
+
+            entries, source = read_crashes((root,), NOW)
+
+        self.assertEqual(len(entries), 3)
+        self.assertFalse(source["ok"])
+        self.assertEqual(source["reason"], "4 份當機報告讀不到")
 
     def test_panic_files_empty_unopenable_kernel_header_and_4kb_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

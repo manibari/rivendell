@@ -7,13 +7,13 @@ import io
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import stat
 import sys
-from typing import Any, Collection, Sequence
+import time
+from typing import Any, Sequence
 
-from .sources import OK, make_err, mask, parse_iso_timestamp
+from .sources import OK, make_err, parse_iso_timestamp
 
 _MONITORING_DIR = str(Path(__file__).resolve().parents[1] / "monitoring")
 if _MONITORING_DIR not in sys.path:
@@ -21,40 +21,40 @@ if _MONITORING_DIR not in sys.path:
 from system import jetsam  # noqa: E402
 
 ERROR_WINDOW_SEC = 7 * 86400
-FUTURE_SKEW_SEC = 300
 SENSORS_HREF = "/ops/health/sensors"
 PANIC_PATTERNS = ("*.panic", "Kernel-*.ips", "panic-full-*.ips")
 PANIC_BUG_TYPES = frozenset({"210", "110"})
 PANIC_HEAD_BYTES = 4096
 OTHER_PROGRAM = "其他程式"
+SYSTEM_PROGRAM = "系統程式"
 
-_PLAIN_PROGRAM_RE = re.compile(r"^[A-Za-z0-9 ._()-]{1,60}$")
+_EXACT_PROGRAMS: dict[str, str] = {
+    "node": "Node.js",
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "google chrome": "Google Chrome",
+    "safari": "Safari",
+    "electron": "編輯器",
+    "ffmpeg": "ffmpeg",
+    "whisper-cli": "whisper-cli",
+    "ollama": "ollama",
+    "postgres": "postgres",
+    "windowserver": "WindowServer",
+    "kernel_task": "kernel_task",
+    "mds_stores": "mds_stores",
+    "terminal": "Terminal",
+    "iterm2": "iTerm2",
+}
+_PYTHON_PROGRAM_RE = re.compile(r"^python(?:3(?:\.\d+)*)?$")
+_CHROME_HELPER_RE = re.compile(r"^google chrome helper(?: \([a-z0-9 ]+\))?$")
+_CODE_HELPER_RE = re.compile(r"^code helper(?: \([a-z0-9 ]+\))?$")
+_NEXT_SERVER_RE = re.compile(r"^next-server(?: \(v\d+(?:\.\d+)*\))?$")
+_PANIC_WORD_RE = re.compile(rb"\bpanic\b", re.IGNORECASE)
 _JETSAM_CACHE: dict[tuple[str, int], dict[str, Any]] = {}
 _JETSAM_CACHE_LIMIT = 512
 
 
-def _current_usernames() -> frozenset[str]:
-    names: set[str] = set()
-    for env_key in ("USER", "LOGNAME"):
-        val = os.environ.get(env_key)
-        if isinstance(val, str) and val.strip():
-            names.add(val.strip().lower())
-    try:
-        home_name = Path.home().name
-        if home_name.strip():
-            names.add(home_name.strip().lower())
-    except (RuntimeError, OSError):
-        pass
-    try:
-        pw_name = pwd.getpwuid(os.getuid()).pw_name
-        if isinstance(pw_name, str) and pw_name.strip():
-            names.add(pw_name.strip().lower())
-    except (KeyError, OSError):
-        pass
-    return frozenset(names)
-
-
-def sanitize_process_name(raw_name: Any, usernames: Collection[str] | None = None) -> str:
+def sanitize_process_name(raw_name: Any) -> str:
     if not isinstance(raw_name, str):
         return ""
     cleaned = raw_name.strip()
@@ -65,27 +65,29 @@ def sanitize_process_name(raw_name: Any, usernames: Collection[str] | None = Non
         if not parts:
             return OTHER_PROGRAM
         cleaned = parts[-1]
-    if cleaned.startswith("com.apple.Virtualization"):
-        return "虛擬機（Docker）"
-    blocked_users = (
-        _current_usernames()
-        if usernames is None
-        else frozenset(user.strip().lower() for user in usernames if isinstance(user, str) and user.strip())
-    )
     lowered = cleaned.lower()
-    if any(user in lowered for user in blocked_users):
-        return OTHER_PROGRAM
-    if not _PLAIN_PROGRAM_RE.fullmatch(cleaned) or not any(ch.isalnum() for ch in cleaned):
-        return OTHER_PROGRAM
-    if str(mask(cleaned)) != cleaned:
-        return OTHER_PROGRAM
-    return cleaned
+    if lowered in _EXACT_PROGRAMS:
+        return _EXACT_PROGRAMS[lowered]
+    if _PYTHON_PROGRAM_RE.fullmatch(lowered):
+        return "Python"
+    if lowered == "com.apple.virtualization" or lowered.startswith("com.apple.virtualization."):
+        return "虛擬機（Docker）"
+    if lowered.startswith("com.docker.") and len(lowered) > len("com.docker."):
+        return "Docker"
+    if _CHROME_HELPER_RE.fullmatch(lowered):
+        return "Google Chrome"
+    if lowered.startswith("com.apple.webkit.") and len(lowered) > len("com.apple.webkit."):
+        return "Safari"
+    if _CODE_HELPER_RE.fullmatch(lowered):
+        return "編輯器"
+    if _NEXT_SERVER_RE.fullmatch(lowered):
+        return "Next.js"
+    if lowered.startswith("com.apple.") and len(lowered) > len("com.apple."):
+        return SYSTEM_PROGRAM
+    return OTHER_PROGRAM
 
 
-def _jetsam_row(
-    detail: dict[str, Any],
-    usernames: Collection[str] | None = None,
-) -> tuple[float, dict[str, Any]] | None:
+def _jetsam_row(detail: dict[str, Any]) -> tuple[float, dict[str, Any]] | None:
     at = detail.get("time")
     parsed_ts = parse_iso_timestamp(at)
     if parsed_ts is None:
@@ -97,7 +99,7 @@ def _jetsam_row(
         else 0
     )
     reason = f"記憶體不足，系統關掉了 {killed} 個程式" if killed > 0 else "記憶體不足的警告"
-    largest_label = sanitize_process_name(detail.get("largest_process"), usernames=usernames)
+    largest_label = sanitize_process_name(detail.get("largest_process"))
     detail_line = f"當時最佔記憶體的是 {largest_label}" if largest_label else ""
     return parsed_ts, {"kind": "jetsam", "name": detail_line, "at": str(at), "reason": reason, "href": SENSORS_HREF}
 
@@ -140,7 +142,8 @@ def _classify_panic_file(path: Path) -> str:
         return "unreadable"
     if not head.strip():
         return "unreadable"
-    if path.name.startswith("Kernel-") and path.suffix == ".ips":
+    suffix = path.suffix.lower()
+    if suffix == ".ips":
         first_line = head.splitlines()[0]
         try:
             header = json.loads(first_line.decode("utf-8"))
@@ -154,15 +157,17 @@ def _classify_panic_file(path: Path) -> str:
         bug_type = str(raw_bug_type).strip()
         if not bug_type:
             return "unreadable"
-        return "panic" if bug_type in PANIC_BUG_TYPES else "skip"
-    return "panic"
+        if bug_type in PANIC_BUG_TYPES:
+            return "panic"
+        return "skip" if path.name.startswith("Kernel-") else "unreadable"
+    if suffix == ".panic":
+        return "panic" if _PANIC_WORD_RE.search(head) else "unreadable"
+    return "unreadable"
 
 
 def read_crashes(
     crash_dirs: Sequence[Path | str] | None,
-    now_ts: float,
-    *,
-    usernames: Collection[str] | None = None,
+    now_ts: float | None = None,
 ) -> tuple[list[tuple[float, dict[str, Any]]], dict[str, Any]]:
     if crash_dirs is None:
         return [], dict(OK)
@@ -170,8 +175,7 @@ def read_crashes(
     if not readable_dirs:
         return [], make_err("讀不到當機紀錄")
 
-    cutoff = now_ts - ERROR_WINDOW_SEC
-    max_ts = now_ts + FUTURE_SKEW_SEC
+    pre_cutoff = (time.time() if now_ts is None else float(now_ts)) - ERROR_WINDOW_SEC
     entries: list[tuple[float, dict[str, Any]]] = []
     unreadable = 0
 
@@ -185,7 +189,7 @@ def read_crashes(
         except OSError:
             unreadable += 1
             continue
-        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_mtime < cutoff:
+        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_mtime < pre_cutoff:
             continue
         cache_key = (str(path), file_stat.st_mtime_ns)
         recent_keys.append(cache_key)
@@ -214,18 +218,7 @@ def read_crashes(
                 _JETSAM_CACHE[cache_key] = detail
         _trim_cache(set(call_details.keys()))
 
-    for cache_key in recent_keys:
-        detail = call_details.get(cache_key)
-        if detail is None:
-            unreadable += 1
-            continue
-        row = _jetsam_row(detail, usernames=usernames)
-        if row is None or row[0] > max_ts:
-            unreadable += 1
-            continue
-        if row[0] >= cutoff:
-            entries.append(row)
-
+    panic_candidates: list[tuple[float, str]] = []
     panic_paths = {item for folder in readable_dirs for pat in PANIC_PATTERNS for item in folder.glob(pat)}
     for path in sorted(panic_paths):
         try:
@@ -233,16 +226,34 @@ def read_crashes(
         except OSError:
             unreadable += 1
             continue
-        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_mtime < cutoff:
+        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_mtime < pre_cutoff:
             continue
-        verdict = _classify_panic_file(path)
-        if verdict == "skip":
-            continue
-        if verdict == "unreadable" or file_stat.st_mtime > max_ts:
+        panic_candidates.append((file_stat.st_mtime, _classify_panic_file(path)))
+
+    effective_now = time.time() if now_ts is None else float(now_ts)
+    cutoff = effective_now - ERROR_WINDOW_SEC
+
+    for cache_key in recent_keys:
+        detail = call_details.get(cache_key)
+        if detail is None:
             unreadable += 1
             continue
-        at = datetime.fromtimestamp(file_stat.st_mtime, timezone.utc).isoformat()
-        entries.append((file_stat.st_mtime, {"kind": "panic", "name": "", "at": at, "reason": "電腦當機重開", "href": SENSORS_HREF}))
+        row = _jetsam_row(detail)
+        if row is None or row[0] > effective_now:
+            unreadable += 1
+            continue
+        if row[0] >= cutoff:
+            entries.append(row)
+
+    for mtime, verdict in panic_candidates:
+        if verdict == "skip":
+            continue
+        if verdict == "unreadable" or mtime > effective_now:
+            unreadable += 1
+            continue
+        if mtime >= cutoff:
+            at = datetime.fromtimestamp(mtime, timezone.utc).isoformat()
+            entries.append((mtime, {"kind": "panic", "name": "", "at": at, "reason": "電腦當機重開", "href": SENSORS_HREF}))
 
     if folder_failed:
         return entries, make_err("讀不到當機紀錄")

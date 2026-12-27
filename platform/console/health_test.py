@@ -14,7 +14,7 @@ _PLATFORM_DIR = str(Path(__file__).resolve().parents[1])
 if _PLATFORM_DIR not in sys.path:
     sys.path.insert(0, _PLATFORM_DIR)
 
-from console import crashes as crashes_mod  # noqa: E402
+from console import crashes as crashes_mod, health as health_mod  # noqa: E402
 from console.health import HISTORY_MAX_POINTS, read_health  # noqa: E402
 from monitoring.system import history as system_history  # noqa: E402
 from monitoring.system.sensors import TEMP_CRIT_C, TEMP_WARN_C  # noqa: E402
@@ -321,7 +321,10 @@ class ConsoleHealthReaderTest(unittest.TestCase):
             broken.write_text("not valid json", encoding="utf-8")
             os.utime(broken, (NOW - 3600, NOW - 3600))
             panic = root / "panic-full-2026-12-27-103000.ips"
-            panic.write_text("SECRET_PANIC_STACK_TRACE", encoding="utf-8")
+            panic.write_text(
+                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 10:30:00.00 +0000"}) + "\nSECRET_PANIC_STACK_TRACE",
+                encoding="utf-8",
+            )
             os.utime(panic, (NOW - 5400, NOW - 5400))
 
             crashes_mod._JETSAM_CACHE.clear()
@@ -353,7 +356,7 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         ])
         self.assertEqual(result["errors"][1]["name"], "")
         self.assertNotIn("SECRET_PANIC_STACK_TRACE", json.dumps(result, ensure_ascii=False))
-        self.assertEqual((result["errors"][2]["name"], result["errors"][2]["href"]), ("當時最佔記憶體的是 node", "/ops/health/sensors"))
+        self.assertEqual((result["errors"][2]["name"], result["errors"][2]["href"]), ("當時最佔記憶體的是 Node.js", "/ops/health/sensors"))
         self.assertEqual(result["errors"][3]["name"], "")
         self.assertEqual(len(second["errors"]), 3)
 
@@ -534,8 +537,8 @@ class ConsoleHealthReaderTest(unittest.TestCase):
             read_sensors=lambda: make_sensors(),
             read_history=lambda *args: make_history(),
             read_errors=lambda: make_errors([
-                {"name": "harvest-2026-12-27-error.log", "size": 50, "mtime": (now_dt + timedelta(minutes=4)).isoformat(), "tail": "ok skew"},
-                {"name": "facts-2026-12-27-error.log", "size": 50, "mtime": (now_dt + timedelta(minutes=6)).isoformat(), "tail": "too far"},
+                {"name": "harvest-2026-12-27-error.log", "size": 50, "mtime": now_dt.isoformat(), "tail": "at now"},
+                {"name": "facts-2026-12-27-error.log", "size": 50, "mtime": (now_dt + timedelta(seconds=1)).isoformat(), "tail": "in future"},
             ]),
             now=NOW,
         )
@@ -543,6 +546,87 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         self.assertEqual(future_err["errors"][0]["name"], "harvest")
         self.assertFalse(future_err["sources"]["errors"]["ok"])
         self.assertEqual(future_err["sources"]["errors"]["reason"], "1 份錯誤紀錄讀不到")
+
+    def test_read_health_sets_now_after_reading_sources_when_no_now_given(self) -> None:
+        clock = [NOW]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def slow_sensors() -> dict:
+                clock[0] = NOW + 2
+                panic = root / "midcall.panic"
+                panic.write_text("panic(cpu 0 caller 0x1): during call", encoding="utf-8")
+                os.utime(panic, (NOW + 1.5, NOW + 1.5))
+                return make_sensors()
+
+            def read_errors_during_call() -> dict:
+                clock[0] = NOW + 4
+                return make_errors([
+                    {
+                        "name": "harvest-2026-12-27-error.log",
+                        "size": 50,
+                        "mtime": datetime.fromtimestamp(NOW + 3, tz=timezone.utc).isoformat(),
+                        "tail": "written mid-call",
+                    }
+                ])
+
+            with (
+                patch.object(health_mod.time, "time", side_effect=lambda: clock[0]),
+                patch.object(crashes_mod.time, "time", side_effect=lambda: clock[0]),
+            ):
+                result = read_health(
+                    read_sensors=slow_sensors,
+                    read_history=lambda *args: make_history(),
+                    read_errors=read_errors_during_call,
+                    crash_dirs=(root,),
+                    known_agents=("harvest",),
+                )
+
+        self.assertTrue(result["sources"]["errors"]["ok"])
+        self.assertTrue(result["sources"]["crashes"]["ok"])
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertEqual([row["kind"] for row in result["errors"]], ["error", "panic"])
+
+    def test_hottest_temperature_group_uses_own_history_or_empty_series(self) -> None:
+        requested_keys: list[list[str]] = []
+
+        def history_with_gpu(since: int, until: int, keys: list[str], points: int) -> dict:
+            requested_keys.append(list(keys))
+            payload = make_history(points=4)
+            payload["avg"]["temp.gpu"] = [82.0, 84.0, 86.0, 88.0]
+            payload["max"]["temp.gpu.max"] = [85.0, 87.0, 89.0, 91.0]
+            return payload
+
+        gpu_result = read_health(
+            read_sensors=lambda: make_sensors(
+                cpu_avg=58.0,
+                cpu_max=64.0,
+                extra_groups=[{"id": "gpu", "label": "GPU", "avg": 86.0, "max": 91.0, "sensors": {"Tg00": 91.0}}],
+            ),
+            read_history=history_with_gpu,
+            read_errors=lambda: make_errors([]),
+            now=NOW,
+        )
+        self.assertIn("temp.gpu", requested_keys[0])
+        self.assertIn("temp.gpu.max", requested_keys[0])
+        self.assertEqual([pt["value"] for pt in gpu_result["metrics"]["temperature"]["series"]], [85.0, 87.0, 89.0, 91.0])
+        self.assertEqual(gpu_result["metrics"]["temperature"]["group_label"], "GPU")
+
+        no_group_history = read_health(
+            read_sensors=lambda: make_sensors(
+                cpu_avg=58.0,
+                cpu_max=64.0,
+                extra_groups=[{"id": "ssd", "label": "SSD (NAND)", "avg": 84.0, "max": 88.0, "sensors": {"TH0A": 88.0}}],
+            ),
+            read_history=lambda since, until, keys, points: make_history(points=4),
+            read_errors=lambda: make_errors([]),
+            now=NOW,
+        )
+        self.assertTrue(no_group_history["sources"]["history"]["ok"])
+        self.assertEqual(no_group_history["metrics"]["temperature"]["group_label"], "SSD (NAND)")
+        self.assertEqual(no_group_history["metrics"]["temperature"]["series"], [])
+        self.assertEqual(len(no_group_history["metrics"]["disk"]["series"]), 4)
+        self.assertEqual(len(no_group_history["metrics"]["memory"]["series"]), 4)
 
     def test_temperature_and_disk_warn_and_critical_wording_and_labels(self) -> None:
         temp_crit = read_health(

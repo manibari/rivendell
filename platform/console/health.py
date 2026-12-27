@@ -8,7 +8,7 @@ import sys
 import time
 from typing import Any, Callable, Collection, Sequence
 
-from .crashes import ERROR_WINDOW_SEC, FUTURE_SKEW_SEC, SENSORS_HREF, read_crashes
+from .crashes import ERROR_WINDOW_SEC, SENSORS_HREF, read_crashes
 from .sources import OK, make_err, parse_iso_timestamp
 
 _PLATFORM_DIR = str(Path(__file__).resolve().parents[1])
@@ -200,7 +200,9 @@ def _build_temperature(sensors_payload: dict[str, Any] | None) -> tuple[dict[str
     peak = float(hottest["max"])
     status = "critical" if peak >= crit_limit else "warn" if peak >= warn_limit else "normal"
     primary = hottest if status != "normal" else (cpu_group or hottest)
-    primary_id, primary_label = str(primary.get("id") or "cpu"), str(primary.get("label") or "CPU 核心")
+    raw_id = primary.get("id")
+    primary_id = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else ""
+    primary_label = str(primary.get("label") or "CPU 核心")
     primary_avg, primary_max = _number(primary.get("avg")), float(primary["max"])
     detail = f"{primary_label}平均 {primary_avg:.1f}°C，最高 {primary_max:.1f}°C" if primary_avg is not None else f"{primary_label}最高 {primary_max:.1f}°C"
     return {
@@ -225,13 +227,13 @@ def _parse_errors(raw_errors: Any, now_ts: float, known_agents: Collection[str])
         return None, make_err("讀不到最近 7 天的錯誤紀錄")
     raw_unreadable = raw_errors.get("unreadable", 0)
     unreadable = raw_unreadable if isinstance(raw_unreadable, int) and not isinstance(raw_unreadable, bool) and raw_unreadable > 0 else 0
-    cutoff, max_ts, recent = now_ts - ERROR_WINDOW_SEC, now_ts + FUTURE_SKEW_SEC, []
+    cutoff, recent = now_ts - ERROR_WINDOW_SEC, []
     for item in raw_errors["errors"]:
         if not isinstance(item, dict):
             unreadable += 1
             continue
         parsed_ts = parse_iso_timestamp(item.get("mtime"))
-        if parsed_ts is None or parsed_ts > max_ts:
+        if parsed_ts is None or parsed_ts > now_ts:
             unreadable += 1
             continue
         if parsed_ts < cutoff:
@@ -301,7 +303,7 @@ def read_health(
     read_errors: Callable[[], dict[str, Any]], crash_dirs: Sequence[Path | str] | None = None,
     now: float | None = None, known_agents: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    now_ts = time.time() if now is None else float(now)
+    fixed_now = None if now is None else float(now)
     sources = {
         "sensors": make_err("讀不到系統感測器"), "history": make_err("讀不到過去 24 小時紀錄"),
         "errors": make_err("讀不到最近 7 天的錯誤紀錄"), "crashes": make_err("讀不到當機紀錄"),
@@ -316,13 +318,13 @@ def read_health(
 
     disk_metric, memory_metric = _build_disk(sensors_payload), _build_memory(sensors_payload)
     temp_metric, temp_group_id = _build_temperature(sensors_payload)
-    wanted_keys = ["disk.used_pct", "mem.available_pct", "temp.cpu", "temp.cpu.max"]
-    if temp_group_id != "cpu":
+    wanted_keys = ["disk.used_pct", "mem.available_pct"]
+    if temp_group_id:
         wanted_keys.extend([f"temp.{temp_group_id}", f"temp.{temp_group_id}.max"])
 
     history_payload, history_meta = None, None
     try:
-        until = int(now_ts)
+        until = int(time.time() if fixed_now is None else fixed_now)
         raw_history = read_history(until - HISTORY_WINDOW_SEC, until, wanted_keys, HISTORY_MAX_POINTS)
         if isinstance(raw_history, dict) and raw_history.get("status") in ("ok", "empty"):
             history_payload = raw_history
@@ -334,23 +336,33 @@ def read_health(
 
     disk_metric["series"] = _extract_series(history_payload, [("max", "disk.used_pct"), ("avg", "disk.used_pct")], "max")
     memory_metric["series"] = _extract_series(history_payload, [("min", "mem.available_pct"), ("avg", "mem.available_pct")], "min")
-    temp_metric["series"] = _extract_series(history_payload, [
+    temp_candidates = [
         ("max", f"temp.{temp_group_id}.max"), ("max", f"temp.{temp_group_id}"),
         ("avg", f"temp.{temp_group_id}.max"), ("avg", f"temp.{temp_group_id}"),
-        ("max", "temp.cpu.max"), ("max", "temp.cpu"), ("avg", "temp.cpu.max"), ("avg", "temp.cpu"),
-    ], "max")
+    ] if temp_group_id else []
+    temp_metric["series"] = _extract_series(history_payload, temp_candidates, "max")
 
     active_agents = load_own_agents() if known_agents is None else frozenset(known_agents)
-    parsed_errors: list[tuple[float, dict[str, Any]]] | None = None
+    raw_errors: Any = None
+    errors_read_ok = False
     try:
-        parsed_errors, sources["errors"] = _parse_errors(read_errors(), now_ts, active_agents)
+        raw_errors = read_errors()
+        errors_read_ok = True
     except Exception:
-        parsed_errors = None
+        errors_read_ok = False
 
     try:
-        crash_entries, sources["crashes"] = read_crashes(crash_dirs, now_ts)
+        crash_entries, sources["crashes"] = read_crashes(crash_dirs, fixed_now)
     except Exception:
         crash_entries, sources["crashes"] = [], make_err("讀不到當機紀錄")
+
+    now_ts = time.time() if fixed_now is None else fixed_now
+    parsed_errors: list[tuple[float, dict[str, Any]]] | None = None
+    if errors_read_ok:
+        try:
+            parsed_errors, sources["errors"] = _parse_errors(raw_errors, now_ts, active_agents)
+        except Exception:
+            parsed_errors = None
 
     if parsed_errors is None and not crash_entries:
         errors_list: list[dict[str, Any]] | None = None

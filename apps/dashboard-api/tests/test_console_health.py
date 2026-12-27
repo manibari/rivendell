@@ -205,7 +205,7 @@ class ConsoleHealthApiTest(unittest.TestCase):
         body = self._get_health(crash_dirs=(crash_root, crash_root / "Retired"), headers=self.owner_headers).json()
         self.assertTrue(body["sources"]["crashes"]["ok"])
         self.assertEqual([row["reason"] for row in body["errors"]], ["電腦當機重開", "記憶體不足，系統關掉了 1 個程式"])
-        self.assertEqual(body["errors"][1]["name"], "當時最佔記憶體的是 node")
+        self.assertEqual(body["errors"][1]["name"], "當時最佔記憶體的是 Node.js")
         self.assertEqual(body["errors"][1]["href"], "/ops/health/sensors")
 
 
