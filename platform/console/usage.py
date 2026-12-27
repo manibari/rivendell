@@ -123,7 +123,8 @@ def _tokens(record):
 
 def _details(repo, ticket, number, catalog, clean):
     project, cards = catalog.get(repo, (None, []))
-    card = next((c for c in cards if c.get("id") == ticket), None)
+    matches = [c for c in cards if c.get("id") == ticket]
+    card = matches[0] if len(matches) == 1 else None
     if not card and number:
         card = next((c for c in cards if c.get("number") == number), None)
     result = dict(title=None, gate=None, href=None)
@@ -131,11 +132,11 @@ def _details(repo, ticket, number, catalog, clean):
         number = card["number"]
         result.update(title=clean(card.get("zh") or card.get("title") or ""),
                       gate=_number(card.get("gate")))
-    if project and number and clean(project) == project:
-        result["href"] = f"/dev/console/{quote(project, safe='')}/card/{number}"
+    if project and clean(project) == project:
+        if number or re.fullmatch(r"[A-Z][A-Z0-9]*-[0-9]+", clean(ticket)):
+            result["href"] = f"/dev/console/{quote(project, safe='')}/card/{number or ticket}"
     elif re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and clean(repo) == repo:
         base = f"https://github.com/{repo}/issues"
-        # Ticket IDs and GitHub issue numbers are independent sequences.
         result["href"] = f"{base}/{number}" if number else base + "?q=is%3Aissue+" + quote(clean(ticket), safe="")
     return result
 
