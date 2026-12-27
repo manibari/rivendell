@@ -19,11 +19,12 @@ export type Card = {
   };
 };
 
-export type Detail = Card & { history: EventRow[]; read_at: string };
+export type Closed = Pick<Card, "number" | "id" | "title" | "url"> & { closed_at: string };
+export type Detail = (Card | (Closed & { gate: 19; open_minutes: number | null })) & { history: EventRow[]; read_at: string };
 export type Board = {
   project: string; read_at: string; live_version: string | null; main_version: string | null;
   opened_7d: number | null; done_7d: number | null; closed_7d: number | null;
-  sources: Record<string, { ok: boolean }>; cards: Card[];
+  sources: Record<string, { ok: boolean }>; cards: Card[]; closed: Closed[] | null;
 };
 
 export const parts = [
@@ -68,10 +69,14 @@ export function duration(minutes: number | null) {
   return `${Math.round(minutes / 1440)} 天`;
 }
 
+const taipei = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
 export function localTime(at: string) {
-  const date = new Date(at);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const parts = Object.fromEntries(taipei.formatToParts(new Date(at)).map(p => [p.type, p.value]));
+  return `${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
 export function resultText(row: EventRow) {
@@ -93,7 +98,7 @@ const sourceNames: Record<string, string> = {
 };
 
 export function warnings(board: Board) {
-  return Object.entries(board.sources).filter(([, source]) => !source.ok).map(([key]) =>
+  return Object.entries(board.sources).filter(([key, source]) => key !== "closed" && !source.ok).map(([key]) =>
     "讀不到 " + (sourceNames[key] ?? "專案紀錄") +
     (["release", "deployment", "weekly", "issues", "court"].includes(key) ? "" : "，關卡可能不準"));
 }

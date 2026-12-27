@@ -19,7 +19,7 @@ _PLATFORM_DIR = str(Path(__file__).resolve().parents[3] / "platform")
 if _PLATFORM_DIR not in sys.path:
     sys.path.insert(0, _PLATFORM_DIR)
 from console import STATIONS, build_org  # noqa: E402
-from console.sources import mask  # noqa: E402
+from console.sources import mask, parse_iso_timestamp  # noqa: E402
 
 
 def _require_owner(request: Request) -> dict[str, Any]:
@@ -241,7 +241,8 @@ def _get_project_cached(entry: dict[str, Any], home: Path) -> dict[str, Any]:
 
 
 def _get_project_org(entry: dict[str, Any], home: Path) -> dict[str, Any]:
-    return _get_project_cached(entry, home)["value"]
+    value = _get_project_cached(entry, home)["value"]
+    return {k: v for k, v in value.items() if k != "closed"}
 
 
 def _zero_counts() -> dict[str, int]:
@@ -374,6 +375,9 @@ def api_console_cards(project: str) -> dict[str, Any]:
     fields = ("project", "read_at", "sources", "version", "live_version", "main_version",
               "opened_7d", "done_7d", "closed_7d")
     result = {field: org.get(field) for field in fields}
+    closed = org.get("closed")
+    fields = ("number", "id", "title", "url", "closed_at")
+    result["closed"] = None if closed is None else [{k: card[k] for k in fields} for card in closed]
     result["cards"] = []
     for card in cards:
         summary = {k: v for k, v in card.items() if k not in ("history", "session_id")}
@@ -386,9 +390,16 @@ def api_console_cards(project: str) -> dict[str, Any]:
 @router.get("/api/console/{project}/cards/{number}", tags=["Console"])
 def api_console_card(project: str, number: int) -> dict[str, Any]:
     org, cards = _project_cards(project)
-    for card in cards:
+    for card in [*cards, *(org.get("closed") or [])]:
         if card["number"] == number:
-            return {**card, "sources": org["sources"], "read_at": org["read_at"]}
+            detail = {**card, "sources": org["sources"], "read_at": org["read_at"]}
+            if "closed_at" in card:
+                start = parse_iso_timestamp(card["created_at"])
+                end = parse_iso_timestamp(card["closed_at"])
+                detail["open_minutes"] = (
+                    int((end - start) // 60) if start is not None and end is not None and end >= start else None
+                )
+            return detail
     if not _source_ok(org["sources"], "issues"):
         raise HTTPException(status_code=503, detail="讀不到 GitHub 的票")
     raise HTTPException(status_code=404, detail="找不到這張票")

@@ -188,9 +188,12 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
     result = describe(facts, now)
     for number, card in result.items():
         card.update(links[number])
-        previous = facts[number].created
-        for record in card["history"]:
-            at = timestamp(record)
-            record["elapsed_minutes"] = int((at - previous) // 60) if previous and at >= previous else None
-            previous = at
+        add_elapsed(card["history"], facts[number].created)
     return result
+
+
+def add_elapsed(history, previous):
+    for record in history:
+        at = timestamp(record)
+        record["elapsed_minutes"] = int((at - previous) // 60) if previous and at >= previous else None
+        previous = at
