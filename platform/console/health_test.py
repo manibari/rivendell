@@ -14,6 +14,7 @@ _PLATFORM_DIR = str(Path(__file__).resolve().parents[1])
 if _PLATFORM_DIR not in sys.path:
     sys.path.insert(0, _PLATFORM_DIR)
 
+from console import crashes as crashes_mod  # noqa: E402
 from console import health as health_mod  # noqa: E402
 from console.health import HISTORY_MAX_POINTS, read_health  # noqa: E402
 from monitoring.system import history as system_history  # noqa: E402
@@ -261,9 +262,9 @@ class ConsoleHealthReaderTest(unittest.TestCase):
             ]),
             now=NOW,
         )
-        self.assertEqual([row["name"] for row in result["errors"]], ["new-error.log", "mid-error.log"])
-        self.assertEqual(result["errors"][0]["reason"], "newest issue")
-        self.assertEqual(result["errors"][1]["reason"], "older issue")
+        self.assertEqual([row["at"] for row in result["errors"]], ["2026-12-27T09:00:00+00:00", "2026-12-22T08:00:00+00:00"])
+        self.assertEqual([row["name"] for row in result["errors"]], ["其他排程", "其他排程"])
+        self.assertEqual([row["reason"] for row in result["errors"]], ["排程執行時有錯誤訊息", "排程執行時有錯誤訊息"])
         self.assertEqual(result["errors"][0]["href"], "/ops/health/errors")
 
     def test_errors_failure_is_isolated(self) -> None:
@@ -324,16 +325,16 @@ class ConsoleHealthReaderTest(unittest.TestCase):
             panic.write_text("SECRET_PANIC_STACK_TRACE", encoding="utf-8")
             os.utime(panic, (NOW - 5400, NOW - 5400))
 
-            health_mod._JETSAM_CACHE.clear()
+            crashes_mod._JETSAM_CACHE.clear()
             loaded_args: list[list[Path]] = []
-            real_load = health_mod.jetsam.load_reports
+            real_load = crashes_mod.jetsam.load_reports
 
             def spy_load(paths: list[Path]) -> list[dict]:
                 loaded_args.append(list(paths))
                 return real_load(paths)
 
             err_item = {"name": "job-error.log", "size": 50, "mtime": (now_dt - timedelta(hours=1)).isoformat(), "tail": "job failed"}
-            with patch.object(health_mod.jetsam, "load_reports", side_effect=spy_load):
+            with patch.object(crashes_mod.jetsam, "load_reports", side_effect=spy_load):
                 result = read_health(
                     read_sensors=lambda: make_sensors(), read_history=lambda *args: make_history(),
                     read_errors=lambda: make_errors([err_item]), crash_dirs=(root, retired), now=NOW,
@@ -343,12 +344,13 @@ class ConsoleHealthReaderTest(unittest.TestCase):
                     read_errors=lambda: make_errors([]), crash_dirs=(root, retired), now=NOW,
                 )
 
-        self.assertEqual(len(loaded_args), 1)
+        self.assertEqual(len(loaded_args), 2)
+        self.assertEqual(loaded_args[1], [broken])
         self.assertNotIn(old_path, loaded_args[0])
         self.assertFalse(result["sources"]["crashes"]["ok"])
         self.assertEqual(result["sources"]["crashes"]["reason"], "1 份當機報告讀不到")
         self.assertEqual([row["reason"] for row in result["errors"]], [
-            "job failed", "電腦當機重開", "記憶體不足，系統關掉了 2 個程式", "記憶體不足的警告",
+            "排程執行時有錯誤訊息", "電腦當機重開", "記憶體不足，系統關掉了 2 個程式", "記憶體不足的警告",
         ])
         self.assertEqual(result["errors"][1]["name"], "")
         self.assertNotIn("SECRET_PANIC_STACK_TRACE", json.dumps(result, ensure_ascii=False))
@@ -379,15 +381,15 @@ class ConsoleHealthReaderTest(unittest.TestCase):
                 largest_process="   ",
             )
 
-            health_mod._JETSAM_CACHE.clear()
+            crashes_mod._JETSAM_CACHE.clear()
             parsed_paths: list[str] = []
-            real_parse = health_mod.jetsam.parse_report
+            real_parse = crashes_mod.jetsam.parse_report
 
             def spy_parse(path: Path) -> dict:
                 parsed_paths.append(str(path))
                 return real_parse(path)
 
-            with patch.object(health_mod.jetsam, "parse_report", side_effect=spy_parse):
+            with patch.object(crashes_mod.jetsam, "parse_report", side_effect=spy_parse):
                 result = read_health(
                     read_sensors=lambda: make_sensors(),
                     read_history=lambda *args: make_history(),
@@ -415,7 +417,7 @@ class ConsoleHealthReaderTest(unittest.TestCase):
                 read_errors=lambda: make_errors([]), crash_dirs=(root, root / "Retired"), now=NOW,
             )
             self.assertEqual((empty["sources"]["crashes"]["ok"], empty["errors"]), (True, []))
-            with patch.object(health_mod.os, "scandir", side_effect=PermissionError("denied")):
+            with patch.object(crashes_mod.os, "scandir", side_effect=PermissionError("denied")):
                 unreadable = read_health(
                     read_sensors=lambda: make_sensors(), read_history=lambda *args: make_history(),
                     read_errors=lambda: make_errors([]), crash_dirs=(root,), now=NOW,
@@ -448,6 +450,143 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         self.assertIn(88.0, [pt["value"] for pt in result["metrics"]["disk"]["series"] if pt["value"] is not None])
         self.assertIn(84.5, [pt["value"] for pt in result["metrics"]["temperature"]["series"] if pt["value"] is not None])
 
+
+    def test_private_text_never_leaks_from_error_logs_or_crash_reports(self) -> None:
+        now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_jetsam(
+                root,
+                now_dt - timedelta(hours=2),
+                [{"name": "/Users/alice/Code/AcmeSecret/bin/alice-job", "reason": "jettisoned"}],
+                largest_process="/Users/alice/Code/AcmeSecret/bin/alice-job",
+            )
+            crashes_mod._JETSAM_CACHE.clear()
+            with patch.dict(os.environ, {"USER": "alice"}):
+                result = read_health(
+                    read_sensors=lambda: make_sensors(),
+                    read_history=lambda *args: make_history(),
+                    read_errors=lambda: make_errors([
+                        {
+                            "name": "harvest-2026-12-27-alice-mac-error.log",
+                            "size": 80,
+                            "mtime": (now_dt - timedelta(minutes=30)).isoformat(),
+                            "tail": "Error in /Users/alice/Code/AcmeSecret/main.py for alice",
+                        },
+                        {
+                            "name": "workflow-retro-2026-W52-error.log",
+                            "size": 80,
+                            "mtime": (now_dt - timedelta(minutes=40)).isoformat(),
+                            "tail": "failed at /Users/alice/AcmeSecret",
+                        },
+                        {
+                            "name": "sales-crm-projection-2026-12-27-error.log",
+                            "size": 80,
+                            "mtime": (now_dt - timedelta(minutes=50)).isoformat(),
+                            "tail": "external project error",
+                        },
+                        {
+                            "name": "AcmeSecret-2026-12-27-error.log",
+                            "size": 80,
+                            "mtime": (now_dt - timedelta(minutes=60)).isoformat(),
+                            "tail": "customer fail",
+                        },
+                    ]),
+                    crash_dirs=(root,),
+                    now=NOW,
+                )
+
+        self.assertEqual(
+            [(row["name"], row["reason"]) for row in result["errors"]],
+            [
+                ("harvest", "排程執行時有錯誤訊息"),
+                ("workflow-retro", "排程執行時有錯誤訊息"),
+                ("其他排程", "排程執行時有錯誤訊息"),
+                ("其他排程", "排程執行時有錯誤訊息"),
+                ("當時最佔記憶體的是 其他程式", "記憶體不足，系統關掉了 1 個程式"),
+            ],
+        )
+        dumped = json.dumps(result, ensure_ascii=False)
+        for private in ("/Users/alice", "alice", "AcmeSecret", "sales-crm-projection"):
+            self.assertNotIn(private, dumped)
+
+    def test_unreadable_errors_folder_files_and_future_error_timestamps(self) -> None:
+        now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)
+        missing_dir = read_health(
+            read_sensors=lambda: make_sensors(),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: {"recent_days": 14, "total": 0, "errors": [], "available": False, "unreadable": 0},
+            now=NOW,
+        )
+        self.assertFalse(missing_dir["sources"]["errors"]["ok"])
+        self.assertEqual(missing_dir["sources"]["errors"]["reason"], "讀不到最近 7 天的錯誤紀錄")
+        self.assertIsNone(missing_dir["errors"])
+
+        unreadable_files = read_health(
+            read_sensors=lambda: make_sensors(),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: {"recent_days": 14, "total": 0, "errors": [], "available": True, "unreadable": 2},
+            now=NOW,
+        )
+        self.assertFalse(unreadable_files["sources"]["errors"]["ok"])
+        self.assertEqual(unreadable_files["sources"]["errors"]["reason"], "2 份錯誤紀錄讀不到")
+
+        future_err = read_health(
+            read_sensors=lambda: make_sensors(),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: make_errors([
+                {"name": "harvest-2026-12-27-error.log", "size": 50, "mtime": (now_dt + timedelta(minutes=4)).isoformat(), "tail": "ok skew"},
+                {"name": "facts-2026-12-27-error.log", "size": 50, "mtime": (now_dt + timedelta(minutes=6)).isoformat(), "tail": "too far"},
+            ]),
+            now=NOW,
+        )
+        self.assertEqual(len(future_err["errors"]), 1)
+        self.assertEqual(future_err["errors"][0]["name"], "harvest")
+        self.assertFalse(future_err["sources"]["errors"]["ok"])
+        self.assertEqual(future_err["sources"]["errors"]["reason"], "1 份錯誤紀錄讀不到")
+
+    def test_temperature_and_disk_warn_and_critical_wording_and_labels(self) -> None:
+        temp_crit = read_health(
+            read_sensors=lambda: make_sensors(cpu_avg=88.0, cpu_max=96.6),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: make_errors([]),
+            now=NOW,
+        )
+        self.assertEqual(
+            temp_crit["first"]["summary"],
+            "CPU 核心最高溫 96.6°C，超過危險值 95°C，請檢查高負載程式或散熱。",
+        )
+        self.assertEqual(temp_crit["metrics"]["temperature"]["limit_label"], "警戒 85°C，危險 95°C")
+
+        temp_warn = read_health(
+            read_sensors=lambda: make_sensors(cpu_avg=80.0, cpu_max=88.0),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: make_errors([]),
+            now=NOW,
+        )
+        self.assertEqual(
+            temp_warn["first"]["summary"],
+            "CPU 核心最高溫 88.0°C，超過警戒值 85°C，請檢查高負載程式或散熱。",
+        )
+        self.assertEqual(temp_warn["metrics"]["temperature"]["limit_label"], "警戒 85°C，危險 95°C")
+
+        disk_warn = read_health(
+            read_sensors=lambda: make_sensors(disk_pct=92, disk_level="warn"),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: make_errors([]),
+            now=NOW,
+        )
+        self.assertIn("超過警戒值 90%", disk_warn["first"]["summary"])
+        self.assertEqual(disk_warn["metrics"]["disk"]["limit_label"], "警戒 90%，危險 95%")
+
+        disk_crit = read_health(
+            read_sensors=lambda: make_sensors(disk_pct=96, disk_level="critical"),
+            read_history=lambda *args: make_history(),
+            read_errors=lambda: make_errors([]),
+            now=NOW,
+        )
+        self.assertIn("超過危險值 95%", disk_crit["first"]["summary"])
+        self.assertEqual(disk_crit["metrics"]["disk"]["limit_label"], "警戒 90%，危險 95%")
 
 if __name__ == "__main__":
     unittest.main()

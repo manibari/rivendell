@@ -17,6 +17,7 @@ export function HealthChart({
   series,
   unit,
   limit,
+  criticalLimit = null,
   limitLabel,
   overLimit,
   dark = false,
@@ -26,6 +27,7 @@ export function HealthChart({
   series: HealthPoint[] | null;
   unit: string;
   limit: number | null;
+  criticalLimit?: number | null;
   limitLabel: string | null;
   overLimit: boolean;
   dark?: boolean;
@@ -65,8 +67,9 @@ export function HealthChart({
   }
 
   const values = validPoints.map((point) => point.value);
-  const rawMin = Math.min(...values, ...(limit !== null ? [limit] : []));
-  const rawMax = Math.max(...values, ...(limit !== null ? [limit] : []));
+  const limits = [limit, criticalLimit].filter((item): item is number => item !== null && item !== undefined);
+  const rawMin = Math.min(...values, ...limits);
+  const rawMax = Math.max(...values, ...limits);
   const lo = unit === "%" ? Math.max(0, Math.floor(rawMin - 8)) : Math.floor(rawMin - 5);
   const hi = unit === "%" ? Math.min(100, Math.ceil(rawMax + 8)) : Math.ceil(rawMax + 5);
   const span = hi - lo || 1;
@@ -133,6 +136,18 @@ export function HealthChart({
             y2={coordY(limit)}
             stroke={dashColor}
             strokeDasharray="4 4"
+            strokeWidth={1.2}
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {criticalLimit !== null && criticalLimit !== undefined && criticalLimit !== limit && (
+          <line
+            x1={0}
+            x2={CHART_W}
+            y1={coordY(criticalLimit)}
+            y2={coordY(criticalLimit)}
+            stroke={dashColor}
+            strokeDasharray="2 3"
             strokeWidth={1.2}
             vectorEffect="non-scaling-stroke"
           />

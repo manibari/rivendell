@@ -33,7 +33,7 @@ function baseFixture(): HealthPayload {
         detail: "剩 190.0 GiB，共 500.0 GiB",
         limit: 90,
         critical_limit: 95,
-        limit_label: "警戒 90%",
+        limit_label: "警戒 90%，危險 95%",
         href: "/ops/health/disk",
         series: makeSeries(60, 0.2),
       },
@@ -60,7 +60,7 @@ function baseFixture(): HealthPayload {
         detail: "CPU 核心平均 61.5°C，最高 68.0°C",
         limit: 85,
         critical_limit: 95,
-        limit_label: "警戒 85°C",
+        limit_label: "警戒 85°C，危險 95°C",
         href: "/ops/health/sensors",
         series: makeSeries(58, 0.8),
       },
@@ -107,7 +107,7 @@ test("超過警戒值時深色框無橘邊，面板項目的卡片不重複顯�
     over_limit: true,
     metric: "temperature",
     title: "溫度 88°C，偏高",
-    summary: "CPU 核心最高溫已達 88.0°C，超過 85°C 警戒值，請檢查高負載程式或散熱。",
+    summary: "CPU 核心最高溫 88.0°C，超過警戒值 85°C，請檢查高負載程式或散熱。",
     href: "/ops/health/sensors",
     action_label: "看系統監控",
   };
@@ -169,12 +169,14 @@ test("超過警戒值時深色框無橘邊，面板項目的卡片不重複顯�
   await expect(focus).toContainText("先處理這件");
   await expect(focus).toContainText("溫度 88°C，偏高");
   await expect(focus).toContainText("CPU 核心平均 78.0°C，最高 88.0°C");
+  await expect(focus).toContainText("虛線是警戒 85°C，危險 95°C");
   await expect(focus.locator("svg")).toHaveCount(1);
   await expect(focus.getByRole("link", { name: "看系統監控" })).toHaveAttribute("href", "/ops/health/sensors");
 
   await expect(page.locator('[data-metric="temperature"]')).toHaveCount(0);
   await expect(page.locator("[data-metric]")).toHaveCount(2);
   await expect(page.locator('[data-metric="disk"] svg')).toHaveCount(1);
+  await expect(page.locator('[data-metric="disk"]')).toContainText("虛線是警戒 90%，危險 95%");
   await expect(page.locator('[data-metric="memory"] svg')).toHaveCount(1);
 
   const errorsSection = page.getByLabel("最近 7 天的當機與錯誤");
@@ -237,4 +239,50 @@ test("四個寬度都沒有左右捲動", async ({ page }) => {
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth).toBeLessThanOrEqual(width);
   }
+});
+
+test("讀不到錯誤紀錄資料夾或部分錯誤紀錄讀不到時都不顯示沒有", async ({ page }) => {
+  const missingDir = baseFixture();
+  missingDir.errors = null;
+  missingDir.sources.errors = { ok: false, reason: "讀不到最近 7 天的錯誤紀錄" };
+  await mockHealth(page, missingDir);
+  await page.goto("/dev/health");
+
+  const errorsSection = page.getByLabel("最近 7 天的當機與錯誤");
+  await expect(errorsSection).toContainText("讀不到最近 7 天的錯誤紀錄");
+  await expect(errorsSection).not.toContainText("沒有");
+
+  const partialUnreadable = baseFixture();
+  partialUnreadable.errors = [];
+  partialUnreadable.sources.errors = { ok: false, reason: "2 份錯誤紀錄讀不到" };
+  await page.unroute("**/api/console/health");
+  await mockHealth(page, partialUnreadable);
+  await page.goto("/dev/health");
+
+  await expect(errorsSection).toContainText("2 份錯誤紀錄讀不到");
+  await expect(errorsSection).not.toContainText("沒有");
+});
+
+test("溫度超過危險值時顯示危險值文案與雙限值圖說", async ({ page }) => {
+  const data = baseFixture();
+  data.over_limit_count = 1;
+  data.first = {
+    status: "critical",
+    over_limit: true,
+    metric: "temperature",
+    title: "溫度 97°C，過熱",
+    summary: "CPU 核心最高溫 96.6°C，超過危險值 95°C，請檢查高負載程式或散熱。",
+    href: "/ops/health/sensors",
+    action_label: "看系統監控",
+  };
+  data.metrics.temperature.status = "critical";
+  data.metrics.temperature.value = 96.6;
+  data.metrics.temperature.max = 96.6;
+  data.metrics.temperature.detail = "CPU 核心平均 88.0°C，最高 96.6°C";
+  await mockHealth(page, data);
+  await page.goto("/dev/health");
+
+  const focus = page.getByLabel("先處理哪一件");
+  await expect(focus).toContainText("CPU 核心最高溫 96.6°C，超過危險值 95°C，請檢查高負載程式或散熱。");
+  await expect(focus).toContainText("虛線是警戒 85°C，危險 95°C");
 });

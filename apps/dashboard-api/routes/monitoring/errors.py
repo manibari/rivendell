@@ -29,17 +29,31 @@ def api_recent_errors() -> dict[str, Any]:
     recent_days = 14
     cutoff = _time.time() - recent_days * 86400
     errors: list[dict[str, Any]] = []
-    if reports.is_dir():
-        for f in reports.glob("*-error.log"):
+    available = False
+    unreadable = 0
+    try:
+        is_dir = reports.is_dir()
+    except OSError:
+        is_dir = False
+    if is_dir:
+        try:
+            with os.scandir(reports) as scan:
+                log_paths = [Path(entry.path) for entry in scan if entry.name.endswith("-error.log")]
+            available = True
+        except OSError:
+            log_paths = []
+        for f in log_paths:
             try:
                 st = f.stat()
             except OSError:
+                unreadable += 1
                 continue
             if st.st_size == 0 or st.st_mtime < cutoff:
                 continue
             try:
                 text = f.read_text(errors="replace")
             except OSError:
+                unreadable += 1
                 text = ""
             tail = "\n".join(text.splitlines()[-12:])
             errors.append({
@@ -49,4 +63,10 @@ def api_recent_errors() -> dict[str, Any]:
                 "tail": tail[:2000],
             })
     errors.sort(key=lambda e: e["mtime"], reverse=True)
-    return {"recent_days": recent_days, "total": len(errors), "errors": errors}
+    return {
+        "recent_days": recent_days,
+        "total": len(errors),
+        "errors": errors,
+        "available": available,
+        "unreadable": unreadable,
+    }

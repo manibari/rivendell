@@ -1,31 +1,87 @@
 """Read system health for the development console without recomputing metrics."""
 from __future__ import annotations
 
-from contextlib import redirect_stderr
 from datetime import datetime, timezone
-import io
-import os
 from pathlib import Path
-import stat
+import re
 import sys
 import time
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Collection, Sequence
 
-from .sources import OK, make_err, mask, parse_iso_timestamp
+from .crashes import ERROR_WINDOW_SEC, FUTURE_SKEW_SEC, SENSORS_HREF, _JETSAM_CACHE, read_crashes
+from .sources import OK, make_err, parse_iso_timestamp
 
+_PLATFORM_DIR = str(Path(__file__).resolve().parents[1])
 _MONITORING_DIR = str(Path(__file__).resolve().parents[1] / "monitoring")
-if _MONITORING_DIR not in sys.path:
-    sys.path.insert(0, _MONITORING_DIR)
-from system import jetsam  # noqa: E402
+for _extra_dir in (_PLATFORM_DIR, _MONITORING_DIR):
+    if _extra_dir not in sys.path:
+        sys.path.insert(0, _extra_dir)
+from agent_fleet import agent_registry  # noqa: E402
 from system.sensors import TEMP_CRIT_C, TEMP_WARN_C  # noqa: E402
 
-HISTORY_WINDOW_SEC, HISTORY_MAX_POINTS, ERROR_WINDOW_SEC = 86400, 120, 7 * 86400
-DISK_HREF, SENSORS_HREF, ERRORS_HREF = "/ops/health/disk", "/ops/health/sensors", "/ops/health/errors"
-PANIC_PATTERNS = ("*.panic", "Kernel-*.ips", "panic-full-*.ips")
+HISTORY_WINDOW_SEC, HISTORY_MAX_POINTS = 86400, 120
+DISK_HREF, ERRORS_HREF = "/ops/health/disk", "/ops/health/errors"
 _VALID_LEVELS = ("normal", "warn", "critical")
 _TIE_ORDER = {"disk": 3, "memory": 2, "temperature": 1}
-_JETSAM_CACHE: dict[tuple[str, int], dict[str, Any] | None] = {}
-_JETSAM_CACHE_LIMIT = 512
+_OTHER_SCHEDULE, _ERROR_REASON = "其他排程", "排程執行時有錯誤訊息"
+_LOG_DATE_SPLIT_RE = re.compile(r"-\d{4}-(?:\d{2}-\d{2}|W\d{2})(?:-|$)")
+_AGENT_LABEL_RE = re.compile(r"^com\.sk\.agent\.[^.]+\.(.+)$")
+_AGENTS_CACHE: tuple[str, int, frozenset[str]] | None = None
+
+
+def _repo_project_name() -> str:
+    repo_root = Path(__file__).resolve().parents[2]
+    marker = repo_root / ".git"
+    if marker.is_file():
+        try:
+            line = marker.read_text(encoding="utf-8").strip()
+        except OSError:
+            line = ""
+        if line.startswith("gitdir: "):
+            gitdir = Path(line[8:])
+            parts = (gitdir if gitdir.is_absolute() else repo_root / gitdir).resolve().parts
+            for idx in range(len(parts) - 2):
+                if parts[idx:idx + 2] == (".git", "worktrees"):
+                    return Path(*parts[:idx]).name
+    return repo_root.name
+
+
+def load_own_agents() -> frozenset[str]:
+    global _AGENTS_CACHE
+    project_name = _repo_project_name()
+    registry_dir = Path(__file__).resolve().parents[1] / "agent_fleet" / "registry"
+    try:
+        dir_mtime_ns = registry_dir.stat().st_mtime_ns
+    except OSError:
+        conf_path = Path(__file__).resolve().parents[2] / "agents" / "agents.conf"
+        names: set[str] = set()
+        try:
+            for raw_line in conf_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = [part.strip() for part in line.split("|")]
+                if len(parts) >= 2 and parts[1] == project_name and (match := _AGENT_LABEL_RE.match(parts[0])):
+                    names.add(match.group(1))
+        except OSError:
+            return frozenset()
+        return frozenset(names)
+
+    if _AGENTS_CACHE is not None and _AGENTS_CACHE[:2] == (str(registry_dir), dir_mtime_ns):
+        return _AGENTS_CACHE[2]
+    names = set()
+    for md_path in sorted(registry_dir.glob("*.md")):
+        if md_path.name == "TEMPLATE.md":
+            continue
+        try:
+            agent = agent_registry.parse_registry_file(md_path)
+        except (OSError, ValueError):
+            continue
+        if agent.name and agent.project == project_name:
+            names.add(agent.name)
+    result = frozenset(names)
+    _AGENTS_CACHE = (str(registry_dir), dir_mtime_ns, result)
+    return result
 
 
 def _number(value: Any) -> float | None:
@@ -35,6 +91,11 @@ def _number(value: Any) -> float | None:
 def _gib(bytes_value: Any) -> float | None:
     numeric = _number(bytes_value)
     return None if numeric is None else round(numeric / 1024**3, 1)
+
+
+def _format_limit_label(warn_val: int | None, crit_val: int | None, unit: str) -> str | None:
+    parts = ([f"警戒 {warn_val}{unit}"] if warn_val is not None else []) + ([f"危險 {crit_val}{unit}"] if crit_val is not None else [])
+    return "，".join(parts) if parts else None
 
 
 def _cap_points(timestamps: list[Any], values: list[Any], max_points: int = HISTORY_MAX_POINTS, reducer: str = "max") -> list[dict[str, Any]]:
@@ -92,11 +153,11 @@ def _build_disk(sensors_payload: dict[str, Any] | None) -> dict[str, Any]:
     warn, crit = _number(disk.get("warn_percent")), _number(disk.get("critical_percent"))
     avail_gib, total_gib = _gib(disk.get("available_bytes")), _gib(disk.get("total_bytes"))
     detail = f"剩 {avail_gib:.1f} GiB，共 {total_gib:.1f} GiB" if avail_gib is not None and total_gib is not None else (f"剩 {avail_gib:.1f} GiB 可用" if avail_gib is not None else "")
-    warn_int = int(warn) if warn is not None else None
+    warn_int, crit_int = (int(warn) if warn is not None else None), (int(crit) if crit is not None else None)
     return {
         **base, "status": level, "value": int(used_percent) if used_percent.is_integer() else round(used_percent, 1),
-        "detail": detail, "limit": warn_int, "critical_limit": int(crit) if crit is not None else None,
-        "limit_label": f"警戒 {warn_int}%" if warn_int is not None else None, "_available_gib": avail_gib,
+        "detail": detail, "limit": warn_int, "critical_limit": crit_int,
+        "limit_label": _format_limit_label(warn_int, crit_int, "%"), "_available_gib": avail_gib,
     }
 
 
@@ -118,16 +179,21 @@ def _build_memory(sensors_payload: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _build_temperature(sensors_payload: dict[str, Any] | None) -> tuple[dict[str, Any], str]:
-    base = _base_metric("溫度", "°C", "讀不到溫度感測器", SENSORS_HREF, avg=None, max=None, group_label=None, limit=TEMP_WARN_C, critical_limit=TEMP_CRIT_C, limit_label=f"警戒 {TEMP_WARN_C}°C")
+    base = _base_metric(
+        "溫度", "°C", "讀不到溫度感測器", SENSORS_HREF, avg=None, max=None, group_label=None,
+        limit=TEMP_WARN_C, critical_limit=TEMP_CRIT_C, limit_label=_format_limit_label(TEMP_WARN_C, TEMP_CRIT_C, "°C"),
+    )
     temps = sensors_payload.get("temperatures") if isinstance(sensors_payload, dict) else None
     if not isinstance(temps, dict):
         return base, "cpu"
     warn_c, crit_c = _number(temps.get("warn_c")), _number(temps.get("critical_c"))
-    warn_limit, crit_limit = int(warn_c) if warn_c is not None else TEMP_WARN_C, int(crit_c) if crit_c is not None else TEMP_CRIT_C
+    warn_limit = int(warn_c) if warn_c is not None else TEMP_WARN_C
+    crit_limit = int(crit_c) if crit_c is not None else TEMP_CRIT_C
+    limit_label = _format_limit_label(warn_limit, crit_limit, "°C")
     raw_groups = temps.get("groups")
     groups = [grp for grp in (raw_groups if isinstance(raw_groups, list) else []) if isinstance(grp, dict) and _number(grp.get("max")) is not None]
     if not groups:
-        return {**base, "limit": warn_limit, "critical_limit": crit_limit, "limit_label": f"警戒 {warn_limit}°C"}, "cpu"
+        return {**base, "limit": warn_limit, "critical_limit": crit_limit, "limit_label": limit_label}, "cpu"
 
     hottest = max(groups, key=lambda grp: float(grp["max"]))
     cpu_group = next((grp for grp in groups if grp.get("id") == "cpu"), None)
@@ -140,137 +206,41 @@ def _build_temperature(sensors_payload: dict[str, Any] | None) -> tuple[dict[str
     return {
         **base, "status": status, "value": round(primary_max, 1), "avg": round(primary_avg, 1) if primary_avg is not None else None,
         "max": round(primary_max, 1), "group_label": primary_label, "detail": detail,
-        "limit": warn_limit, "critical_limit": crit_limit, "limit_label": f"警戒 {warn_limit}°C",
+        "limit": warn_limit, "critical_limit": crit_limit, "limit_label": limit_label,
     }, primary_id
 
 
-def _error_reason(item: dict[str, Any]) -> str:
-    tail = item.get("tail")
-    if isinstance(tail, str):
-        lines = [line.strip() for line in tail.splitlines() if line.strip()]
-        if lines:
-            return str(mask(lines[-1]))[:160]
-    name = item.get("name")
-    return str(mask(name if isinstance(name, str) and name.strip() else "未記錄原因"))[:160]
+def _error_task_name(raw_name: Any, known_agents: Collection[str]) -> str:
+    if not isinstance(raw_name, str):
+        return _OTHER_SCHEDULE
+    cleaned = raw_name.strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or not cleaned.endswith("-error.log"):
+        return _OTHER_SCHEDULE
+    task = _LOG_DATE_SPLIT_RE.split(cleaned[:-len("-error.log")], maxsplit=1)[0]
+    return task if task in known_agents else _OTHER_SCHEDULE
 
 
-def _parse_errors(raw_errors: Any, now_ts: float) -> list[tuple[float, dict[str, Any]]] | None:
-    if not isinstance(raw_errors, dict) or not isinstance(raw_errors.get("errors"), list):
-        return None
-    cutoff, recent = now_ts - ERROR_WINDOW_SEC, []
+def _parse_errors(raw_errors: Any, now_ts: float, known_agents: Collection[str]) -> tuple[list[tuple[float, dict[str, Any]]] | None, dict[str, Any]]:
+    if not isinstance(raw_errors, dict) or not isinstance(raw_errors.get("errors"), list) or raw_errors.get("available") is False:
+        return None, make_err("讀不到最近 7 天的錯誤紀錄")
+    raw_unreadable = raw_errors.get("unreadable", 0)
+    unreadable = raw_unreadable if isinstance(raw_unreadable, int) and not isinstance(raw_unreadable, bool) and raw_unreadable > 0 else 0
+    cutoff, max_ts, recent = now_ts - ERROR_WINDOW_SEC, now_ts + FUTURE_SKEW_SEC, []
     for item in raw_errors["errors"]:
-        if isinstance(item, dict) and (parsed_ts := parse_iso_timestamp(item.get("mtime"))) is not None and parsed_ts >= cutoff:
-            recent.append((parsed_ts, {
-                "kind": "error", "name": str(mask(str(item.get("name") or ""))),
-                "at": item.get("mtime"), "reason": _error_reason(item), "href": ERRORS_HREF,
-            }))
-    return recent
-
-
-def _jetsam_largest_label(largest: Any) -> str:
-    if not isinstance(largest, str):
-        return ""
-    cleaned = largest.strip()
-    if not cleaned:
-        return ""
-    if cleaned.startswith("com.apple.Virtualization"):
-        return "虛擬機（Docker）"
-    return str(mask(cleaned))
-
-
-def _jetsam_row(detail: dict[str, Any]) -> tuple[float, dict[str, Any]] | None:
-    at = detail.get("time")
-    parsed_ts = parse_iso_timestamp(at)
-    if parsed_ts is None:
-        return None
-    killed_by_reason = detail.get("killed_by_reason")
-    killed = (
-        sum(int(count or 0) for count in killed_by_reason.values())
-        if isinstance(killed_by_reason, dict)
-        else 0
-    )
-    reason = f"記憶體不足，系統關掉了 {killed} 個程式" if killed > 0 else "記憶體不足的警告"
-    largest_label = _jetsam_largest_label(detail.get("largest_process"))
-    detail_line = f"當時最佔記憶體的是 {largest_label}" if largest_label else ""
-    return parsed_ts, {"kind": "jetsam", "name": detail_line, "at": str(at), "reason": reason, "href": SENSORS_HREF}
-
-
-def _scan_crash_dirs(crash_dirs: Sequence[Path | str]) -> tuple[list[Path], bool]:
-    readable_dirs, folder_failed = [], False
-    for raw_dir in crash_dirs:
-        folder = Path(raw_dir)
-        try:
-            with os.scandir(folder) as scan:
-                next(scan, None)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            folder_failed = True
-            continue
-        readable_dirs.append(folder)
-    return readable_dirs, folder_failed
-
-
-def _read_crashes(crash_dirs: Sequence[Path | str] | None, now_ts: float) -> tuple[list[tuple[float, dict[str, Any]]], dict[str, Any]]:
-    if crash_dirs is None:
-        return [], dict(OK)
-    readable_dirs, folder_failed = _scan_crash_dirs(crash_dirs)
-    if not readable_dirs:
-        return [], make_err("讀不到當機紀錄")
-
-    cutoff, entries, unreadable = now_ts - ERROR_WINDOW_SEC, [], 0
-    recent_keys: list[tuple[str, int]] = []
-    uncached_paths: list[Path] = []
-    uncached_keys: dict[str, tuple[str, int]] = {}
-    for path in jetsam.report_paths(readable_dirs):
-        try:
-            file_stat = path.stat()
-        except OSError:
+        if not isinstance(item, dict):
             unreadable += 1
             continue
-        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_mtime < cutoff:
-            continue
-        cache_key = (str(path), file_stat.st_mtime_ns)
-        recent_keys.append(cache_key)
-        if cache_key not in _JETSAM_CACHE:
-            uncached_paths.append(path)
-            uncached_keys[str(path)] = cache_key
-
-    if uncached_paths:
-        if len(_JETSAM_CACHE) + len(uncached_paths) > _JETSAM_CACHE_LIMIT:
-            _JETSAM_CACHE.clear()
-        with redirect_stderr(io.StringIO()):
-            loaded_by_path = {report["path"]: report for report in jetsam.load_reports(uncached_paths)}
-        for path in uncached_paths:
-            report = loaded_by_path.get(str(path))
-            try:
-                _JETSAM_CACHE[uncached_keys[str(path)]] = (
-                    jetsam.detail(report, None, jetsam.FALLBACK_TIMEBASE) if report else None
-                )
-            except (ValueError, KeyError, TypeError, AttributeError):
-                _JETSAM_CACHE[uncached_keys[str(path)]] = None
-
-    for cache_key in recent_keys:
-        detail = _JETSAM_CACHE.get(cache_key)
-        if detail is None:
-            unreadable += 1
-        elif (row := _jetsam_row(detail)) is not None and row[0] >= cutoff:
-            entries.append(row)
-
-    panic_paths = {item for folder in readable_dirs for pat in PANIC_PATTERNS for item in folder.glob(pat)}
-    for path in sorted(panic_paths):
-        try:
-            file_stat = path.stat()
-        except OSError:
+        parsed_ts = parse_iso_timestamp(item.get("mtime"))
+        if parsed_ts is None or parsed_ts > max_ts:
             unreadable += 1
             continue
-        if stat.S_ISREG(file_stat.st_mode) and file_stat.st_mtime >= cutoff:
-            at = datetime.fromtimestamp(file_stat.st_mtime, timezone.utc).isoformat()
-            entries.append((file_stat.st_mtime, {"kind": "panic", "name": "", "at": at, "reason": "電腦當機重開", "href": SENSORS_HREF}))
-
-    if folder_failed:
-        return entries, make_err("讀不到當機紀錄")
-    return entries, make_err(f"{unreadable} 份當機報告讀不到") if unreadable else dict(OK)
+        if parsed_ts < cutoff:
+            continue
+        recent.append((parsed_ts, {
+            "kind": "error", "name": _error_task_name(item.get("name"), known_agents),
+            "at": str(item.get("mtime")), "reason": _ERROR_REASON, "href": ERRORS_HREF,
+        }))
+    return recent, make_err(f"{unreadable} 份錯誤紀錄讀不到") if unreadable else dict(OK)
 
 
 def _over_limit_entry(key: str, metric: dict[str, Any]) -> dict[str, Any] | None:
@@ -278,10 +248,12 @@ def _over_limit_entry(key: str, metric: dict[str, Any]) -> dict[str, Any] | None
     if status not in ("warn", "critical"):
         return None
     severity = 2 if status == "critical" else 1
+    limit_word = "危險值" if status == "critical" else "警戒值"
     if key == "disk":
         warn, crit, avail_gib = float(metric["limit"] or 90), float(metric["critical_limit"] or 95), metric.get("_available_gib")
+        limit_hit = int(crit if status == "critical" else warn)
         title = f"磁碟 {metric['value']}%，空間危急" if status == "critical" else f"磁碟 {metric['value']}%，快滿了"
-        summary = f"已超過 {int(warn)}% 警戒值，目前只剩 {avail_gib:.1f} GiB 可用。" if avail_gib is not None else f"已超過 {int(warn)}% 警戒值，請查看哪些資料夾佔用最多空間。"
+        summary = f"已超過{limit_word} {limit_hit}%，目前只剩 {avail_gib:.1f} GiB 可用。" if avail_gib is not None else f"已超過{limit_word} {limit_hit}%，請查看哪些資料夾佔用最多空間。"
         return {
             "score": (severity, (float(metric["value"]) - warn) / max(crit - warn, 1.0), _TIE_ORDER[key]),
             "first": {"status": status, "over_limit": True, "metric": key, "title": title, "summary": summary, "href": DISK_HREF, "action_label": "看磁碟明細"},
@@ -305,7 +277,7 @@ def _over_limit_entry(key: str, metric: dict[str, Any]) -> dict[str, Any] | None
         "first": {
             "status": status, "over_limit": True, "metric": key,
             "title": f"溫度 {peak:.0f}°C，過熱" if status == "critical" else f"溫度 {peak:.0f}°C，偏高",
-            "summary": f"{group_label}最高溫已達 {peak:.1f}°C，超過 {limit_hit}°C 警戒值，請檢查高負載程式或散熱。",
+            "summary": f"{group_label}最高溫 {peak:.1f}°C，超過{limit_word} {limit_hit}°C，請檢查高負載程式或散熱。",
             "href": SENSORS_HREF, "action_label": "看系統監控",
         },
     }
@@ -326,7 +298,8 @@ def _choose_first(metrics: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], i
 
 def read_health(
     *, read_sensors: Callable[[], dict[str, Any]], read_history: Callable[[int, int, list[str], int], dict[str, Any]],
-    read_errors: Callable[[], dict[str, Any]], crash_dirs: Sequence[Path | str] | None = None, now: float | None = None,
+    read_errors: Callable[[], dict[str, Any]], crash_dirs: Sequence[Path | str] | None = None,
+    now: float | None = None, known_agents: Collection[str] | None = None,
 ) -> dict[str, Any]:
     now_ts = time.time() if now is None else float(now)
     sources = {
@@ -367,16 +340,15 @@ def read_health(
         ("max", "temp.cpu.max"), ("max", "temp.cpu"), ("avg", "temp.cpu.max"), ("avg", "temp.cpu"),
     ], "max")
 
+    active_agents = load_own_agents() if known_agents is None else frozenset(known_agents)
     parsed_errors: list[tuple[float, dict[str, Any]]] | None = None
     try:
-        parsed_errors = _parse_errors(read_errors(), now_ts)
-        if parsed_errors is not None:
-            sources["errors"] = dict(OK)
+        parsed_errors, sources["errors"] = _parse_errors(read_errors(), now_ts, active_agents)
     except Exception:
         parsed_errors = None
 
     try:
-        crash_entries, sources["crashes"] = _read_crashes(crash_dirs, now_ts)
+        crash_entries, sources["crashes"] = read_crashes(crash_dirs, now_ts)
     except Exception:
         crash_entries, sources["crashes"] = [], make_err("讀不到當機紀錄")
 

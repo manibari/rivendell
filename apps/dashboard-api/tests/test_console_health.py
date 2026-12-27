@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import auth  # noqa: E402
 from lib import db  # noqa: E402
 from routes import console_health  # noqa: E402
+from routes.monitoring import errors as errors_route  # noqa: E402
 import server  # noqa: E402
 
 
@@ -199,7 +200,7 @@ class ConsoleHealthApiTest(unittest.TestCase):
         )
         os.utime(jetsam_file, (stamp.timestamp(), stamp.timestamp()))
         panic_file = crash_root / "Kernel-2026-12-27.ips"
-        panic_file.write_text("do not leak", encoding="utf-8")
+        panic_file.write_text(json.dumps({"bug_type": "210", "timestamp": date_str}) + "\ndo not leak", encoding="utf-8")
 
         body = self._get_health(crash_dirs=(crash_root, crash_root / "Retired"), headers=self.owner_headers).json()
         self.assertTrue(body["sources"]["crashes"]["ok"])
@@ -207,6 +208,93 @@ class ConsoleHealthApiTest(unittest.TestCase):
         self.assertEqual(body["errors"][1]["name"], "當時最佔記憶體的是 node")
         self.assertEqual(body["errors"][1]["href"], "/ops/health/sensors")
 
+
+    def test_recent_errors_preserves_keys_and_reports_missing_or_unreadable(self) -> None:
+        missing_dir = Path(self.temp.name) / "no_reports"
+        with patch.dict(os.environ, {"REPORTS_DIR": str(missing_dir)}):
+            missing = errors_route.api_recent_errors()
+        self.assertEqual(list(missing.keys())[:3], ["recent_days", "total", "errors"])
+        self.assertEqual((missing["recent_days"], missing["total"], missing["errors"]), (14, 0, []))
+        self.assertFalse(missing["available"])
+        self.assertEqual(missing["unreadable"], 0)
+
+        with (
+            patch.object(console_health.system_sensors, "snapshot", return_value=make_sensors()),
+            patch.object(console_health.system_history, "query", return_value=make_history()),
+            patch.dict(os.environ, {"REPORTS_DIR": str(missing_dir)}),
+            patch.object(console_health, "CRASH_DIRS", (Path(self.temp.name),)),
+        ):
+            missing_health = self.client.get("/api/console/health", headers=self.owner_headers).json()
+        self.assertFalse(missing_health["sources"]["errors"]["ok"])
+        self.assertEqual(missing_health["sources"]["errors"]["reason"], "讀不到最近 7 天的錯誤紀錄")
+
+        reports_dir = Path(self.temp.name) / "reports"
+        reports_dir.mkdir()
+        broken_link = reports_dir / "harvest-2026-12-27-error.log"
+        broken_link.symlink_to(reports_dir / "nonexistent-target.log")
+        unreadable_file = reports_dir / "facts-2026-12-27-error.log"
+        unreadable_file.write_text("cannot read this", encoding="utf-8")
+        real_read_text = Path.read_text
+
+        def fail_read(path_self: Path, *args, **kwargs):
+            if path_self == unreadable_file:
+                raise PermissionError("denied")
+            return real_read_text(path_self, *args, **kwargs)
+
+        with (
+            patch.dict(os.environ, {"REPORTS_DIR": str(reports_dir)}),
+            patch.object(Path, "read_text", autospec=True, side_effect=fail_read),
+        ):
+            partial = errors_route.api_recent_errors()
+        self.assertEqual(list(partial.keys())[:3], ["recent_days", "total", "errors"])
+        self.assertTrue(partial["available"])
+        self.assertEqual(partial["unreadable"], 2)
+
+        with (
+            patch.object(console_health.system_sensors, "snapshot", return_value=make_sensors()),
+            patch.object(console_health.system_history, "query", return_value=make_history()),
+            patch.dict(os.environ, {"REPORTS_DIR": str(reports_dir)}),
+            patch.object(Path, "read_text", autospec=True, side_effect=fail_read),
+            patch.object(console_health, "CRASH_DIRS", (Path(self.temp.name),)),
+        ):
+            partial_health = self.client.get("/api/console/health", headers=self.owner_headers).json()
+        self.assertFalse(partial_health["sources"]["errors"]["ok"])
+        self.assertEqual(partial_health["sources"]["errors"]["reason"], "2 份錯誤紀錄讀不到")
+
+    def test_route_hides_private_paths_username_and_project_from_json(self) -> None:
+        reports_dir = Path(self.temp.name) / "priv_reports"
+        reports_dir.mkdir()
+        log_file = reports_dir / "AcmeProject-2026-12-27-error.log"
+        log_file.write_text("Traceback /Users/alice/Code/AcmeProject/run.py for alice\n", encoding="utf-8")
+
+        crash_root = Path(self.temp.name) / "priv_diag"
+        crash_root.mkdir()
+        stamp = datetime.now(timezone.utc) - timedelta(hours=1)
+        date_str = stamp.strftime("%Y-%m-%d %H:%M:%S.00 %z")
+        jetsam_file = crash_root / f"JetsamEvent-{stamp:%Y-%m-%d-%H%M%S}.ips"
+        jetsam_file.write_text(
+            json.dumps({"bug_type": "298", "timestamp": date_str}) + "\n"
+            + json.dumps({
+                "date": date_str,
+                "largestProcess": "/Users/alice/Code/AcmeProject/alice_worker",
+                "memoryStatus": {"pageSize": 16384},
+                "processes": [{"name": "/Users/alice/Code/AcmeProject/alice_worker", "reason": "jettisoned"}],
+            }),
+            encoding="utf-8",
+        )
+        os.utime(jetsam_file, (stamp.timestamp(), stamp.timestamp()))
+
+        with (
+            patch.dict(os.environ, {"REPORTS_DIR": str(reports_dir), "USER": "alice"}),
+            patch.object(console_health.system_sensors, "snapshot", return_value=make_sensors()),
+            patch.object(console_health.system_history, "query", return_value=make_history()),
+            patch.object(console_health, "CRASH_DIRS", (crash_root,)),
+        ):
+            response = self.client.get("/api/console/health", headers=self.owner_headers)
+        self.assertEqual(response.status_code, 200)
+        dumped = json.dumps(response.json(), ensure_ascii=False)
+        for private in ("/Users/alice", "alice", "AcmeProject"):
+            self.assertNotIn(private, dumped)
 
 if __name__ == "__main__":
     unittest.main()

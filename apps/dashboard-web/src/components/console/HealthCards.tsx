@@ -59,6 +59,7 @@ export function HealthFocus({
               series={focusMetric.series}
               unit={focusMetric.unit}
               limit={focusMetric.limit}
+              criticalLimit={focusMetric.critical_limit}
               limitLabel={focusMetric.limit_label}
               overLimit={warn}
               dark
@@ -104,6 +105,7 @@ export function HealthMetricCard({
         series={metric.series}
         unit={metric.unit}
         limit={metric.limit}
+        criticalLimit={metric.critical_limit}
         limitLabel={metric.limit_label}
         overLimit={warn}
         height={76}
