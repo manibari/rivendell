@@ -434,10 +434,31 @@ class ConsoleApiTest(unittest.TestCase):
         detail = self.client.get(path + "/66", headers=self.owner_headers).json()
         self.assertEqual(detail["read_at"], board["read_at"])
         self.assertIn("history", detail)
+        self.assertIsNone(board["closed"])
+        self.assertFalse(board["sources"]["closed"]["ok"])
         self.assertIsNone(board["done_7d"])
         self.assertFalse(board["sources"]["weekly"]["ok"])
         self.assertEqual(self.client.get(path + "/900", headers=self.owner_headers).status_code, 404)
         self.assertEqual(self.client.get("/api/console/unknown/cards", headers=self.owner_headers).status_code, 404)
+
+
+    def test_closed_cards_share_owner_cache_and_keep_history_out_of_list(self):
+        path = "/api/console/rivendell/cards"
+        summary = dict(number=88, id="ABC-88", title="測試", url="https://github.com/example/demo/issues/88",
+                       closed_at="2026-12-26T16:00:00Z")
+        detail = dict(summary, created_at="2026-12-25T01:00:00Z", gate=19, history=[])
+        for url in (path, path + "/88"):
+            self.assertEqual(self.client.get(url).status_code, 401)
+            self.assertEqual(self.client.get(url, headers=self.viewer_headers).status_code, 403)
+        with patch("console.org.read_closed", return_value=([detail], {"ok": True})) as read:
+            board = self.client.get(path, headers=self.owner_headers).json()
+            card = self.client.get(path + "/88", headers=self.owner_headers).json()
+        read.assert_called_once()
+        self.assertEqual(board["closed"], [summary])
+        self.assertNotIn(88, [c["number"] for c in board["cards"]])
+        self.assertEqual(card["read_at"], board["read_at"])
+        self.assertEqual(card["open_minutes"], 39 * 60)
+        self.assertEqual((card["gate"], card["closed_at"], card["history"]), (19, summary["closed_at"], []))
 
 
 if __name__ == "__main__":

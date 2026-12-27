@@ -10,6 +10,7 @@ from typing import Any
 
 from .card_facts import build_facts, load_court
 from .cards_source import read_cards
+from .closed import read_closed, join_history
 from .git_facts import read_git, read_main_version
 from .github import load_issues, load_latest_release
 from .sources import (
@@ -80,8 +81,10 @@ def build_org(
             court["record_forms"] or court["hold_label"] or court["records"] != [15, 18]))
     extra_sources = {}
     stats = {}
-    with ThreadPoolExecutor(3) as pool:
+    closed = None
+    with ThreadPoolExecutor(4) as pool:
         if include_gates and court:
+            finished = pool.submit(read_closed, repo, now_ts, court["record_forms"])
             summary = pool.submit(weekly, repo, now_ts)
             graph = pool.submit(read_cards, repo, court["record_forms"])
             git = pool.submit(read_git, project_path, now_ts)
@@ -95,13 +98,14 @@ def build_org(
             extra_sources.update(summary_sources)
             snapshot, extra_sources["cards"] = graph.result()
             local, git_sources = git.result()
+            closed, extra_sources["closed"] = finished.result()
             stats["main_version"] = read_main_version(project_path, git_sources)
             extra_sources.update(git_sources)
             if snapshot and set(snapshot[0]) != {i["number"] for i in issues}:
                 snapshot = None
                 extra_sources["cards"] = make_err("讀取期間票的清單有變動")
         elif include_gates:
-            extra_sources = dict.fromkeys(("cards", "git", "worktrees"), court_status)
+            extra_sources = dict.fromkeys(("closed", "cards", "git", "worktrees"), court_status)
 
     teams = [
         {
@@ -159,6 +163,9 @@ def build_org(
             })
             continue
         card_issues.append(issue)
+
+    if closed:
+        join_history(closed, local[0], id_counts)
 
     details = {}
     if include_gates and court:
@@ -218,6 +225,7 @@ def build_org(
         "read_at": read_at,
         "version": version,
         **stats,
+        **({"closed": closed} if include_gates else {}),
         "sources": {
             "court": court_status,
             "issues": issues_status,
