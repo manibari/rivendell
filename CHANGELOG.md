@@ -56,6 +56,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.29.2 — 用量頁的總數和「Token 用量」頁一致，點票一定進到那張票的頁面 — 2026-12-27
+
+- RIV-086 CONSOLE-USAGE: the console shows the quota of each account, the tokens of each project and the tickets that use the most (669b6aa)
+
 ## 0.29.1 — 一張票格式寫錯，不再讓全部的票讀不到，審票也會退回它 — 2026-12-27
 
 - RIV-090 TICKET-BAD-ONE: one ticket with a wrong form does not stop the reading of the others, and the gate returns it (2f33db1)
