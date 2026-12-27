@@ -176,6 +176,12 @@ def evaluate(
             "notices": notices,
         }
 
+    if re.fullmatch(r"RIV-\d+", ticket):
+        try:
+            tickets.parse_body(issue.get("body"))
+        except ValueError as exc:
+            failed.append({"code": "ticket-form", "message": f"#{issue['number']} {ticket}：{exc}"})
+
     if isinstance(kind_map, dict):
         raw_type = issue.get("type")
         issue_type = raw_type.get("name") if isinstance(raw_type, dict) else None

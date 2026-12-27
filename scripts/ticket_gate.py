@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import time
 import json
 from pathlib import Path
 import re
@@ -10,6 +12,7 @@ import sys
 
 import ticket_gate_core
 import ticket_gate_io
+import tickets
 
 
 CONSECUTIVE_GH_READ_STOP = 2
@@ -67,6 +70,57 @@ def _error_result(issue: dict, ticket_id: str, exc: ticket_gate_io.GateError) ->
     }
 
 
+def review_ticket(court, issue, open_issues, *, kind, dry_run, json_mode,
+                  state_records=None, prefetched_comments=None):
+    key = ticket_gate_core.ticket_id_for(issue)
+    if re.fullmatch(r"RIV-\d+", key):
+        try:
+            tickets.parse_body(issue.get("body"))
+        except ValueError as exc:
+            return return_bad_form(court, issue, key, str(exc), dry_run,
+                                   state_records, prefetched_comments)
+    return ticket_gate_core.review_one(
+        court, issue, open_issues, kind=kind, dry_run=dry_run, json_mode=json_mode,
+        state_records=state_records, prefetched_comments=prefetched_comments,
+    )
+
+
+def return_bad_form(court, issue, key, reason, dry_run, records, comments):
+    started = time.monotonic()
+    labels = ticket_gate_core.issue_labels(issue)
+    if records is None:
+        records = ticket_gate_io.read_state(court.project)
+    early = ticket_gate_core._preflight_outcome(court, issue, key, labels, records)
+    if early is not None:
+        return early
+    number = int(issue["number"])
+    if comments is None:
+        comments = ticket_gate_io.fetch_issue_comments(court.repo, number)
+    block = ticket_gate_core.rereview_block_message(court, issue, labels, comments, key, records)
+    if block is not None:
+        return ticket_gate_core.ReviewOutcome(
+            dict(ticket=key, number=number, verdict="unchanged", message=block), 0
+        )
+    items = [dict(id="ticket-form", result="fail", reason=reason)]
+    answer = ticket_gate_core.ModelAnswer(items, "票的格式錯誤", "form check", 0, 0)
+    info = ticket_gate_core.build_verdict(court, comments, answer)
+    record = dict(ticket=key, verdict=info.verdict, failed_ids=info.failed_ids,
+                  tokens={"input": 0, "output": 0}, seconds=round(time.monotonic() - started, 2))
+    if not dry_run:
+        ticket_gate_io.apply_gate_write(
+            court.repo, number, labels, info.add_labels, info.remove_labels, info.comment_body
+        )
+        ticket_gate_io.append_state(court.project, dict(
+            record, time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            body_sha256=ticket_gate_io.body_sha256(issue),
+        ))
+    return ticket_gate_core.ReviewOutcome(dict(
+        record, number=number, items=items, summary=answer.summary, model=answer.model,
+        return_count=info.return_count, owner_decide=info.owner_decide, dry_run=dry_run,
+        notices=[], comment=info.comment_body,
+    ), 0)
+
+
 def run_next_batch(
     court: ticket_gate_io.CourtConfig,
     open_issues: list[dict],
@@ -110,7 +164,7 @@ def run_next_batch(
                 gh_read_streak = 0
                 continue
         try:
-            outcome = ticket_gate_core.review_one(
+            outcome = review_ticket(
                 court,
                 issue,
                 open_issues,
@@ -230,7 +284,7 @@ def cmd_review(
         raise ticket_gate_io.GateError(
             f"找不到開啟中的票 {args.ticket} / Open ticket {args.ticket} not found", 1
         )
-    outcome = ticket_gate_core.review_one(
+    outcome = review_ticket(
         court,
         issue,
         open_issues,

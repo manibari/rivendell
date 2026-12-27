@@ -1,6 +1,10 @@
 """Check one branch release without external writes."""
 
 import json
+import os
+import subprocess
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +14,29 @@ from scripts import release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_partial_snapshot_stops_before_release(self):
+        from scripts.tickets_test import install_fake, issue
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, text in zip(release.FILES, ["1.2.3", "## Unreleased\n", ""]):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        binary, db = install_fake(root, [issue(61, "RIV-051 TEST: PR"), issue(87, "RIV-086 TEST: Good"),
+                                        dict(issue(126, "RIV-089 TEST: Bad"), body="bad")])
+        self.enterContext(patch.dict(os.environ, SK_GH_BIN=str(binary)))
+        self.enterContext(patch.object(release, "ROOT", root))
+        self.enterContext(patch.object(release.tickets, "ROOT", root))
+        self.enterContext(patch("sys.argv", ["release", "--ticket", "RIV-051",
+                                             "--kind", "fix", "--title", "Fix"]))
+        git = self.enterContext(patch.object(release, "git", return_value=""))
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(release.main(), 1)
+        self.assertIn("#126 RIV-089", errors.getvalue())
+        self.assertEqual((root / "VERSION").read_text(), "1.2.3")
+        self.assertFalse(json.loads(db.read_text())["writes"])
+        self.assertEqual([c.args[0] for c in git.call_args_list], ["diff"])
+
     def test_one_release(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, text in zip(release.FILES, ["1.2.3", "## Unreleased\n", ""]):

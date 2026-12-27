@@ -186,6 +186,24 @@ exec "{shutil.which('git')}" "$@"
         self.assertEqual(self.data()["writes"], ["71", "71", "71", "61"])
         self.assertEqual(len(self.data()["comments"]), 2)
 
+    def test_post_mixed_issues(self):
+        data = self.data()
+        data["issues"].extend([dict(issue(126, "RIV-089 TEST: Bad"), body="bad"),
+                               issue(87, "RIV-086 TEST: Good")])
+        self.db.write_text(json.dumps(data))
+        self.out.write_text("Reviewer: x\nVerdict: pass")
+        self.assertIn("#126 RIV-089", self.command("post", *self.post_args))
+        self.assertEqual(self.data()["writes"], ["71", "61"])
+        data["issues"][0]["body"], data["issues"][1]["body"] = (
+            data["issues"][1]["body"], data["issues"][0]["body"])
+        self.db.write_text(json.dumps(data))
+        error = self.command("post", *self.post_args, code=1)
+        self.assertIn("#61 RIV-051", error)
+        self.assertNotIn("無法讀取 GitHub", error)
+        error = self.command("post", *self.post_args, code=2, SK_GH_BIN="missing-program")
+        self.assertIn("無法讀取 GitHub", error)
+        self.assertIn("missing-program", error)
+
     def test_partial(self):
         self.out.write_text("Reviewer: x\nVerdict: changes needed")
         self.command("post", *self.post_args, SK_GH_BIN="missing-program", code=2)
@@ -338,10 +356,12 @@ class MergeTests(unittest.TestCase):
 
 
 ANY_REPO_GH = """#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 from pathlib import Path
 
 args = sys.argv[1:]
+if args[:2] == ["issue", "list"]:
+    os.execv("./fake-gh", ["./fake-gh", *args])
 db = Path("repo.json")
 data = json.loads(db.read_text())
 if args[:2] == ["pr", "view"]:
@@ -443,6 +463,20 @@ class AnyRepoTests(unittest.TestCase):
                                 cwd=self.root, env={**self.env, **env}, capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout + result.stderr
+
+    def test_merge_with_bad_neighbor(self):
+        self.git("remote", "set-url", "origin", f"https://github.com/{pr_flow.RIVENDELL}.git")
+        install_fake(self.root, [issue(61, "RIV-051 TEST: PR"), issue(87, "RIV-086 TEST: Good"),
+                                 dict(issue(126, "RIV-089 TEST: Bad"), body="bad")])
+        self.reset_db(body="Ticket: RIV-051, refs #61.", review="")
+        review = self.root / "review.md"
+        review.write_text(self.review_form)
+        post = self.run_pr("post", "--ticket", "RIV-051", "--pr", "101", "--file", str(review))
+        self.assertIn("#126 RIV-089", post)
+        self.assertEqual(self.data()["posted"], ["101", "61"])
+        output = self.run_pr("merge", "--ticket", "RIV-051", "--pr", "101")
+        self.assertIn("merged-oid", output)
+        self.assertEqual(len(self.data()["merged"]), 1)
 
     def test_chimes_erp_merge(self):
         output = self.run_pr("merge", "--ticket", "ERP-3736", "--pr", "101")
