@@ -98,6 +98,70 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout if not code else result.stderr
 
+    def mixed(self):
+        args = self.acceptance()
+        data = json.loads(self.db.read_text())
+        data["issues"].extend([dict(issue(126, "RIV-089 TEST: Bad"), body="bad"),
+                               issue(87, "RIV-086 TEST: Good")])
+        self.db.write_text(json.dumps(data))
+        return args
+
+    def test_mixed_list_show_new(self):
+        self.mixed()
+        for args in [("list", "--json"), NEW]:
+            result = subprocess.run([sys.executable, self.cli, *args], cwd=self.root,
+                                    env=dict(os.environ, SK_GH_BIN=str(self.binary)),
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count("#126 RIV-089"), 1)
+            self.assertIn("zh、module、version", result.stderr)
+            if args == NEW:
+                self.assertIn("RIV-090 ", result.stdout)
+            else:
+                self.assertEqual([r["id"] for r in json.loads(result.stdout)], ["RIV-001", "RIV-086"])
+        self.assertIn("Good", self.command("show", "RIV-086"))
+
+    def test_lookup_distinguishes_invalid_from_missing(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from scripts import tickets
+
+        self.mixed()
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), redirect_stderr(StringIO()):
+            rows = tickets.read_tickets()
+        with self.assertRaisesRegex(ValueError, "#126 RIV-089.*zh、module、version"):
+            tickets.lookup(rows, "RIV-089")
+        with self.assertRaisesRegex(ValueError, "found 0"):
+            tickets.lookup(rows, "RIV-090")
+
+    def test_mixed_accept_and_writes(self):
+        args = self.mixed()
+        before = self.ledger.read_bytes()
+        for command in [("show", "RIV-089"), ("accept", "RIV-089", *args[2:]),
+                        ("set-status", "RIV-089", "review"), ("export",), ("sync-accepted",),
+                        ("list", "--status", "review", "--json", "--require-complete"),
+                        ("mark-released", "RIV-086", "1.2.3", "abc1234")]:
+            error = self.command(*command, code=1)
+            self.assertEqual(error.count("#126 RIV-089"), 1)
+            self.assertIn("zh、module、version", error)
+            self.assertNotIn("found 0", error)
+        self.assertEqual(self.todos.read_text(), "sentinel")
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.assertFalse(json.loads(self.db.read_text())["writes"])
+        self.command(*args)
+        self.assertEqual(json.loads(self.db.read_text())["comments"], [self.text])
+
+    def test_mixed_duplicate_and_truncation(self):
+        self.mixed()
+        data = json.loads(self.db.read_text())
+        data["issues"].append(issue(127, "RIV-089 TEST: Duplicate"))
+        self.db.write_text(json.dumps(data))
+        self.assertIn("two issues have the ID RIV-089", self.command("list", code=2))
+        data["issues"] = [issue(1, "Other")] * 1000
+        self.db.write_text(json.dumps(data))
+        self.assertIn("截斷", self.command("list", code=2))
+
     def test_lifecycle(self):
         self.assertIn("RIV-001 https://example.invalid/issues/11", self.command(*NEW))
         self.command("set-status", "RIV-001", "in-progress")

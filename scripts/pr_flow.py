@@ -123,7 +123,7 @@ def writer_names(value):
 def pages(path):
     result = tickets.gh_json(["api", path, "--paginate", "--slurp"])
     if not isinstance(result, list):
-        raise tickets.TicketsUnreadable()
+        raise tickets.TicketsUnreadable("分頁資料格式錯誤")
     for page in result:
         yield from page if isinstance(page, list) else [page]
 
@@ -333,7 +333,7 @@ End with a line that reads Verdict: pass or Verdict: changes needed.
 def posted(number, body):
     for comment in pages(f"{tickets.ISSUES}/{number}/comments"):
         if not isinstance(comment, dict) or "body" not in comment:
-            raise tickets.TicketsUnreadable()
+            raise tickets.TicketsUnreadable("留言資料格式錯誤")
         if comment["body"] == body:
             return True
     return False
@@ -408,8 +408,13 @@ def main():
         if hasattr(args, "writer") and not re.fullmatch(r"[\w.-]+ +\([^()\n]+\)", args.writer):
             raise ValueError("請提供執行者和模型 / Supply executor (model)")
         args.action(args)
-    except tickets.TicketsUnreadable:
-        print(args.ticket, "無法讀取 GitHub / Cannot read GitHub", file=sys.stderr)
+    except tickets.InvalidForm:
+        return 1
+    except tickets.DuplicateTickets as exc:
+        print(exc, file=sys.stderr)
+        return 1 if args.action == merge else 2
+    except tickets.TicketsUnreadable as exc:
+        print(args.ticket, f"無法讀取 GitHub：{exc}", file=sys.stderr)
         return 1 if args.action == merge else 2
     except (OSError, subprocess.CalledProcessError, UnicodeError):
         print("讀寫檔案或執行指令失敗 / File or command failed", file=sys.stderr)

@@ -55,6 +55,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.29.1 — 一張票格式寫錯，不再讓全部的票讀不到，審票也會退回它 — 2026-12-27
+
+- RIV-090 TICKET-BAD-ONE: one ticket with a wrong form does not stop the reading of the others, and the gate returns it (2f33db1)
+
 ## 0.29.0 — 驗過但判不出來的票顯示「卡住」，寫出缺什麼、下一步誰做 — 2026-12-27
 
 - RIV-089 CONSOLE-UNJUDGED: a ticket whose acceptance could not judge an item shows as stuck, with the items and who acts next (528c9f5)

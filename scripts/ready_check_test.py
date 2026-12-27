@@ -143,6 +143,14 @@ class ReadyCheckTests(unittest.TestCase):
         self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in zh_part), text)
         self.assertTrue(any("a" <= ch.lower() <= "z" for ch in en_part), text)
 
+    def test_bad_form_blocks_only_its_dispatch(self):
+        issues = {RIV: [riv_issue(1), riv_issue(2, body="bad"), riv_issue(3)]}
+        for key, code in [("RIV-001", 0), ("RIV-002", 1)]:
+            result = self.run_ready(issues, key, "--repo", RIV, "--kind", "fix",
+                                    "--json", expected_code=code)
+            if code:
+                self.assertIn("zh、module、version", json.loads(result.stdout)["failed"][0]["message"])
+
     def test_waiting_limit_boundary_and_fix_exemption(self):
         waiting_15 = [riv_issue(idx, labels=["status:review"]) for idx in range(1, 16)]
         target = riv_issue(58, ticket="RIV-058")

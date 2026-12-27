@@ -1,6 +1,7 @@
 """Manage tickets backed by GitHub issues."""
 
 import argparse
+from collections import Counter
 from datetime import date, datetime
 import json
 import os
@@ -58,33 +59,80 @@ def title_fields(title):
     return dict(zip(("id", "slug", "title"), match.groups()))
 
 
-def read_tickets(allow_duplicates=False):
+class DuplicateTickets(TicketsUnreadable):
+    pass
+
+
+class InvalidForm(ValueError):
+    """The reader already printed the issue and reason."""
+
+
+class TicketRows(list):
+    def __init__(self):
+        super().__init__()
+        self.skipped = {}
+        self.ids = Counter()
+
+
+def parse_body(text):
+    body = BODY.fullmatch((text or "").replace("\r\n", "\n").rstrip("\n"))
+    if not body:
+        raise ValueError("格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行")
+    return body.groups()
+
+
+def read_tickets(*, reported=(), created=None):
+    required = set(FIELDS.split(","))
     issues = gh_json(["issue", "list", "--state", "all", "--limit", "1000", "--json", FIELDS])
     if not isinstance(issues, list) or len(issues) >= 1000:
-        raise TicketsUnreadable("invalid or potentially truncated issue list")
-    rows = []
+        raise TicketsUnreadable("票單格式錯誤或可能遭截斷")
+    rows = TicketRows()
     for issue in issues:
+        if not isinstance(issue, dict) or not isinstance(issue.get("title"), str):
+            raise TicketsUnreadable("票單項目格式錯誤")
         if not TITLE.fullmatch(issue["title"]):
+            continue
+        if (not required <= issue.keys()
+                or not isinstance(issue["labels"], list)
+                or any(not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                       for item in issue["labels"])
+                or issue["body"] is not None and not isinstance(issue["body"], str)):
+            raise TicketsUnreadable("票單欄位格式錯誤")
+        fields = title_fields(issue["title"])
+        key = fields["id"]
+        rows.ids[key] += 1
+        try:
+            zh, module, version, note = parse_body(issue["body"])
+        except ValueError as exc:
+            message = f"#{issue['number']} {key}：{exc}"
+            rows.skipped[key] = message
+            if message not in reported:
+                print(message, file=sys.stderr)
             continue
         labels = [item["name"] for item in issue["labels"]]
         status = next((s for s in ("review", "in-progress") if "status:" + s in labels), "open")
         if issue["state"] == "CLOSED":
             status = "done" if issue["stateReason"] == "COMPLETED" else "dropped"
-        body = BODY.fullmatch((issue["body"] or "").replace("\r\n", "\n").rstrip("\n"))
-        if not body:
-            raise TicketsUnreadable(f"invalid body on #{issue['number']}")
-        zh, module, version, note = body.groups()
-        rows.append(dict(title_fields(issue["title"]), number=issue["number"], url=issue["url"],
+        rows.append(dict(fields, number=issue["number"], url=issue["url"],
                          closedAt=issue["closedAt"], labels=labels, status=status, zh=zh,
                          module=module, version=version, note=note or ""))
-    ids = [row["id"] for row in rows]
-    duplicates = sorted({key for key in ids if ids.count(key) > 1})
-    if duplicates and not allow_duplicates:
-        raise TicketsUnreadable("two issues have the ID " + ", ".join(duplicates))
-    return sorted(rows, key=lambda row: int(row["id"][4:]))
+    duplicates = {key for key, count in rows.ids.items() if count > 1}
+    if duplicates:
+        if duplicates == {created}:
+            raise ValueError(f"{created} 票號重複 / found {rows.ids[created]}")
+        raise DuplicateTickets("票號重複 / two issues have the ID " + ", ".join(sorted(duplicates)))
+    rows.sort(key=lambda row: int(row["id"][4:]))
+    return rows
+
+
+def require_complete(rows):
+    if getattr(rows, "skipped", None):
+        raise InvalidForm("票單不完整：" + "、".join(rows.skipped.values()))
 
 
 def lookup(rows, ticket):
+    if ticket in getattr(rows, "skipped", {}):
+        raise InvalidForm(rows.skipped[ticket])
     matches = [row for row in rows if row["id"] == ticket]
     if len(matches) != 1:
         raise ValueError(f"{ticket}: expected one issue, found {len(matches)}")
@@ -167,6 +215,7 @@ def snapshot_line(row):
 def export(rows=None):
     if rows is None:
         rows = read_tickets()
+    require_complete(rows)
     stamp = datetime.now().astimezone().isoformat()
     lines = [f"# 快照；以 GitHub issues 為準 {stamp}", FORMAT, ""]
     lines.extend(map(snapshot_line, rows))
@@ -186,6 +235,7 @@ def export(rows=None):
 
 
 def sync_accepted(rows):
+    require_complete(rows)
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("Duplicate ticket ID")
     # A ticket that acceptance returned has several deliveries. Its acceptance is for the
@@ -307,6 +357,8 @@ def accept(row, args):
 def run(args):
     rows = read_tickets()
     if args.command == "list":
+        if args.require_complete:
+            require_complete(rows)
         if args.status:
             rows = [row for row in rows if row["status"] == args.status]
         if args.json:
@@ -323,7 +375,7 @@ def run(args):
         else:
             print(heading(row), row["status"], row["url"], body(row), sep="\n")
     elif args.command == "new":
-        number = max((int(row["id"][4:]) for row in rows), default=0) + 1
+        number = max((int(key[4:]) for key in rows.ids), default=0) + 1
         key = f"RIV-{number:03}"
         row = dict(title_fields(f"{key} {args.slug}: {args.title}"), zh=args.zh,
                    module=args.module, version="-", note=args.note, status="open")
@@ -333,7 +385,7 @@ def run(args):
             raise ValueError("Invalid slug, module or zh")
         ensure_labels(labels_for(row))
         create(row)
-        print(key, lookup(read_tickets(allow_duplicates=True), key)["url"])
+        print(key, lookup(read_tickets(reported=rows.skipped.values(), created=key), key)["url"])
     elif args.command == "accept":
         accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
@@ -343,6 +395,7 @@ def run(args):
                              f"{row['id']} has version {row['version']}: only acceptance and a release change its status")
         set_status(row, args.status)
     elif args.command == "mark-released":
+        require_complete(rows)
         released(lookup(rows, args.ticket), args.version, args.commit)
         export()
     elif args.command == "export":
@@ -355,6 +408,7 @@ def main():
     parser = argparse.ArgumentParser(description="管理票 / Manage tickets")
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list")
+    listing.add_argument("--require-complete", action="store_true", help="票單不完整時停止")
     listing.add_argument("--status", choices=MARK)
     show = commands.add_parser("show")
     for command in (listing, show):
@@ -388,6 +442,12 @@ def main():
             import issue_check
             return issue_check.run(args, sys.modules[__name__])
         run(args)
+    except InvalidForm:
+        print("操作停止，請先修正上述票的格式", file=sys.stderr)
+        return 1
+    except DuplicateTickets as exc:
+        print(exc, file=sys.stderr)
+        return 2
     except TicketsUnreadable as exc:
         print(f"無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
         return 2
