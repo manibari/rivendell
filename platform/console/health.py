@@ -167,16 +167,31 @@ def _parse_errors(raw_errors: Any, now_ts: float) -> list[tuple[float, dict[str,
     return recent
 
 
-def _jetsam_row(summary: dict[str, Any]) -> tuple[float, dict[str, Any]] | None:
-    at = summary.get("time")
+def _jetsam_largest_label(largest: Any) -> str:
+    if not isinstance(largest, str):
+        return ""
+    cleaned = largest.strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("com.apple.Virtualization"):
+        return "虛擬機（Docker）"
+    return str(mask(cleaned))
+
+
+def _jetsam_row(detail: dict[str, Any]) -> tuple[float, dict[str, Any]] | None:
+    at = detail.get("time")
     parsed_ts = parse_iso_timestamp(at)
     if parsed_ts is None:
         return None
-    killed = int(summary.get("killed_count") or 0)
+    killed_by_reason = detail.get("killed_by_reason")
+    killed = (
+        sum(int(count or 0) for count in killed_by_reason.values())
+        if isinstance(killed_by_reason, dict)
+        else 0
+    )
     reason = f"記憶體不足，系統關掉了 {killed} 個程式" if killed > 0 else "記憶體不足的警告"
-    frequent = summary.get("most_frequent") or {}
-    freq_name, freq_count = frequent.get("name"), int(frequent.get("count") or 0)
-    detail_line = f"當時最多的是 {mask(str(freq_name))}（{freq_count} 個）" if freq_name and freq_count > 0 else ""
+    largest_label = _jetsam_largest_label(detail.get("largest_process"))
+    detail_line = f"當時最佔記憶體的是 {largest_label}" if largest_label else ""
     return parsed_ts, {"kind": "jetsam", "name": detail_line, "at": str(at), "reason": reason, "href": SENSORS_HREF}
 
 
@@ -229,15 +244,17 @@ def _read_crashes(crash_dirs: Sequence[Path | str] | None, now_ts: float) -> tup
         for path in uncached_paths:
             report = loaded_by_path.get(str(path))
             try:
-                _JETSAM_CACHE[uncached_keys[str(path)]] = jetsam.summarize(report, None) if report else None
-            except (ValueError, KeyError, TypeError):
+                _JETSAM_CACHE[uncached_keys[str(path)]] = (
+                    jetsam.detail(report, None, jetsam.FALLBACK_TIMEBASE) if report else None
+                )
+            except (ValueError, KeyError, TypeError, AttributeError):
                 _JETSAM_CACHE[uncached_keys[str(path)]] = None
 
     for cache_key in recent_keys:
-        summary = _JETSAM_CACHE.get(cache_key)
-        if summary is None:
+        detail = _JETSAM_CACHE.get(cache_key)
+        if detail is None:
             unreadable += 1
-        elif (row := _jetsam_row(summary)) is not None and row[0] >= cutoff:
+        elif (row := _jetsam_row(detail)) is not None and row[0] >= cutoff:
             entries.append(row)
 
     panic_paths = {item for folder in readable_dirs for pat in PANIC_PATTERNS for item in folder.glob(pat)}

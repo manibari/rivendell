@@ -25,6 +25,12 @@ export function HealthFocus({
   focusMetric: HealthMetric | null;
 }) {
   const warn = first.over_limit;
+  const focusDetail =
+    focusMetric?.detail &&
+    !first.summary.includes(focusMetric.detail) &&
+    !first.title.includes(focusMetric.detail)
+      ? focusMetric.detail
+      : null;
   return (
     <section
       aria-label="先處理哪一件"
@@ -36,6 +42,7 @@ export function HealthFocus({
           {warn && <p className="text-sm font-semibold text-status-warn">先處理這件</p>}
           <h2 className="text-2xl font-semibold tracking-tight text-white xl:text-3xl">{first.title}</h2>
           <p className="leading-relaxed">{first.summary}</p>
+          {focusDetail && <p className="text-sm text-accent-bg tabular-nums">{focusDetail}</p>}
           <div className="pt-2">
             <Link
               href={first.href}
@@ -67,11 +74,9 @@ export function HealthFocus({
 export function HealthMetricCard({
   metricKey,
   metric,
-  inFocus = false,
 }: {
   metricKey: HealthMetricKey;
   metric: HealthMetric;
-  inFocus?: boolean;
 }) {
   const warn = isOverLimit(metric.status);
   const statusText = metricStatusLabel(metricKey, metric.status);
@@ -91,20 +96,18 @@ export function HealthMetricCard({
           {metric.value === null ? "讀不到" : `${valueText}，${statusText}`}
         </span>
       </div>
-      <p className={`mt-1 text-xs text-muted tabular-nums ${inFocus ? "" : "mb-3"}`}>
+      <p className="mt-1 mb-3 text-xs text-muted tabular-nums">
         {metric.detail || (metric.value === null ? "目前無法讀取感測器" : "過去 24 小時紀錄")}
       </p>
-      {!inFocus && (
-        <HealthChart
-          label={metric.label}
-          series={metric.series}
-          unit={metric.unit}
-          limit={metric.limit}
-          limitLabel={metric.limit_label}
-          overLimit={warn}
-          height={76}
-        />
-      )}
+      <HealthChart
+        label={metric.label}
+        series={metric.series}
+        unit={metric.unit}
+        limit={metric.limit}
+        limitLabel={metric.limit_label}
+        overLimit={warn}
+        height={76}
+      />
     </Link>
   );
 }

@@ -76,6 +76,9 @@ export default function Health() {
 
   const warnings = failedSources(data);
   const focusMetric = data.first.metric ? data.metrics[data.first.metric] : null;
+  const visibleMetrics = data.first.metric
+    ? METRIC_ORDER.filter((metricKey) => metricKey !== data.first.metric)
+    : METRIC_ORDER;
   const heading = data.over_limit_count > 0 ? `${data.over_limit_count} 件要處理` : "系統健康";
 
   return (
@@ -99,13 +102,19 @@ export default function Health() {
 
       <HealthFocus first={data.first} focusMetric={focusMetric} />
 
-      <section aria-label="硬體狀態" className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {METRIC_ORDER.map((metricKey) => (
+      <section
+        aria-label="硬體狀態"
+        className={
+          visibleMetrics.length <= 2
+            ? "grid grid-cols-1 gap-3 md:grid-cols-2"
+            : "grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
+        }
+      >
+        {visibleMetrics.map((metricKey) => (
           <HealthMetricCard
             key={metricKey}
             metricKey={metricKey}
             metric={data.metrics[metricKey]}
-            inFocus={data.first.metric === metricKey}
           />
         ))}
       </section>

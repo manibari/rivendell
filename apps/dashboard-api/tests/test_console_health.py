@@ -189,7 +189,12 @@ class ConsoleHealthApiTest(unittest.TestCase):
         jetsam_file = crash_root / f"JetsamEvent-{stamp:%Y-%m-%d-%H%M%S}.ips"
         jetsam_file.write_text(
             json.dumps({"bug_type": "298", "timestamp": date_str}) + "\n"
-            + json.dumps({"date": date_str, "memoryStatus": {"pageSize": 16384}, "processes": [{"name": "node", "reason": "jettisoned"}]}),
+            + json.dumps({
+                "date": date_str,
+                "largestProcess": "node",
+                "memoryStatus": {"pageSize": 16384},
+                "processes": [{"name": "node", "reason": "jettisoned"}],
+            }),
             encoding="utf-8",
         )
         os.utime(jetsam_file, (stamp.timestamp(), stamp.timestamp()))
@@ -199,7 +204,7 @@ class ConsoleHealthApiTest(unittest.TestCase):
         body = self._get_health(crash_dirs=(crash_root, crash_root / "Retired"), headers=self.owner_headers).json()
         self.assertTrue(body["sources"]["crashes"]["ok"])
         self.assertEqual([row["reason"] for row in body["errors"]], ["電腦當機重開", "記憶體不足，系統關掉了 1 個程式"])
-        self.assertEqual(body["errors"][1]["name"], "當時最多的是 node（1 個）")
+        self.assertEqual(body["errors"][1]["name"], "當時最佔記憶體的是 node")
         self.assertEqual(body["errors"][1]["href"], "/ops/health/sensors")
 
 

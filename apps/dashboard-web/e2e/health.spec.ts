@@ -99,7 +99,7 @@ test("都正常時沒有橘色，三張卡和錯誤區都有對應連結，無�
   await expect(page.locator("main")).not.toContainText("各專案正式站");
 });
 
-test("超過警戒值時深色框無橘邊，面板項目的卡片不重複畫圖，並顯示當機與看更多", async ({ page }) => {
+test("超過警戒值時深色框無橘邊，面板項目的卡片不重複顯示，並顯示當機與看更多", async ({ page }) => {
   const data = baseFixture();
   data.over_limit_count = 1;
   data.first = {
@@ -118,7 +118,7 @@ test("超過警戒值時深色框無橘邊，面板項目的卡片不重複畫�
   data.errors = [
     {
       kind: "jetsam",
-      name: "當時最多的是 node（12 個）",
+      name: "當時最佔記憶體的是 虛擬機（Docker）",
       at: "2026-12-27T03:00:00Z",
       reason: "記憶體不足，系統關掉了 3 個程式",
       href: "/ops/health/sensors",
@@ -168,13 +168,12 @@ test("超過警戒值時深色框無橘邊，面板項目的卡片不重複畫�
   await expect(focus).not.toHaveClass(/border-status-warn/);
   await expect(focus).toContainText("先處理這件");
   await expect(focus).toContainText("溫度 88°C，偏高");
+  await expect(focus).toContainText("CPU 核心平均 78.0°C，最高 88.0°C");
   await expect(focus.locator("svg")).toHaveCount(1);
   await expect(focus.getByRole("link", { name: "看系統監控" })).toHaveAttribute("href", "/ops/health/sensors");
 
-  const tempCard = page.locator('[data-metric="temperature"]');
-  await expect(tempCard).toContainText("88.0°C，偏高");
-  await expect(tempCard).toContainText("CPU 核心平均 78.0°C，最高 88.0°C");
-  await expect(tempCard.locator("svg")).toHaveCount(0);
+  await expect(page.locator('[data-metric="temperature"]')).toHaveCount(0);
+  await expect(page.locator("[data-metric]")).toHaveCount(2);
   await expect(page.locator('[data-metric="disk"] svg')).toHaveCount(1);
   await expect(page.locator('[data-metric="memory"] svg')).toHaveCount(1);
 
@@ -182,7 +181,7 @@ test("超過警戒值時深色框無橘邊，面板項目的卡片不重複畫�
   const rows = errorsSection.locator("ul li a");
   await expect(rows).toHaveCount(5);
   await expect(rows.first()).toContainText("記憶體不足，系統關掉了 3 個程式");
-  await expect(rows.first()).toContainText("當時最多的是 node（12 個）");
+  await expect(rows.first()).toContainText("當時最佔記憶體的是 虛擬機（Docker）");
   await expect(rows.first()).toHaveAttribute("href", "/ops/health/sensors");
   await expect(rows.nth(1)).toContainText("電腦當機重開");
 

@@ -281,12 +281,21 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         self.assertTrue(result["sources"]["sensors"]["ok"])
         self.assertTrue(result["sources"]["history"]["ok"])
 
-    def _write_jetsam(self, folder: Path, stamp: datetime, processes: list[dict]) -> Path:
+    def _write_jetsam(
+        self,
+        folder: Path,
+        stamp: datetime,
+        processes: list[dict],
+        *,
+        largest_process: str | None = None,
+    ) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
         report_path = folder / f"JetsamEvent-{stamp:%Y-%m-%d-%H%M%S}.ips"
         date_str = stamp.strftime("%Y-%m-%d %H:%M:%S.00 %z")
         header = {"bug_type": "298", "timestamp": date_str}
-        body = {"date": date_str, "memoryStatus": {"pageSize": 16384}, "processes": processes}
+        body: dict = {"date": date_str, "memoryStatus": {"pageSize": 16384}, "processes": processes}
+        if largest_process is not None:
+            body["largestProcess"] = largest_process
         report_path.write_text(json.dumps(header) + "\n" + json.dumps(body), encoding="utf-8")
         os.utime(report_path, (stamp.timestamp(), stamp.timestamp()))
         return report_path
@@ -295,10 +304,17 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)
         with tempfile.TemporaryDirectory() as tmp:
             root, retired = Path(tmp), Path(tmp) / "Retired"
-            self._write_jetsam(root, now_dt - timedelta(hours=2), [
-                {"name": "node", "reason": "jettisoned"}, {"name": "node", "reason": "vm-compressor-space-shortage"},
-                {"name": "node"}, {"name": "zsh"},
-            ])
+            self._write_jetsam(
+                root,
+                now_dt - timedelta(hours=2),
+                [
+                    {"name": "node", "reason": "jettisoned"},
+                    {"name": "node", "reason": "vm-compressor-space-shortage"},
+                    {"name": "node"},
+                    {"name": "zsh"},
+                ],
+                largest_process="node",
+            )
             self._write_jetsam(retired, now_dt - timedelta(hours=5), [{"name": "python"}, {"name": "python"}])
             old_path = self._write_jetsam(root, now_dt - timedelta(days=8), [{"name": "old", "reason": "jettisoned"}])
             broken = root / "JetsamEvent-2026-12-27-110000.ips"
@@ -336,9 +352,55 @@ class ConsoleHealthReaderTest(unittest.TestCase):
         ])
         self.assertEqual(result["errors"][1]["name"], "")
         self.assertNotIn("SECRET_PANIC_STACK_TRACE", json.dumps(result, ensure_ascii=False))
-        self.assertEqual((result["errors"][2]["name"], result["errors"][2]["href"]), ("當時最多的是 node（3 個）", "/ops/health/sensors"))
-        self.assertEqual(result["errors"][3]["name"], "當時最多的是 python（2 個）")
+        self.assertEqual((result["errors"][2]["name"], result["errors"][2]["href"]), ("當時最佔記憶體的是 node", "/ops/health/sensors"))
+        self.assertEqual(result["errors"][3]["name"], "")
         self.assertEqual(len(second["errors"]), 3)
+
+    def test_jetsam_largest_process_virtualization_and_single_parse(self) -> None:
+        now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_jetsam(
+                root,
+                now_dt - timedelta(hours=1),
+                [{"name": "distnoted", "reason": "jettisoned"}],
+                largest_process="com.apple.Virtualization.VirtualMachine",
+            )
+            self._write_jetsam(
+                root,
+                now_dt - timedelta(hours=2),
+                [{"name": "distnoted"}],
+                largest_process="com.apple.Virtualization.Virtua",
+            )
+            self._write_jetsam(
+                root,
+                now_dt - timedelta(hours=3),
+                [{"name": "distnoted"}],
+                largest_process="   ",
+            )
+
+            health_mod._JETSAM_CACHE.clear()
+            parsed_paths: list[str] = []
+            real_parse = health_mod.jetsam.parse_report
+
+            def spy_parse(path: Path) -> dict:
+                parsed_paths.append(str(path))
+                return real_parse(path)
+
+            with patch.object(health_mod.jetsam, "parse_report", side_effect=spy_parse):
+                result = read_health(
+                    read_sensors=lambda: make_sensors(),
+                    read_history=lambda *args: make_history(),
+                    read_errors=lambda: make_errors([]),
+                    crash_dirs=(root,),
+                    now=NOW,
+                )
+
+        self.assertEqual(len(parsed_paths), 3)
+        self.assertEqual(
+            [row["name"] for row in result["errors"]],
+            ["當時最佔記憶體的是 虛擬機（Docker）", "當時最佔記憶體的是 虛擬機（Docker）", ""],
+        )
 
     def test_crashes_no_folder_unreadable_folder_and_no_reports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
