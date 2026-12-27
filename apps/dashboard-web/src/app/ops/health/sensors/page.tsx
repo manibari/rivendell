@@ -169,6 +169,7 @@ export default function SensorsPage() {
 
 function Readings({ d, series }: { d: Ok; series: Series }) {
   const groups = Object.fromEntries(d.temperatures.groups.map((g) => [g.id, g]));
+  const tempLimits = { warn_c: d.temperatures.warn_c, critical_c: d.temperatures.critical_c };
   const sys = d.power.system.find((p) => p.id === "PSTR");
   const bat = d.battery.status === "ok" ? d.battery : null;
   const mem = d.memory.status === "ok" ? d.memory : null;
@@ -195,9 +196,9 @@ function Readings({ d, series }: { d: Ok; series: Series }) {
         <Tile title="GPU 使用率" value={d.gpu.device_util} unit="%" digits={0}
           sub={`${d.gpu.core_count ?? "?"} 核 · ${d.gpu.watts?.toFixed(2) ?? "—"} W`} series={series["gpu"] ?? EMPTY} />
         {groups.cpu && <Tile title="CPU 溫度" value={groups.cpu.avg} unit="°C"
-          sub={`最高 ${groups.cpu.max}°C`} series={series["t:cpu"] ?? EMPTY} flag={heat(groups.cpu.max)} />}
+          sub={`最高 ${groups.cpu.max}°C`} series={series["t:cpu"] ?? EMPTY} flag={heat(groups.cpu.max, tempLimits)} />}
         {groups.memory && <Tile title="記憶體溫度" value={groups.memory.avg} unit="°C"
-          sub={`最高 ${groups.memory.max}°C`} series={series["t:memory"] ?? EMPTY} flag={heat(groups.memory.max)} />}
+          sub={`最高 ${groups.memory.max}°C`} series={series["t:memory"] ?? EMPTY} flag={heat(groups.memory.max, tempLimits)} />}
         {sys && <Tile title="系統總功耗" value={sys.watts} unit="W" series={series["p:PSTR"] ?? EMPTY} />}
         {bat && <Tile title="電池" value={bat.percent} unit="%" digits={0}
           sub={bat.state_label} />}
@@ -222,7 +223,7 @@ function Readings({ d, series }: { d: Ok; series: Series }) {
       </div>
 
       <Section title="機身溫度分布">
-        <LaptopMap groups={d.temperatures.groups} fans={d.fans} otherCount={Object.keys(d.temperatures.other).length} />
+        <LaptopMap groups={d.temperatures.groups} fans={d.fans} otherCount={Object.keys(d.temperatures.other).length} limits={tempLimits} />
       </Section>
 
       <Section title="CPU 每核心" note="使用率 · 頻率 · 功耗">
@@ -243,7 +244,7 @@ function Readings({ d, series }: { d: Ok; series: Series }) {
 
       <Section title="溫度明細">
         <Rows head={["部位", "平均", "最高", "感測器"]} rows={d.temperatures.groups.map((g) => {
-          const h = heat(g.max);
+          const h = heat(g.max, tempLimits);
           return [g.label, `${g.avg}°C`, `${g.max}°C${h ? ` ${h.label}` : ""}`, Object.keys(g.sensors).length];
         })} />
         <RawList title="已分組感測器明細" values={Object.assign({}, ...d.temperatures.groups.map((g) => g.sensors))} unit="°" />

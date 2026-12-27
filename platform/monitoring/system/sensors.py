@@ -60,6 +60,8 @@ CLUSTER = re.compile(r"^[A-Z]CPU\d?$")
 # Readings outside this band are unpopulated or placeholder keys (seen: 0,
 # 1.0 on TVMD, -127 on absent probes), not temperatures.
 TEMP_RANGE = (5.0, 130.0)
+TEMP_WARN_C = 85
+TEMP_CRIT_C = 95
 
 _lock = threading.Lock()
 _keys: list[str] | None = None
@@ -123,7 +125,12 @@ def _temps(smc: dict[str, float]) -> dict[str, Any]:
         groups.append({"id": gid, "label": label, "avg": round(mean(values), 1),
                        "max": round(max(values), 1), "sensors": {k: round(live[k], 1) for k in keys}})
     other = {k: round(v, 1) for k, v in sorted(live.items()) if k not in claimed}
-    return {"groups": groups, "other": other}
+    return {
+        "groups": groups,
+        "other": other,
+        "warn_c": TEMP_WARN_C,
+        "critical_c": TEMP_CRIT_C,
+    }
 
 
 def _fans(smc: dict[str, float]) -> list[dict[str, Any]]:

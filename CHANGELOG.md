@@ -57,6 +57,16 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+
+## 0.30.1 — 健康頁只算 7 天內讀不到的紀錄，寬螢幕排法照設計圖 — 2026-12-28
+
+- RIV-087 CONSOLE-HEALTH: the console shows the health of the Mac and what to handle first (ca551a0)
+
+## 0.30.0 — 主控台「健康」頁：先處理哪一件、24 小時走勢、最近 7 天的當機與錯誤 — 2026-12-28
+
+- RIV-087 CONSOLE-HEALTH: the console shows the health of the Mac and what to handle first (ae8f2ae)
+
 ## 0.29.2 — 用量頁的總數和「Token 用量」頁一致，點票一定進到那張票的頁面 — 2026-12-27
 
 - RIV-086 CONSOLE-USAGE: the console shows the quota of each account, the tokens of each project and the tickets that use the most (669b6aa)

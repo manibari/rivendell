@@ -76,7 +76,8 @@ const OPS_NAV: NavNode[] = [
 
 const DEV_NAV: NavNode[] = [
   { kind: "link", href: "/dev/console/rivendell", label: "主控台", icon: LayoutDashboard },
-  { kind: "link", href: "/dev/usage", label: "用量", icon: Activity },
+  { kind: "link", href: "/dev/usage", label: "用量", icon: Coins },
+  { kind: "link", href: "/dev/health", label: "健康", icon: Activity },
   {
     kind: "header",
     label: "技能庫",
