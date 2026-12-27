@@ -156,18 +156,21 @@ class ConsoleCrashesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             written = root / "late.panic"
-            written.write_text("panic(cpu 0 caller 0x1): watchdog timeout", encoding="utf-8")
+            written.write_text(
+                json.dumps({"bug_type": 210, "timestamp": "2026-12-27 12:00:02.00 +0000"}),
+                encoding="utf-8",
+            )
             os.utime(written, (NOW + 2, NOW + 2))
 
-            real_classify = crashes_mod._classify_panic_file
+            real_classify = crashes_mod._panic_row
 
-            def slow_classify(path: Path) -> tuple[str, float | None]:
+            def slow_classify(path: Path) -> tuple[float, dict] | None:
                 clock[0] = NOW + 3
                 return real_classify(path)
 
             with (
                 patch.object(crashes_mod.time, "time", side_effect=lambda: clock[0]),
-                patch.object(crashes_mod, "_classify_panic_file", side_effect=slow_classify),
+                patch.object(crashes_mod, "_panic_row", side_effect=slow_classify),
             ):
                 entries, source = read_crashes((root,))
 
@@ -203,9 +206,9 @@ class ConsoleCrashesTest(unittest.TestCase):
             )
             os.utime(bad_full_type, (NOW - 2700, NOW - 2700))
 
-            good_dot_panic = root / "2026-12-27-102000.panic"
-            good_dot_panic.write_text("panic(cpu 0 caller 0x1): watchdog\nstack", encoding="utf-8")
-            os.utime(good_dot_panic, (NOW - 2400, NOW - 2400))
+            text_panic = root / "2026-12-27-102000.panic"
+            text_panic.write_text("panic(cpu 0 caller 0x1): watchdog\nstack", encoding="utf-8")
+            os.utime(text_panic, (NOW - 2400, NOW - 2400))
 
             bad_dot_panic = root / "2026-12-27-102500.panic"
             bad_dot_panic.write_text("just normal text without the word", encoding="utf-8")
@@ -217,16 +220,16 @@ class ConsoleCrashesTest(unittest.TestCase):
 
             entries, source = read_crashes((root,), NOW)
 
-        self.assertEqual(len(entries), 3)
+        self.assertEqual(len(entries), 2)
         self.assertFalse(source["ok"])
-        self.assertEqual(source["reason"], "4 份當機報告讀不到")
+        self.assertEqual(source["reason"], "5 份當機報告讀不到")
 
-    def test_panic_files_empty_unopenable_kernel_header_and_4kb_limit(self) -> None:
+    def test_panic_files_empty_unopenable_kernel_header_and_64kb_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             valid_kernel = root / "Kernel-2026-12-27-100000.ips"
             valid_kernel.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 10:00:00.00 +0000"}) + "\nSECRET_PANIC_BODY\n" + ("X" * 8192),
+                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 10:00:00.00 +0000"}) + "\n" + json.dumps({"panicString": "SECRET_PANIC_BODY" * 10000}),
                 encoding="utf-8",
             )
             os.utime(valid_kernel, (NOW - 3600, NOW - 3600))
@@ -258,13 +261,13 @@ class ConsoleCrashesTest(unittest.TestCase):
                     raise PermissionError("denied")
                 handle = real_open(path_self, *args, **kwargs)
                 if path_self == valid_kernel:
-                    real_read = handle.read
+                    real_read = handle.readline
 
                     def limited_read(size: int = -1):
                         read_sizes.append(size)
                         return real_read(size)
 
-                    handle.read = limited_read  # type: ignore[method-assign]
+                    handle.readline = limited_read  # type: ignore[method-assign]
                 return handle
 
             with patch.object(Path, "open", autospec=True, side_effect=spy_open):
@@ -299,7 +302,7 @@ class ConsoleCrashesTest(unittest.TestCase):
                 json.dumps({"bug_type": "210", "timestamp": "2026-12-27 19:00:00.00 +0800"}) + "\nbody",
                 encoding="utf-8",
             )
-            os.utime(recent_ips, (NOW - 60, NOW - 60))
+            os.utime(recent_ips, (NOW - 8 * 86400,) * 2)
 
             old_copied_ips = root / "panic-full-old-copy.ips"
             old_copied_ips.write_text(
@@ -315,19 +318,12 @@ class ConsoleCrashesTest(unittest.TestCase):
             )
             os.utime(old_copied_json_panic, (NOW - 20, NOW - 20))
 
-            old_copied_date_panic = root / "old-date-copy.panic"
-            old_copied_date_panic.write_text(
-                "Date/Time:       2026-12-19 10:00:00.000 +0000\npanic(cpu 0 caller 0x1): watchdog\n",
+            recent = root / "recent.panic"
+            recent.write_text(
+                json.dumps({"bug_type": 110, "timestamp": "2026-12-27 18:30:00.000 +0800"}),
                 encoding="utf-8",
             )
-            os.utime(old_copied_date_panic, (NOW - 10, NOW - 10))
-
-            recent_date_panic = root / "recent-date.panic"
-            recent_date_panic.write_text(
-                "Date/Time:       2026-12-27 18:30:00.000 +0800\npanic(cpu 0 caller 0x1): watchdog\n",
-                encoding="utf-8",
-            )
-            os.utime(recent_date_panic, (NOW - 15, NOW - 15))
+            os.utime(recent, (NOW, NOW))
 
             entries, source = read_crashes((root,), NOW)
 
@@ -341,185 +337,65 @@ class ConsoleCrashesTest(unittest.TestCase):
             [NOW - 5400, NOW - 3600],
         )
 
-    def test_panic_future_missing_and_broken_timestamps(self) -> None:
+    def test_jetsam_uses_report_time_even_when_file_time_is_wrong(self) -> None:
+        now = datetime.fromtimestamp(NOW, tz=timezone.utc)
+        old = now - timedelta(days=8)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            future_ips = root / "panic-full-future.ips"
-            future_ips.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 20:00:01.00 +0800"}) + "\nbody",
-                encoding="utf-8",
-            )
-            os.utime(future_ips, (NOW - 60, NOW - 60))
+            write_jetsam(root, now, [{"name": "node"}], mtime=old.timestamp())
+            write_jetsam(root, old, [{"name": "node"}], mtime=NOW)
+            entries, source = read_crashes((root,), NOW)
 
-            future_panic_json = root / "future-json.panic"
-            future_panic_json.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 12:05:00.00 +0000"}) + "\nbody",
-                encoding="utf-8",
-            )
-            os.utime(future_panic_json, (NOW - 60, NOW - 60))
+        self.assertTrue(source["ok"])
+        self.assertEqual([ts for ts, _ in entries], [NOW])
 
-            future_panic_date = root / "future-date.panic"
-            future_panic_date.write_text(
-                "Date/Time: 2026-12-27 12:01:00.000 +0000\npanic(cpu 0 caller 0x1): watchdog\n",
-                encoding="utf-8",
-            )
-            os.utime(future_panic_date, (NOW - 60, NOW - 60))
+    def test_old_broken_files_do_not_warn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("broken.panic", "JetsamEvent-broken.ips"):
+                path = root / name
+                path.write_bytes(b"broken")
+                os.utime(path, (NOW - 8 * 86400,) * 2)
+            entries, source = read_crashes((root,), NOW)
 
-            no_ts_ips = root / "panic-full-no-ts.ips"
-            no_ts_ips.write_text(json.dumps({"bug_type": "210"}) + "\nbody", encoding="utf-8")
-            os.utime(no_ts_ips, (NOW - 60, NOW - 60))
+        self.assertEqual(entries, [])
+        self.assertTrue(source["ok"])
 
-            broken_ts_ips = root / "panic-full-bad-ts.ips"
-            broken_ts_ips.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "not-a-timestamp"}) + "\nbody",
-                encoding="utf-8",
-            )
-            os.utime(broken_ts_ips, (NOW - 60, NOW - 60))
+    def test_invalid_panic_headers_are_unreadable(self) -> None:
+        stamp = "2026-12-27 11:00:00.00 +0000"
+        invalid = [
+            "Date/Time: " + stamp + "\npanic(cpu 0 caller 0x1): watchdog",
+            "[]",
+            json.dumps({"timestamp": stamp, "panicString": "watchdog"}),
+            json.dumps({"bug_type": "288", "timestamp": stamp}),
+            json.dumps({"bug_type": 210}),
+            json.dumps({"bug_type": 210, "timestamp": "bad"}),
+            json.dumps({"bug_type": 210, "timestamp": "2026-12-27 11:00:00.00"}),
+            json.dumps({"bug_type": 210, "timestamp": "2026-12-27 11:00:00 +0000"}),
+            json.dumps({"bug_type": 210, "timestamp": "2026-12-27T11:00:00+0000"}),
+        ]
+        for name in ("sample.panic", "panic-full-sample.ips"):
+            for content in invalid:
+                with self.subTest(name=name, content=content), tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / name
+                    path.write_text(content, encoding="utf-8")
+                    os.utime(path, (NOW, NOW))
+                    entries, source = read_crashes((path.parent,), NOW)
+                    self.assertEqual(entries, [])
+                    self.assertEqual(source["reason"], "1 份當機報告讀不到")
 
-            naive_ts_ips = root / "panic-full-naive-ts.ips"
-            naive_ts_ips.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 11:00:00"}) + "\nbody",
-                encoding="utf-8",
-            )
-            os.utime(naive_ts_ips, (NOW - 60, NOW - 60))
-
-            broken_json_panic = root / "broken-json-ts.panic"
-            broken_json_panic.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "bad"}) + "\npanic(cpu 0 caller 0x1): watchdog\n",
-                encoding="utf-8",
-            )
-            os.utime(broken_json_panic, (NOW - 60, NOW - 60))
-
-            broken_date_panic = root / "broken-date.panic"
-            broken_date_panic.write_text(
-                "Date/Time: not-a-date\npanic(cpu 0 caller 0x1): watchdog\n",
-                encoding="utf-8",
-            )
-            os.utime(broken_date_panic, (NOW - 60, NOW - 60))
-
-            no_ts_panic = root / "no-ts.panic"
-            no_ts_panic.write_text("panic(cpu 0 caller 0x1): watchdog\n", encoding="utf-8")
-            os.utime(no_ts_panic, (NOW - 1200, NOW - 1200))
-
+    def test_panic_header_byte_limit(self) -> None:
+        header = b'{"bug_type":210,"timestamp":"2026-12-27 11:00:00.00 +0000"}'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for size in (65536, 65537):
+                path = root / f"{size}.panic"
+                path.write_bytes(header.ljust(size))
+                os.utime(path, (NOW, NOW))
             entries, source = read_crashes((root,), NOW)
 
         self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0][0], NOW - 1200)
-        self.assertEqual(entries[0][1]["at"], "2026-12-27T11:40:00+00:00")
-        self.assertFalse(source["ok"])
-        self.assertEqual(source["reason"], "8 份當機報告讀不到")
-
-    def test_dot_panic_signatures_reject_prose_and_accept_each_real_signature(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            accepted_cases = [
-                ("sig-cpu.panic", "Header line\npanic(cpu 0 caller 0x1): watchdog\n", NOW - 3600),
-                (
-                    "sig-bug-type.panic",
-                    json.dumps({"bug_type": "210", "timestamp": "2026-12-27 11:05:00.00 +0000"}) + "\nbody",
-                    NOW - 3000,
-                ),
-                (
-                    "sig-bug-type-int.panic",
-                    json.dumps({"bug_type": 110}) + "\nbody",
-                    NOW - 2400,
-                ),
-                (
-                    "sig-panic-string-compact.panic",
-                    json.dumps({"build": "24D60", "panicString": "panic(cpu 0 caller 0x1): watchdog"}),
-                    NOW - 1800,
-                ),
-                (
-                    "sig-panic-string-pretty.panic",
-                    '{\n  "timestamp": "2026-12-27 11:35:00.00 +0000",\n  "panicString" : "watchdog"\n}\n',
-                    NOW - 1200,
-                ),
-                (
-                    "sig-panic-string-large.panic",
-                    '{"build":"24D60","panicString":"watchdog","stack":"' + ("X" * 5000) + '"}',
-                    NOW - 600,
-                ),
-            ]
-            for name, content, mtime in accepted_cases:
-                target = root / name
-                target.write_text(content, encoding="utf-8")
-                os.utime(target, (mtime, mtime))
-
-            rejected_cases = [
-                ("no-panic.panic", "Date/Time: 2026-12-27 11:00:00.00 +0000\nno panic occurred\n"),
-                ("caps-prose.panic", "Kernel PANIC on cpu 0\nstack\n"),
-                ("midline-cpu.panic", "status: not panic(cpu 0 caller 0x1)\n"),
-                ("prose-key.panic", 'The "panicString" field was not recorded.\n'),
-                (
-                    "non-panic-bug-type.panic",
-                    json.dumps({"bug_type": "288", "timestamp": "2026-12-27 11:00:00.00 +0000"}) + "\nstackshot\n",
-                ),
-                ("empty-panic-string.panic", json.dumps({"panicString": ""})),
-                ("null-panic-string.panic", json.dumps({"panicString": None})),
-            ]
-            for name, content in rejected_cases:
-                target = root / name
-                target.write_text(content, encoding="utf-8")
-                os.utime(target, (NOW - 300, NOW - 300))
-
-            entries, source = read_crashes((root,), NOW)
-
-        self.assertEqual(len(entries), len(accepted_cases))
-        self.assertFalse(source["ok"])
-        self.assertEqual(source["reason"], f"{len(rejected_cases)} 份當機報告讀不到")
-
-    def test_panic_4kb_boundary_truncation_and_utf8_cut(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cut_ips = root / "panic-full-cut-header.ips"
-            cut_ips.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 11:00:00.00 +0000", "pad": "X" * PANIC_HEAD_BYTES}) + "\nbody",
-                encoding="utf-8",
-            )
-            os.utime(cut_ips, (NOW - 600, NOW - 600))
-
-            cut_panic_header = root / "cut-header.panic"
-            cut_panic_header.write_text(
-                json.dumps({"bug_type": "210", "timestamp": "2026-12-27 11:00:00.00 +0000", "pad": "X" * PANIC_HEAD_BYTES}) + "\npanic(cpu 0)\n",
-                encoding="utf-8",
-            )
-            os.utime(cut_panic_header, (NOW - 600, NOW - 600))
-
-            cut_date_prefix = "panic(cpu 0 caller 0x1): watchdog\n"
-            pad_len = PANIC_HEAD_BYTES - len(cut_date_prefix) - len("Date/Time: 2026-12-27 11:00:00 +00")
-            cut_date_panic = root / "cut-date.panic"
-            cut_date_panic.write_text(
-                cut_date_prefix + ("A" * (pad_len - 1)) + "\nDate/Time: 2026-12-27 11:00:00 +0000\n",
-                encoding="utf-8",
-            )
-            os.utime(cut_date_panic, (NOW - 600, NOW - 600))
-
-            cut_json_ts_prefix = '{"panicString":"watchdog","pad":"'
-            cut_json_ts_suffix = '","timestamp":"2026-12-27 11:00:00.00 +0000"}'
-            json_pad = PANIC_HEAD_BYTES - len(cut_json_ts_prefix) - len('","timestamp":"2026-12-27')
-            cut_json_ts_panic = root / "cut-json-ts.panic"
-            cut_json_ts_panic.write_text(
-                cut_json_ts_prefix + ("B" * json_pad) + cut_json_ts_suffix,
-                encoding="utf-8",
-            )
-            os.utime(cut_json_ts_panic, (NOW - 600, NOW - 600))
-
-            binary_panic = root / "binary.panic"
-            binary_panic.write_bytes(b"\xff\xfepanic(cpu 0 caller 0x1): watchdog\n")
-            os.utime(binary_panic, (NOW - 600, NOW - 600))
-
-            utf8_prefix = b"Date/Time: 2026-12-27 11:20:00.000 +0000\npanic(cpu 0 caller 0x1): watchdog\n"
-            utf8_pad = b"C" * (PANIC_HEAD_BYTES - len(utf8_prefix) - 2)
-            utf8_cut_panic = root / "utf8-cut.panic"
-            utf8_cut_panic.write_bytes(utf8_prefix + utf8_pad + "當".encode("utf-8") + b"\ntail\n")
-            os.utime(utf8_cut_panic, (NOW - 600, NOW - 600))
-
-            entries, source = read_crashes((root,), NOW)
-
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0][1]["at"], "2026-12-27T11:20:00+00:00")
-        self.assertFalse(source["ok"])
-        self.assertEqual(source["reason"], "5 份當機報告讀不到")
+        self.assertEqual(source["reason"], "1 份當機報告讀不到")
 
     def test_cache_retries_failed_read_and_evicts_unused_when_full(self) -> None:
         now_dt = datetime.fromtimestamp(NOW, tz=timezone.utc)

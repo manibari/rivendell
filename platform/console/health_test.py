@@ -348,7 +348,7 @@ class ConsoleHealthReaderTest(unittest.TestCase):
 
         self.assertEqual(len(loaded_args), 2)
         self.assertEqual(loaded_args[1], [broken])
-        self.assertNotIn(old_path, loaded_args[0])
+        self.assertIn(old_path, loaded_args[0])
         self.assertFalse(result["sources"]["crashes"]["ok"])
         self.assertEqual(result["sources"]["crashes"]["reason"], "1 份當機報告讀不到")
         self.assertEqual([row["reason"] for row in result["errors"]], [
@@ -555,7 +555,10 @@ class ConsoleHealthReaderTest(unittest.TestCase):
             def slow_sensors() -> dict:
                 clock[0] = NOW + 2
                 panic = root / "midcall.panic"
-                panic.write_text("panic(cpu 0 caller 0x1): during call", encoding="utf-8")
+                panic.write_text(
+                    json.dumps({"bug_type": "210", "timestamp": "2026-12-27 12:00:01.50 +0000"}),
+                    encoding="utf-8",
+                )
                 os.utime(panic, (NOW + 1.5, NOW + 1.5))
                 return make_sensors()
 
