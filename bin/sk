@@ -2508,7 +2508,7 @@ cmd_maintain() {
 
   echo -e "${CYAN}[Tickets]${NC}"
   python3 "$REPO_DIR/scripts/tickets.py" sync-accepted || true
-  python3 "$REPO_DIR/scripts/tickets.py" list --status review --json | python3 -c '
+  python3 "$REPO_DIR/scripts/tickets.py" list --status review --json --require-complete | python3 -c '
 import json, sys
 data = sys.stdin.read()
 if data:

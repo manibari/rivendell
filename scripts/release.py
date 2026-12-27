@@ -57,6 +57,7 @@ def prepare(args):
 
     rows = tickets.read_tickets()
     selected = [tickets.lookup(rows, key) for key in args.ticket]
+    tickets.require_complete(rows)
     bullets = []
     for row in selected:
         ticket = row["id"]
@@ -146,6 +147,9 @@ def main():
             return 3
         print(f"已建立版本 {version} / Created release {version}")
         return 0
+    except tickets.InvalidForm:
+        print("票單不完整，已停止出版本", file=sys.stderr)
+        return 1
     except tickets.TicketsUnreadable as exc:
         print(f"無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
         return 2
