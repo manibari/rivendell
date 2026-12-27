@@ -84,6 +84,27 @@ class UsageApiTest(unittest.TestCase):
         self.assertEqual(data["projects"]["rows"], [])
         self.assertEqual(data["tickets"]["rows"], [])
 
+    def test_stored_day_edges_by_source(self):
+        from datetime import datetime
+        start = datetime.fromisoformat("2026-12-21T00:00:00+08:00")
+        end = datetime.fromisoformat("2026-12-22T12:00:00+08:00")
+        stamps = ("2026-12-20T18:00:00Z", "2026-12-21T01:00:00Z",
+                  "2026-12-22T23:59:59Z", "2026-12-23T00:00:00Z")
+        conn = usage_store.connect()
+        self.addCleanup(conn.close)
+        for source in ("claude", "codex", "gateway"):
+            for i, stamp in enumerate(stamps):
+                conn.execute("INSERT INTO usage_rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (source, source + stamp, "", stamp, stamp[:10], source,
+                              "", f"project{i}", source, 2 ** i, 1, 0, 0, 0, 1))
+        conn.commit()
+        expected = tokens.get_filtered_usage("2026-12-21", "2026-12-22")
+        rows, _ = tokens.get_project_source_usage(start, end)
+        for source in ("claude", "codex", "gemini"):
+            total = sum(row.get(source, 0) for row in rows.values())
+            self.assertEqual(total, expected.sources[source]["tokens"])
+            self.assertEqual(total, 8)
+
     def test_same_totals_as_filtered(self):
         from datetime import datetime
         start = datetime.fromisoformat("2026-12-21T00:00:00+08:00")
@@ -103,6 +124,6 @@ class UsageApiTest(unittest.TestCase):
             self.assertEqual(price, expected.sources["gemini"]["cost_usd"])
             conn.execute("UPDATE usage_rows SET ts='2026-12-20T15:59:59Z' WHERE source='qwen'")
             conn.commit()
-            self.assertNotIn("qwen", tokens.get_project_source_usage(start, end)[0]["demo"])
+            self.assertEqual(tokens.get_project_source_usage(start, end)[0]["demo"]["qwen"], 12)
         finally:
             conn.close()

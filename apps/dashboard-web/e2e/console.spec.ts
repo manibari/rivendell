@@ -309,3 +309,43 @@ test.describe("結案的票", () => {
     await expect(page.locator("#g19")).toContainText("讀不到結案的票");
   });
 });
+
+test("從用量頁點選沒有議題編號的票", async ({ page }) => {
+  const board = fixture();
+  const card = board.cards[0];
+  card.id = "ABC-064";
+  await route(page, board);
+  await page.route("**/api/console/usage", request => request.fulfill({ json: {
+    summary: "帳號額度", start: "2026-12-21", today: "2026-12-25", sources: {},
+    accounts: [], projects: { rows: [], gemini_usd: 0 },
+    tickets: { missing: 0, broken: 0, rows: [
+      { id: card.id, href: base + "/card/" + card.id, title: null, gate: null, runs: 1, tokens: 36 },
+    ] },
+  } }));
+  await page.goto("/dev/usage");
+  await page.getByRole("link", { name: /ABC-064/ }).click();
+  await expect(page.getByRole("heading", { name: /ABC-064/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "到 GitHub 看這張票" })).toHaveAttribute("href", card.url);
+});
+
+test("用票號開啟結案的票", async ({ page }) => {
+  const board = fixture();
+  const card = { ...finished(42, at), id: "ABC-064" };
+  board.closed = [card];
+  await route(page, board);
+  await page.goto(base + "/card/" + card.id);
+  await expect(page.getByRole("heading", { name: /ABC-064/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "結案了" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "到 GitHub 看這張票" })).toHaveAttribute("href", card.url);
+});
+
+for (const id of ["ABC-999", "ABC-2", "invalid"]) {
+  test("未知、重複或格式錯誤的票號不開啟卡片 " + id, async ({ page }) => {
+    const board = fixture();
+    board.closed = [{ ...finished(42, at), id: "ABC-2" }, { ...finished(43, at), id: "invalid" }];
+    await route(page, board);
+    await page.goto(base + "/card/" + id);
+    await expect(page.getByText("找不到這張票")).toBeVisible();
+    await expect(page.locator("article")).toHaveCount(0);
+  });
+}

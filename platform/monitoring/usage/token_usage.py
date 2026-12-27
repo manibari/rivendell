@@ -401,13 +401,7 @@ def _compute_filtered_usage_rows(date_start: str | None = None,
     return _compute_filtered_usage(date_start, date_end, raw=True)
 
 
-def _compute_filtered_usage(date_start: str | None,
-                            date_end: str | None, raw: bool = False) -> FilteredUsage:
-    if not db_path().exists():
-        return FilteredUsage([], [], [], 0, 0, 0.0, 0,
-                             {src: {"sessions": 0, "messages": 0, "tokens": 0,
-                                    "cache_tokens": 0, "cost_usd": 0.0}
-                              for src in ("claude", "codex", "qwen", "gemini")})
+def _day_filter(date_start: str | None, date_end: str | None) -> tuple[str, list[str]]:
     clauses, params = [], []
     if date_start:
         clauses.append("day >= ?")
@@ -416,6 +410,17 @@ def _compute_filtered_usage(date_start: str | None,
         clauses.append("day <= ?")
         params.append(date_end)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    return where, params
+
+
+def _compute_filtered_usage(date_start: str | None,
+                            date_end: str | None, raw: bool = False) -> FilteredUsage:
+    if not db_path().exists():
+        return FilteredUsage([], [], [], 0, 0, 0.0, 0,
+                             {src: {"sessions": 0, "messages": 0, "tokens": 0,
+                                    "cache_tokens": 0, "cost_usd": 0.0}
+                              for src in ("claude", "codex", "qwen", "gemini")})
+    where, params = _day_filter(date_start, date_end)
     models: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
     days: dict[str, dict] = defaultdict(lambda: {"sessions": 0, "messages": 0,
         "tool_calls": 0, "tokens": 0, "cache": 0, "cost": 0.0,
@@ -554,19 +559,17 @@ def _parse_jsonl_granular(path: Path, fallback_project: str) -> dict:
 
 
 def get_project_source_usage(start: datetime, end: datetime) -> tuple[dict, float]:
-    """Split input plus output by project and source over an exact time range."""
+    """Split input plus output by project and source over inclusive stored days."""
     projects = defaultdict(lambda: defaultdict(int))
     gemini_usd = 0.0
-    # Stored days follow the original timestamp, which may use a different zone.
+    where, params = _day_filter(start.date().isoformat(), end.date().isoformat())
     with closing(read_connect()) as conn:
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             SELECT project_dir, cwd, source, model, SUM(input) AS i, SUM(output) AS o,
                    SUM(cache_read) AS r, SUM(cache_create) AS c
-            FROM usage_rows WHERE day BETWEEN ? AND ?
-              AND julianday(ts) BETWEEN julianday(?) AND julianday(?)
+            FROM usage_rows{where}
             GROUP BY project_dir, cwd, source, model
-        """, ((start - timedelta(days=1)).date().isoformat(),
-              (end + timedelta(days=1)).date().isoformat(), start.isoformat(), end.isoformat()))
+        """, params)
         for row in rows:
             source = "gemini" if row["source"] == "gateway" else row["source"]
             directory = row["project_dir"]

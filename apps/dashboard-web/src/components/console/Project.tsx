@@ -12,6 +12,14 @@ import { CardList } from "./Tickets";
 type View = { board?: Board; detail?: Detail; message?: string };
 type Params = { project: string; part?: string; number?: string };
 
+function cardNumber(board: Board, value: string) {
+  const cards = [...board.cards, ...board.closed ?? []];
+  if (/^[0-9]+$/.test(value)) return cards.find(c => String(c.number) === value)?.number;
+  if (!/^[A-Z][A-Z0-9]*-[0-9]+$/.test(value)) return undefined;
+  const matches = cards.filter(c => c.id === value);
+  return matches.length === 1 ? matches[0].number : undefined;
+}
+
 function useProject(project: string, number?: string) {
   const [view, setView] = useState<View>({});
   useEffect(() => {
@@ -30,8 +38,9 @@ function useProject(project: string, number?: string) {
         if (!board.sources.issues?.ok || board.sources.court?.ok === false) {
           throw new Error(warnings(board).join("、") || "讀不到 GitHub 的票");
         }
-        const detail = number && [...board.cards, ...board.closed ?? []].some(c => String(c.number) === number)
-          ? await apiFetch<Detail>(path + "/" + number, init) : undefined;
+        const issue = number ? cardNumber(board, number) : undefined;
+        const detail = issue !== undefined
+          ? await apiFetch<Detail>(path + "/" + issue, init) : undefined;
         if (detail && detail.read_at !== board.read_at) throw new Error("票的清單有變動");
         if (!controller.signal.aborted) {
           setView(old => {

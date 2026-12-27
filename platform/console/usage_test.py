@@ -50,6 +50,23 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(self.read()["tickets"]["rows"][0]["href"],
                          "https://github.com/example/elsewhere/issues/17")
 
+    def test_ticket_links(self):
+        self.run_file("write", "ABC-3", {})
+
+        def link(catalog):
+            result = read_usage(self.home, NOW, lambda: {"accounts": []}, lambda *_: ({}, 0),
+                                lambda _: catalog)
+            return result["tickets"]["rows"][0]["href"]
+
+        cards = []
+        catalog = {"example/demo": ("demo", cards)}
+        self.assertEqual(link(catalog), "/dev/console/demo/card/ABC-3")
+        cards.append(dict(id="ABC-3", number=41))
+        self.assertEqual(link(catalog), "/dev/console/demo/card/41")
+        cards.append(dict(id="ABC-3", number=42))
+        self.assertEqual(link(catalog), "/dev/console/demo/card/ABC-3")
+        self.assertEqual(link({}), "https://github.com/example/demo/issues?q=is%3Aissue+ABC-3")
+
     def test_stable_names_and_reset(self):
         a = dict(source="codex", account_id="test-a", first_seen=1,
                  quota={"10080": dict(remaining_percent=32, resets_at=60)},
