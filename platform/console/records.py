@@ -1,7 +1,17 @@
 """Read fixed comment forms. Project heads are literal prefixes."""
+from collections import Counter
+from pathlib import Path
 import re
+import sys
 
 from .sources import mask
+
+# The dashboard adds platform to the import path, but not the repo root.
+_ROOT = str(Path(__file__).resolve().parents[2])
+if _ROOT not in sys.path:
+    sys.path.append(_ROOT)
+# Import scripts.pr_flow only after the repo root is on sys.path.
+from scripts.pr_flow import OPEN_REASONS  # noqa: E402
 
 RESULTS = {"pass": "通過", "fail": "未通過", "sent": "已送出", "open": "仍有項目待確認"}
 
@@ -62,6 +72,28 @@ def plain_lines(body):
             yield line.strip()
 
 
+def open_items(lines, pending=0):
+    labels = {label: key for key, (label, _) in OPEN_REASONS.items()}
+    counts = Counter()
+    for line in lines:
+        item = re.match(r"^- \[open(?:: ([^\]]*))?\] ", line)
+        if item:
+            reason = item[1] if item[1] in OPEN_REASONS else "unknown"
+        else:
+            cells = re.split(r"(?<!\\)\|", line)
+            if len(cells) < 5 or cells[0] or not cells[1].strip().isdigit():
+                continue
+            status = re.fullmatch(r"未判讀(?:（(.*)）)?", cells[3].strip())
+            if not status:
+                continue
+            reason = labels.get(status[1], "unknown")
+        counts[reason] += 1
+    missing = pending - sum(counts.values())
+    if missing > 0:
+        counts["unknown"] += missing
+    return [dict(reason=key, count=count) for key, count in counts.items()]
+
+
 def parse_comment(comment, forms=()):
     at = comment["createdAt"]
     lines = list(plain_lines(comment["body"]))
@@ -79,6 +111,7 @@ def parse_comment(comment, forms=()):
         if "contains" in form and not all(word in head for word in form["contains"]):
             continue
         result = form["result"]
+        pending = 0
         for key, value in (("pending", "open"), ("failed", "fail")):
             if key in form:
                 count = re.search(re.escape(form[key]) + r"\s*(\d+)", text)
@@ -86,10 +119,14 @@ def parse_comment(comment, forms=()):
                     return None
                 if count[1].strip("0"):
                     result = value
+                    if value == "open" and form["gate"] == 10:
+                        pending = int(count[1])
         note = form.get("note", RESULTS[result])
         if form.get("screen") is False:
             note = "無畫面"
         record = row(at, form["gate"], form.get("who", "專案"), "", result, note)
+        if form["gate"] == 10 and result == "open":
+            record["open"] = open_items(lines, pending)
         if form.get("screen") is True:
             record["screen"] = True
         if form["gate"] == 12 and result == "fail":
@@ -116,6 +153,9 @@ def parse_comment(comment, forms=()):
             continue
         result = "pass" if value == "pass" else "open" if value in ("open", "pending") else "fail"
         item = re.search(r"^- \[(fail|open)\] (.+)", text, re.M)
-        return row(at, number, author[1], author[2] or author[1], result,
-                   item[2] if item and result != "pass" else RESULTS[result])
+        record = row(at, number, author[1], author[2] or author[1], result,
+                     item[2] if item and result != "pass" else RESULTS[result])
+        if number == 10 and result == "open":
+            record["open"] = open_items(lines)
+        return record
     return None

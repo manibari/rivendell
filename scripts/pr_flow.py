@@ -26,6 +26,15 @@ GATE_REPOS = Path(__file__).resolve().parents[1] / "skills/agents/agent-code-dis
 EVIDENCE = re.compile(r"(?<!\S)\S*[/.]\S*:\d|`\s*[^\s`][^`]*`|[\w-]+\.\w+\b")
 
 
+OPEN_REASONS = {
+    "production": ("要看正式站", "有正式站權限的人"),
+    "test-env": ("測試站做不出來", "準備測試資料的人"),
+    "full-tests": ("要全套測試結果", "跑測試的人"),
+    "not-built": ("還沒做", "開發"),
+    "owner": ("要你看過", "你"),
+}
+
+
 def form_ticket(text):
     lines = text.strip().splitlines()
     if len(lines) > 1 and (match := re.fullmatch(r"Ticket: (\S+)", lines[1].strip())):
@@ -50,7 +59,8 @@ def parse_form(text, *, acceptance=False, legacy=False):
     role, end, negative = (("Acceptor", "Acceptance", "fail") if acceptance
                            else ("Reviewer", "Verdict", "changes needed"))
     if (len(lines) < 2 or not lines[0].startswith(role + ":")
-            or lines[-1] not in (end + ": pass", end + ": " + negative)):
+            or (lines[-1] not in (end + ": pass", end + ": " + negative)
+                and not (acceptance and lines[-1] == "Acceptance: open"))):
         raise ValueError(f"缺少身分或結論 / Expected {role} and {end}")
     if form_ticket(text):
         del lines[1]
@@ -65,8 +75,18 @@ def parse_form(text, *, acceptance=False, legacy=False):
         raise ValueError("執行者或模型無效 / Invalid executor or model")
     items = set()
     passed = lines[-1] == end + ": pass"
+    pending = acceptance and lines[-1] == "Acceptance: open"
+    open_count = 0
+    statuses = r"pass|fail|open: [a-z-]+" if acceptance else "pass|fail"
     for line in lines[1:-1]:
-        match = re.fullmatch(r"- \[(pass|fail)\] (.+?) —( .*|)", line)
+        if acceptance and line.startswith("- [open"):
+            reason = re.match(r"- \[open: ([a-z-]+)\] ", line)
+            if not reason or reason[1] not in OPEN_REASONS:
+                raise ValueError("請用 - [open: 原因]，原因限於：" + "、".join(OPEN_REASONS))
+            if passed:
+                raise ValueError("有未判讀項目，不能填 Acceptance: pass")
+            open_count += 1
+        match = re.fullmatch(rf"- \[({statuses})\] (.+?) —( .*|)", line)
         if not match or not match[2].strip():
             raise ValueError("列點格式錯誤或缺少證據 / Invalid item or missing evidence")
         item = match[2].strip()
@@ -74,12 +94,16 @@ def parse_form(text, *, acceptance=False, legacy=False):
             raise ValueError(f"重複項目 {item} / Duplicate item {item}")
         if not EVIDENCE.search(match[3]):
             raise ValueError(f"項目 {item} 缺少有效證據 / Invalid evidence for item {item}")
+        if pending and match[1] == "fail":
+            raise ValueError("有未通過項目，請填 Acceptance: fail")
         if passed and match[1] != "pass":
             raise ValueError("有未通過項目 / Failed item in passing form")
         items.add(item.lower())
     if not items or (not acceptance and not REQUIRED.issubset(items)):
         raise ValueError("缺少必要列點 / Missing required items")
-    return identity[1].lower(), passed, len(items)
+    if pending and not open_count:
+        raise ValueError("Acceptance: open 須有未判讀項目")
+    return identity[1].lower(), None if pending else passed, len(items)
 
 
 def writer_names(value):

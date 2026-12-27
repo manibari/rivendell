@@ -58,6 +58,38 @@ Path(args[6]).write_text("Reviewer: guessed\\nFindings\\n" + os.getenv("VERDICT"
 """
 
 
+class OpenFormTest(unittest.TestCase):
+    def parse(self, status, verdict="open"):
+        return pr_flow.parse_form(
+            f"Acceptor: codex (m)\n- [{status}] a — test.py:4\nAcceptance: {verdict}",
+            acceptance=True)
+
+    def test_reasons(self):
+        words = ["production", "test-env", "full-tests", "not-built", "owner"]
+        for word in words:
+            self.assertEqual(self.parse("open: " + word), ("codex", None, 1))
+        for status in ("open", "open: ", "open: other"):
+            with self.assertRaises(ValueError) as caught:
+                self.parse(status)
+            for word in words:
+                self.assertIn(word, str(caught.exception))
+
+    def test_verdict(self):
+        for status, verdict in (("open: production", "pass"), ("fail", "open"), ("pass", "open")):
+            with self.assertRaises(ValueError):
+                self.parse(status, verdict)
+        mixed = "Acceptor: codex (m)\n- [open: owner] a — a.py:1\n- [fail] b — b.py:2\n"
+        with self.assertRaises(ValueError):
+            pr_flow.parse_form(mixed + "Acceptance: open", acceptance=True)
+        self.assertFalse(pr_flow.parse_form(mixed + "Acceptance: fail", acceptance=True)[1])
+
+    def test_review_rejects_open(self):
+        items = "".join(f"- [pass] {key} — x.py:1\n" for key in pr_flow.REQUIRED)
+        with self.assertRaises(ValueError):
+            pr_flow.parse_form("Reviewer: codex (m)\n" + items +
+                               "- [open: owner] extra — x.py:2\nVerdict: changes needed")
+
+
 class FlowTests(unittest.TestCase):
     def program(self, name, source):
         path = self.root / name

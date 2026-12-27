@@ -79,7 +79,10 @@ Rules (`parse_form(text, acceptance=True)`):
 
 - First line: `Acceptor: <executor> (<model>)`.
 - Middle lines: at least one item line using the shared item rules, with unique item names (one per acceptance criterion). The five cross-review item names are not required.
-- Last line: `Acceptance: pass` or `Acceptance: fail`.
+- Last line: `Acceptance: pass`, `Acceptance: fail`, or `Acceptance: open`.
+- For acceptance only, use `- [open: production] <item> — <expected> / <actual> / <evidence>` when you cannot judge an item. The same evidence and unique name rules apply.
+- Use `production` for someone with production access, `test-env` for someone who can prepare test data, `full-tests` for the person running the full suite, `not-built` for development work that goes back to gate 6, or `owner` for the owner's decision.
+- Any failed item requires `Acceptance: fail`. Otherwise, any open item requires `Acceptance: open`. The tool posts the open record and reports the open count. The ticket stays open with its current status.
 
 Template:
 
@@ -105,7 +108,7 @@ Refused layouts:
 | Layout | Reason the tool refuses it |
 |---|---|
 | `## Acceptance` before `Acceptor: ...` | First non-empty line does not start with `Acceptor:`. |
-| `Reviewer: codex (gpt-6.3-astra)` or `Verdict: pass` | Wrong role or ending; acceptance requires `Acceptor:` and `Acceptance: pass` or `Acceptance: fail`. |
+| `Reviewer: codex (gpt-6.3-astra)` or `Verdict: pass` | Wrong role or ending; acceptance requires `Acceptor:` and `Acceptance: pass`, `Acceptance: fail`, or `Acceptance: open`. |
 | `Acceptor: codex (gpt-6.3-astra)` then `Acceptance: pass` with no item lines | Missing item lines; at least one item is required. |
 | `- [pass] forms — all checked` | No valid evidence (`path:line`, backticks, or filename with extension). |
 | Two `- [pass] forms — ...` lines | Repeated item name (`forms`). |
