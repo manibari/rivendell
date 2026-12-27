@@ -200,7 +200,8 @@ class ConsoleHealthApiTest(unittest.TestCase):
         )
         os.utime(jetsam_file, (stamp.timestamp(), stamp.timestamp()))
         panic_file = crash_root / "Kernel-2026-12-27.ips"
-        panic_file.write_text(json.dumps({"bug_type": "210", "timestamp": date_str}) + "\ndo not leak", encoding="utf-8")
+        panic_date_str = (stamp + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S.00 %z")
+        panic_file.write_text(json.dumps({"bug_type": "210", "timestamp": panic_date_str}) + "\ndo not leak", encoding="utf-8")
 
         body = self._get_health(crash_dirs=(crash_root, crash_root / "Retired"), headers=self.owner_headers).json()
         self.assertTrue(body["sources"]["crashes"]["ok"])
