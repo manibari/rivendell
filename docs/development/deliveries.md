@@ -965,3 +965,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-087-1228",
+  "title": "主控台「健康」頁：先處理哪一件、24 小時走勢、最近 7 天的當機與錯誤",
+  "version": "0.30.0",
+  "delivered_on": "2026-12-28",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-087"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/120"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.29.2",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/120"
+  }
+}
+```
