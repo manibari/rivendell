@@ -79,6 +79,8 @@ export default function Health() {
   const visibleMetrics = data.first.metric
     ? METRIC_ORDER.filter((metricKey) => metricKey !== data.first.metric)
     : METRIC_ORDER;
+  const split = data.first.over_limit && visibleMetrics.length === 2 && data.sources.sensors?.ok === true;
+  const cardColumns = split ? "lg:grid-cols-1" : visibleMetrics.length === 3 ? "lg:grid-cols-3" : "";
   const heading = data.over_limit_count > 0 ? `${data.over_limit_count} 件要處理` : "系統健康";
 
   return (
@@ -100,24 +102,22 @@ export default function Health() {
         </p>
       ))}
 
-      <HealthFocus first={data.first} focusMetric={focusMetric} />
+      <div className={split ? "grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : "space-y-3"}>
+        <HealthFocus first={data.first} focusMetric={focusMetric} split={split} />
 
-      <section
-        aria-label="硬體狀態"
-        className={
-          visibleMetrics.length <= 2
-            ? "grid grid-cols-1 gap-3 md:grid-cols-2"
-            : "grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
-        }
-      >
-        {visibleMetrics.map((metricKey) => (
-          <HealthMetricCard
-            key={metricKey}
-            metricKey={metricKey}
-            metric={data.metrics[metricKey]}
-          />
-        ))}
-      </section>
+        <section
+          aria-label="硬體狀態"
+          className={`grid grid-cols-1 gap-3 md:grid-cols-2 ${cardColumns}`}
+        >
+          {visibleMetrics.map((metricKey) => (
+            <HealthMetricCard
+              key={metricKey}
+              metricKey={metricKey}
+              metric={data.metrics[metricKey]}
+            />
+          ))}
+        </section>
+      </div>
 
       <HealthErrors
         errors={data.errors}

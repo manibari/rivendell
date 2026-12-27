@@ -20,9 +20,11 @@ const INITIAL_ERROR_LIMIT = 5;
 export function HealthFocus({
   first,
   focusMetric,
+  split,
 }: {
   first: HealthFirst;
   focusMetric: HealthMetric | null;
+  split: boolean;
 }) {
   const warn = first.over_limit;
   const focusDetail =
@@ -35,9 +37,9 @@ export function HealthFocus({
     <section
       aria-label="先處理哪一件"
       data-over-limit={warn ? "true" : "false"}
-      className="rounded-[20px] bg-[color-mix(in_srgb,var(--accent)_65%,black)] p-[22px] text-accent-bg lg:p-7"
+      className="grid min-w-0 items-center rounded-[20px] bg-[color-mix(in_srgb,var(--accent)_65%,black)] p-[22px] text-accent-bg lg:p-7"
     >
-      <div className={focusMetric ? "grid items-center gap-5 lg:grid-cols-2" : "space-y-2"}>
+      <div className={focusMetric ? `grid min-w-0 items-center gap-5 ${split ? "xl:grid-cols-2" : "lg:grid-cols-2"}` : "space-y-2"}>
         <div className="min-w-0 space-y-2 text-base">
           {warn && <p className="text-sm font-semibold text-status-warn">先處理這件</p>}
           <h2 className="text-2xl font-semibold tracking-tight text-white xl:text-3xl">{first.title}</h2>

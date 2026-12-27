@@ -99,7 +99,7 @@ test("都正常時沒有橘色，三張卡和錯誤區都有對應連結，無�
   await expect(page.locator("main")).not.toContainText("各專案正式站");
 });
 
-test("超過警戒值時深色框無橘邊，面板項目的卡片不重複顯示，並顯示當機與看更多", async ({ page }) => {
+function warningFixture(): HealthPayload {
   const data = baseFixture();
   data.over_limit_count = 1;
   data.first = {
@@ -115,6 +115,61 @@ test("超過警戒值時深色框無橘邊，面板項目的卡片不重複顯�
   data.metrics.temperature.value = 88.0;
   data.metrics.temperature.max = 88.0;
   data.metrics.temperature.detail = "CPU 核心平均 78.0°C，最高 88.0°C";
+  return data;
+}
+
+test("一項超標時寬螢幕右側兩卡與面板對齊，平板改排下方，四種寬度都不左右捲動", async ({ page }) => {
+  await mockHealth(page, warningFixture());
+  await page.goto("/dev/health");
+  const focus = page.getByLabel("先處理哪一件");
+  const cards = page.getByLabel("硬體狀態").getByRole("link");
+  await expect(focus).toBeVisible();
+  await expect(cards).toHaveCount(2);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+
+  for (const width of [375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = await page.evaluate(() =>
+      [document.documentElement, document.querySelector("main")!].map(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    );
+    expect(overflow, `width ${width}`).toEqual([0, 0]);
+
+    const [panel, first, second] = await Promise.all(
+      [focus, cards.first(), cards.last()].map((item) =>
+        item.evaluate((element) => element.getBoundingClientRect().toJSON()),
+      ),
+    );
+    if (width === 1024) {
+      for (const container of [focus, cards.first(), cards.last()]) {
+        const chart = await container.getByRole("img").evaluate((svg) => svg.getBoundingClientRect().top);
+        const textBottom = await container.locator("h2, p").evaluateAll((nodes) =>
+          Math.max(...nodes.map((node) => node.getBoundingClientRect().bottom)),
+        );
+        expect(chart).toBeGreaterThanOrEqual(textBottom);
+        expect(await container.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+    }
+    if (width >= 1024) {
+      expect(first.left).toBeGreaterThanOrEqual(panel.right);
+      expect(second.left).toBeGreaterThanOrEqual(panel.right);
+      expect(second.top).toBeGreaterThanOrEqual(first.bottom);
+      expect(Math.abs(first.top - panel.top)).toBeLessThanOrEqual(2);
+      expect(Math.abs(second.bottom - panel.bottom)).toBeLessThanOrEqual(2);
+    } else {
+      expect(first.top).toBeGreaterThanOrEqual(panel.bottom);
+      expect(second.top).toBeGreaterThanOrEqual(panel.bottom);
+      if (width === 768) expect(second.left).toBeGreaterThanOrEqual(first.right);
+      else expect(second.top).toBeGreaterThanOrEqual(first.bottom);
+    }
+  }
+});
+
+test("超過警戒值時深色框無橘邊，面板項目的卡片不重複顯示，並顯示當機與看更多", async ({ page }) => {
+  const data = warningFixture();
   data.errors = [
     {
       kind: "jetsam",
