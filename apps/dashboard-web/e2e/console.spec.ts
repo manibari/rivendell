@@ -18,7 +18,7 @@ function ticket(number: number, gate: number): Card {
 function fixture(): Board {
   return {
     project: "測試專案", read_at: at, live_version: "v3", main_version: "0.25.0",
-    opened_7d: 9, done_7d: 4, closed_7d: 6,
+    closed: [], opened_7d: 9, done_7d: 4, closed_7d: 6,
     sources: { issues: { ok: true }, cards: { ok: true } },
     cards: Array.from({ length: 18 }, (_, i) => ticket(i + 2, i + 2)),
   };
@@ -29,8 +29,12 @@ async function route(page: Page, data = fixture()) {
     const url = new URL(request.request().url());
     if (url.pathname.includes("/missing/")) return request.fulfill({ status: 404 });
     const number = Number(url.pathname.split("/").pop());
-    const card = data.cards.find(c => c.number === number);
+    const closed = data.closed?.find(c => c.number === number);
+    const card = closed ? { ...closed, gate: 19, open_minutes: 135 } : data.cards.find(c => c.number === number);
     const history = [{ at, gate: 3, who: "審票員", model: "模型乙", result: "pass", note: "五題都過" }];
+    if (closed) {
+      history.push({ ...history[0], gate: 15, note: "v1.0" }, { ...history[0], gate: 15, note: "v1.1" });
+    }
     await request.fulfill({ json: card ? { ...card, history, read_at: at } : data });
   });
 }
@@ -209,4 +213,78 @@ test("沒登入會導向登入頁", async ({ page, context }) => {
   await page.goto(base);
   await expect(page).toHaveURL(/\/login(?:\?|$)/);
   await expect(page.getByLabel("票數")).toHaveCount(0);
+});
+
+function finished(number: number, closed_at: string) {
+  const { id, title, url } = ticket(number, 19);
+  return { id, title, url, number, closed_at };
+}
+
+test.describe("結案的票", () => {
+  test.use({ timezoneId: "America/Los_Angeles", viewport: { width: 375, height: 850 } });
+
+  test("台北跨日與一天一百二十張", async ({ page }) => {
+    const board = fixture();
+    board.closed = Array.from({ length: 120 }, (_, i) =>
+      finished(220 - i, new Date(Date.parse("2026-12-24T16:00:00Z") + (119 - i) * 60000).toISOString()));
+    board.closed[0].title = "長".repeat(120);
+    board.closed.push(finished(100, "2026-12-24T15:59:00Z"));
+    await route(page, board);
+    await page.goto(base);
+    await expect(page.getByLabel("票數").locator("b").first()).toHaveText("18");
+    const preview = page.locator('[data-gate="19"]');
+    await expect(preview).toContainText("今天結案 120 張");
+    await expect(preview.locator('a[href*="/card/"]')).toHaveCount(2);
+    await expect(preview.locator("time")).toHaveText(["12/25 01:59 結案", "12/25 01:58 結案"]);
+    await preview.getByText("今天還有 118 張").click();
+    const column = page.locator("#g19");
+    await expect(column.locator("a").first()).toContainText("ABC-19");
+    const days = column.locator("section");
+    await expect(days.locator("h3")).toHaveText([/今天\s*120 張/, /12\/24\s*1 張/]);
+    await expect(days.first().locator("a")).toHaveCount(6);
+    await days.first().getByText("還有 114 張").click();
+    await expect(days.first().locator("a")).toHaveCount(120);
+    await expect(days.first().locator("time").last()).toHaveText("12/25 00:00 結案");
+    await expect(days.last().locator("time")).toHaveText("12/24 23:59 結案");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  });
+
+  test("追蹤和搜尋保留結案的票與紀錄", async ({ page }) => {
+    const board = fixture();
+    await route(page, board);
+    await page.goto(base + "/card/14");
+    await page.getByRole("button", { name: "追蹤這張" }).click();
+    board.cards = board.cards.filter(c => c.number !== 14);
+    board.closed = [finished(14, "2026-12-24T15:59:00Z")];
+    await page.goto(base);
+    await expect(page.getByLabel("你在追蹤")).toContainText("結案");
+    await expect(page.getByText("今天還沒有結案的票")).toBeVisible();
+    await expect(page.getByText("看這週結案的")).toBeVisible();
+    await page.getByRole("searchbox").fill("ABC-14");
+    await page.locator("header").getByRole("link", { name: /ABC-14.*結案/ }).click();
+    const article = page.locator("article");
+    await expect(article).toContainText("結案了");
+    await expect(article.locator("dl dt")).toHaveText(["從開票到結案", "版本"]);
+    await expect(article.locator("dl dd")).toHaveText(["2 小時", "v1.1"]);
+    await expect(article.getByRole("link", { name: "到 GitHub 看這張票" })).toHaveAttribute("href", board.closed[0].url);
+    await expect(article).toContainText("12/24 23:59");
+    await expect(article).toContainText("五題都過");
+    await expect(article.locator("ol").first().locator("li")).toHaveCount(19);
+    await expect(article).not.toContainText(/還在等|在這一關|等待檢查/);
+  });
+
+  test("結案讀取失敗只影響第十九關", async ({ page }) => {
+    const board = fixture();
+    board.cards.pop();
+    board.closed = null;
+    board.sources.closed = { ok: false };
+    await route(page, board);
+    await page.goto(base);
+    const preview = page.locator('[data-gate="19"]');
+    await expect(preview).toContainText("讀不到結案的票");
+    await expect(preview).not.toContainText("0");
+    await expect(page.locator('[data-gate="7"]')).toContainText("ABC-7");
+    await preview.getByRole("link").click();
+    await expect(page.locator("#g19")).toContainText("讀不到結案的票");
+  });
 });

@@ -833,3 +833,25 @@ Use `work_ids` to link tickets, `sources` to name requirement evidence, and `dep
   }
 }
 ```
+
+```json
+{
+  "id": "riv-088-1227",
+  "title": "結案的票照日期排，看得到今天結了哪些、各花多久",
+  "version": "0.27.0",
+  "delivered_on": "2026-12-27",
+  "verified_on": null,
+  "work_ids": [
+    "RIV-088"
+  ],
+  "sources": [
+    "https://github.com/manibari/rivendell/issues/123"
+  ],
+  "deployments": [],
+  "release": {
+    "previous_version": "0.26.0",
+    "kind": "minor",
+    "requirement_source": "https://github.com/manibari/rivendell/issues/123"
+  }
+}
+```

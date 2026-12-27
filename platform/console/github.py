@@ -150,37 +150,41 @@ def load_issues(repo: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     for item in items:
         if "pull_request" in item or str(item.get("state") or "open").lower() != "open":
             continue
-        title_raw = item.get("title")
-        title_text = title_raw.strip() if isinstance(title_raw, str) else ""
-        masked_title = str(mask(title_text))
-        # An issue with no ticket ID stays in the list as "#12". A dropped issue would look like no work.
-        matched = TICKET_TITLE_RE.fullmatch(masked_title)
-        raw_labels = sorted({
-            lbl["name"].strip() if isinstance(lbl, dict) else lbl.strip()
-            for lbl in (item["labels"] if isinstance(item.get("labels"), list) else [])
-            if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
-            or (isinstance(lbl, str) and lbl.strip())
-        })
-        labels = sorted({str(mask(label)) for label in raw_labels})
-        sub_total, sub_done = _extract_sub_issues(item)
-        raw_slug = (matched.group(2) or matched.group(3) or "") if matched else ""
-        raw_title = matched.group(4).strip() if matched else masked_title
-        raw_url = str(item.get("html_url") or item.get("url") or "")
-        tickets.append({
-            "id": str(mask(matched.group(1).upper())) if matched else f"#{item.get('number')}",
-            "slug": str(mask(raw_slug)),
-            "number": item.get("number"),
-            "title": str(mask(raw_title)),
-            "zh": str(mask(extract_zh(item.get("body")))),
-            "module": str(mask(extract_module(labels, item.get("body")))),
-            "labels": labels,
-            "label_keys": [label_key(label) for label in raw_labels],
-            "url": str(mask(raw_url)),
-            "sub_issues_total": sub_total,
-            "sub_issues_done": sub_done,
-            "is_daily_focus": masked_title == DAILY_FOCUS_TITLE,
-        })
+        tickets.append(issue_fields(item))
     return tickets, status
+
+
+def issue_fields(item):
+    title_raw = item.get("title")
+    title_text = title_raw.strip() if isinstance(title_raw, str) else ""
+    masked_title = str(mask(title_text))
+    # An issue with no ticket ID stays in the list as "#12". A dropped issue would look like no work.
+    matched = TICKET_TITLE_RE.fullmatch(masked_title)
+    raw_labels = sorted({
+        lbl["name"].strip() if isinstance(lbl, dict) else lbl.strip()
+        for lbl in (item["labels"] if isinstance(item.get("labels"), list) else [])
+        if (isinstance(lbl, dict) and isinstance(lbl.get("name"), str) and lbl["name"].strip())
+        or (isinstance(lbl, str) and lbl.strip())
+    })
+    labels = sorted({str(mask(label)) for label in raw_labels})
+    sub_total, sub_done = _extract_sub_issues(item)
+    raw_slug = (matched.group(2) or matched.group(3) or "") if matched else ""
+    raw_title = matched.group(4).strip() if matched else masked_title
+    raw_url = str(item.get("html_url") or item.get("url") or "")
+    return {
+        "id": str(mask(matched.group(1).upper())) if matched else f"#{item.get('number')}",
+        "slug": str(mask(raw_slug)),
+        "number": item.get("number"),
+        "title": str(mask(raw_title)),
+        "zh": str(mask(extract_zh(item.get("body")))),
+        "module": str(mask(extract_module(labels, item.get("body")))),
+        "labels": labels,
+        "label_keys": [label_key(label) for label in raw_labels],
+        "url": str(mask(raw_url)),
+        "sub_issues_total": sub_total,
+        "sub_issues_done": sub_done,
+        "is_daily_focus": masked_title == DAILY_FOCUS_TITLE,
+    }
 
 
 def _is_release_not_found(stdout: str, stderr: str) -> bool:

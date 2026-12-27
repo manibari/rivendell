@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
-import { Board, Card, Detail, versions, localTime, parts, priority, warnings } from "@/lib/console";
+import { Board, Card, Closed, Detail, versions, localTime, parts, priority, warnings } from "@/lib/console";
 import { Overview, PartView } from "./Flow";
 import { CardView } from "./CardView";
 import { CardList } from "./Tickets";
@@ -30,13 +30,13 @@ function useProject(project: string, number?: string) {
         if (!board.sources.issues?.ok || board.sources.court?.ok === false) {
           throw new Error(warnings(board).join("、") || "讀不到 GitHub 的票");
         }
-        const detail = number && board.cards.some(c => String(c.number) === number)
+        const detail = number && [...board.cards, ...board.closed ?? []].some(c => String(c.number) === number)
           ? await apiFetch<Detail>(path + "/" + number, init) : undefined;
         if (detail && detail.read_at !== board.read_at) throw new Error("票的清單有變動");
         if (!controller.signal.aborted) {
           setView(old => {
             const failed = Object.keys(board.sources).some(key =>
-              !board.sources[key].ok && old.board?.sources[key]?.ok);
+              key !== "closed" && !board.sources[key].ok && old.board?.sources[key]?.ok);
             return failed ? { ...old, message: warnings(board).join("、") } : { board, detail };
           });
         }
@@ -66,11 +66,11 @@ function useProject(project: string, number?: string) {
   return view;
 }
 
-function Search({ cards, base }: { cards: Card[]; base: string }) {
+function Search({ cards, base }: { cards: (Card | Closed)[]; base: string }) {
   const [query, setQuery] = useState("");
   const words = query.trim().toLowerCase().split(/\s+/);
   const matches = query.trim() ? cards.filter(card => {
-    const text = `${card.id} #${card.number} ${card.zh} ${card.title}`.toLowerCase();
+    const text = `${card.id} #${card.number} ${"zh" in card ? card.zh : ""} ${card.title}`.toLowerCase();
     return words.every(word => text.includes(word));
   }) : [];
   return <div className="relative w-full sm:ml-auto sm:w-[300px]">
@@ -99,7 +99,7 @@ function ProjectPage({ project, part, number }: Params) {
           {version}
         </span>)}
         <span className="text-xs text-muted">{localTime(board.read_at)} 讀取</span>
-        <Search cards={cards} base={base} />
+        <Search cards={[...cards, ...board.closed ?? []]} base={base} />
       </div>
       <nav aria-label="專案流程" className="flex flex-wrap gap-1">
         {nav.map(p => {
@@ -114,8 +114,8 @@ function ProjectPage({ project, part, number }: Params) {
       {message && <p role="alert">{message}，更新失敗，顯示上次讀取的資料</p>}
       {warnings(board).map(text => <p key={text}>{text}</p>)}
     </header>
-    {number ? detail ? <CardView card={detail} base={base} /> : <p>找不到這張票</p>
-      : part ? current ? <PartView part={current} cards={cards} base={base} /> : <p>找不到這個部分</p>
+    {number ? detail ? <CardView card={detail} base={base} /> : <p>{board.closed === null ? "讀不到結案的票" : "找不到這張票"}</p>
+      : part ? current ? <PartView board={board} part={current} cards={cards} base={base} /> : <p>找不到這個部分</p>
       : <Overview board={board} cards={cards} base={base} />}
   </div>;
 }
