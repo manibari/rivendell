@@ -453,6 +453,14 @@ nav.fs button{flex:none;display:flex;gap:6px;align-items:center;min-height:44px;
 .cw9{display:flex;flex-wrap:wrap;gap:2px 12px;margin:0 0 8px;font-size:14px}
 
 .ol9 li>span time{margin-left:8px;font-variant-numeric:tabular-nums}.ol9 li>span{white-space:nowrap}
+
+.dy9{display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin:10px 0 2px;padding-bottom:4px;border-bottom:1px solid var(--line)}.dy9 span{font-weight:400;color:var(--mut)}
+
+/* usage: accounts, projects, tickets */
+.us #ua{display:grid;gap:14px}.uq{display:grid;gap:5px;font-size:14px;color:#d5e1da}.uq>span{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.uq b{color:#fff;font-weight:600}.uq i{display:block;height:12px;border-radius:6px;background:rgb(255 255 255/.14);overflow:hidden}.uq i::before{content:"";display:block;height:100%;width:var(--v);background:var(--g3);border-radius:6px}.uq.w i::before{background:var(--w)}.uq.w b{color:#ffc65c}
+#up .hb{grid-template-columns:112px minmax(0,1fr) 74px}#up .hb i{flex:0 0 calc(var(--n)/980*100% - 2px)}
+.ut{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}.ut .tk9 strong+span b{font-size:22px}
+@media(max-width:767px){nav:not(.fs) [data-go=progress]{display:none}}@media(min-width:768px){#mgo{display:none}}
 </style></head><body>
 <nav aria-label="主選單"></nav>
 <main>
@@ -472,12 +480,18 @@ nav.fs button{flex:none;display:flex;gap:6px;align-items:center;min-height:44px;
  <button class="card dec sp dl"><span class="th w num" style="font-size:24px">3 秒</span><span><b>ChimesERP 簽核頁變慢</b><span class="mut s">平常 0.4 秒，從 12:10 開始</span></span><svg class="area slow" viewBox="0 0 300 60" preserveAspectRatio="none" role="img" aria-label="簽核頁反應時間，從 0.4 秒升到 3 秒"><path d="M0,54L40,53L80,54L120,52L160,54L200,53L230,50L250,30L275,12L300,8V60H0Z" fill="#f59e0b" opacity=".16"/><polyline points="0,54 40,53 80,54 120,52 160,54 200,53 230,50 250,30 275,12 300,8" fill="none" stroke="#f59e0b" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg></button>
  <section class="card sp"><div class="ch"><h2>各專案正式站</h2><div class="leg"><span style="--c:var(--w)">正在變慢</span><span style="--c:#f6e3bd">曾經變慢</span><span style="--c:var(--g3)">正常</span></div></div><div id="sites"></div></section>
 </div>
+<div data-v="usage" hidden>
+ <div class="top"><h1>1 個帳號快用完</h1><p class="mut s">示意資料 · 這週，12/21 到 12/27</p></div>
+ <section class="fo us"><div><p class="k">先處理這件</p><h2>Codex 帳號 B 只剩 8%</h2><p>照現在的速度，今晚 22:00 用完，週二 09:00 才重置</p><p>建議改用 Codex 帳號 A，還有 59%</p></div><div id="ua"></div></section>
+ <section class="card sp"><div class="ch"><h2>各專案這週用了多少 token</h2><div class="leg"><span style="--c:var(--g)">Claude</span><span style="--c:var(--g2)">Codex</span><span style="--c:var(--g3)">Gemini</span></div></div><div id="up"></div><p class="s mut" style="margin-top:10px">Claude 和 Codex 是訂閱制，只看額度。Gemini 沒有上限，這週照價目表約 US$310</p></section>
+ <section class="card sp"><div class="ch"><h2>最花 token 的票</h2><span class="mut s">寫程式、審查、驗收都算</span></div><div class="ut" id="ut"></div></section>
+</div>
 </main>
-<dialog id="mo" aria-label="更多"><div class="sh" style="gap:4px"><button class="pr">Token 用量</button><button class="pr">排程</button><button class="pr">部署與 port</button><button class="pr">技能庫</button><button class="pr">工作流程</button></div></dialog>
+<dialog id="mo" aria-label="更多"><div class="sh" style="gap:4px"><button class="pr" id="mgo">進度</button><button class="pr">排程</button><button class="pr">部署與 port</button><button class="pr">技能庫</button><button class="pr">工作流程</button></div></dialog>
 <div id="tip" role="status"></div>
 <script>{
 const $=i=>document.getElementById(i),A=s=>[...document.querySelectorAll(s)],esc=t=>t.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'),svg=p=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
-const N=[['home','專案','<path d="M4 5h16v11H9l-5 4z"/>',2],['skills','技能','<path d="M12 3l2.600 5.600 6 .8-4.400 4.200 1.100 6L12 16.700 6.700 19.600l1.100-6L3.400 9.400l6-.8z"/>'],['progress','進度','<path d="M4 20V10M12 20V4M20 20v-7"/>'],['health','健康','<path d="M3 12h4l3-8 4 16 3-8h4"/>',2],['more','更多','<path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/>']];
+const N=[['home','專案','<path d="M4 5h16v11H9l-5 4z"/>',2],['skills','技能','<path d="M12 3l2.600 5.600 6 .8-4.400 4.200 1.100 6L12 16.700 6.700 19.600l1.100-6L3.400 9.400l6-.8z"/>'],['progress','進度','<path d="M4 20V10M12 20V4M20 20v-7"/>'],['health','健康','<path d="M3 12h4l3-8 4 16 3-8h4"/>',2],['usage','用量','<path d="M4 15a8 8 0 0 1 16 0M12 15l4-5M4 19h16"/>',1],['more','更多','<path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/>']];
 document.querySelector('nav').innerHTML=`<span class="logo"><svg width="30" height="30" viewBox="0 0 56 56" aria-label="rivendell"><path d="M18 12C12 18 10 28 14 38 20 34 26 28 26 18 26 16 24 13 18 12Z" fill="currentColor"/><path d="M38 12C44 18 46 28 42 38 36 34 30 28 30 18 30 16 32 13 38 12Z" fill="currentColor" opacity=".55"/></svg></span>`+N.map(n=>`<button data-go="${n[0]}">${svg(n[2])}${n[1]}${n[3]?`<em aria-label="${n[3]} 件">${n[3]}</em>`:''}</button>`).join('');
 const P=[['ChimesERP',14,5,4,2,2],['PTI-ARES',3,2,1,1,1],['Yellow-Chick',1,1,0,0,1],['rivendell',5,1,0,0,1],['專案 E',2,0,0,0,0],['專案 F',1,0,0,0,0],['專案 G',0,0,0,0,0],['專案 H',0,0,0,0,0],['專案 I',0,0,0,0,0],['專案 J',0,0,0,0,0],['專案 K',0,0,0,0,0],['專案 L',0,0,0,0,0],['專案 M',0,0,0,0,0],['專案 N',0,0,0,0,0]];
 const X='gpt-6.3-astra',G4='gemini-4-neon',O='claude-opus-5-6';
@@ -803,7 +817,13 @@ const sync19=()=>{const e=eng();for(const id in extra[cur]||{})if(!e.c.some(c=>c
 const SW9={h:'暫緩',r:'處理中',q:'排隊',o:'等你',x:'卡住'};
 const card19=c=>`<button class="tk9 s-${c.s}" data-t9="${c.id}"><span class="tk9a"><b>${c.id}</b><em>${SW9[c.s]}${c.rd>1?`，第 ${c.rd} 輪`:''}</em></span>${c.g===5?thumb(c):''}<strong>${esc(c.t)}</strong><span class="tk9w">${c.s==='r'?`<b>${who(c)[0]}</b>`:''}${now19(c)}</span><span class="ti9">這關 ${dur(tt9(c).here)}</span></button>`;
 /* one gate on the overview: how many, who works, on which card, at which step */
-function cell(e,g){const l=srt(cards(e,g)),n=cnt19(e,g),w=l.some(c=>c.s==='o'||c.s==='x'&&!c.real),a=l.some(c=>c.s==='r'),rest=n-Math.min(l.length,2);
+/* closed cards: the newest first, one group for each day */
+const end9=c=>{const h=hist(c);return h[h.length-1]||['']},day9=c=>c.real?end9(c)[0].slice(0,5):'今天',now5=()=>{const d=new Date;return String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')};
+const fin9=e=>e.fin?.[0]?.real?[...e.fin].sort((a,b)=>(end9(b)[6]||0)-(end9(a)[6]||0)):e.fin||[],tod9=e=>fin9(e).filter(c=>!c.real||day9(c)===now5());
+const cfin=c=>`<button class="tk9 s-q" data-t9="${c.id}"><span class="tk9a"><b>${c.id}</b><em>結案</em></span><strong>${esc(c.t)}</strong><span class="ti9">${end9(c)[0]} 結案</span></button>`;
+const cell19=e=>{const l=tod9(e);return `<div class="gc ${l.length?'gq':'ge'}"><button class="gh9" data-g9="19"><i>19</i><b>${G[19][0]}</b></button><p class="gt9">今天結案 <b>${l.length}</b> 張</p>${l.slice(0,2).map(cfin).join('')}${fin9(e).length>Math.min(l.length,2)?`<button class="mr9" data-g9="19"><b>${l.length>2?`今天還有 ${l.length-2} 張`:'看這週結案的'}</b><span>照日期排，點開看</span></button>`:''}</div>`};
+const list19=e=>{const m={},t=now5();for(const c of fin9(e))(m[day9(c)]||=[]).push(c);if(!m[t]&&!m['今天'])m[t]=[];return Object.entries(m).sort((a,b)=>a[0]===t?-1:b[0]===t?1:(end9(b[1][0]||{})[6]||0)-(end9(a[1][0]||{})[6]||0)).map(([d,l])=>`<h3 class="dy9">${d===t||d==='今天'?'今天':d}<span>${l.length} 張</span></h3>${cap(l,6,'d9'+d,cfin)||'<p class="mut s">今天還沒有結案的票</p>'}`).join('')};
+function cell(e,g){if(g===19&&!cards(e,19).length)return cell19(e);const l=srt(cards(e,g)),n=cnt19(e,g),w=l.some(c=>c.s==='o'||c.s==='x'&&!c.real),a=l.some(c=>c.s==='r'),rest=n-Math.min(l.length,2);
  return `<div class="gc ${w?'gw':a?'ga':n?'gq':'ge'}"><button class="gh9" data-g9="${g}"><i>${g}</i><b>${G[g][0]}</b><strong>${n}</strong></button>${l.slice(0,2).map(card19).join('')||`<p class="gt9 mut">${g===19?`今天結案 ${e.done} 張`:'現在沒有票'}</p>`}${rest>0?`<button class="mr9" data-g9="${g}"><b>還有 ${rest} 張</b><span>${rest>stk19(e,g)&&!stk19(e,g)?'點開看':'在排隊，點開看'}</span></button>`:''}</div>`}
 function pAll9(){const e=eng(),w=mine19(e),f=w[0];return `<div class="m3"><div class="nk3"><span>還沒做完</span><b>${tot19(e)}</b><span class="s mut">今天結案 ${e.done} 張</span></div><${f?`button data-t9="${f.id}"`:'div'} class="nk3 ${f?'mtw':''}"><span>等你處理</span><b>${w.length}</b><span class="s ${f?'wt':'mut'}">${f?esc(f.t):'不用做什麼'}</span></${f?'button':'div'}><div class="nk3"><span>這週做完</span><b>${e.wk}</b><span class="s mut">${e.vs?`main ${e.vs}`:`線上 v1.${e.ver}`}</span></div></div>
  ${fols().size?`<section class="fw9"><h2>你在追蹤</h2><div>${[...fols()].map(find9).filter(Boolean).map(fcard).join('')}</div></section>`:''}
@@ -813,12 +833,12 @@ function pAll9(){const e=eng(),w=mine19(e),f=w[0];return `<div class="m3"><div c
 /* one part: each gate is one column with its cards and its rule */
 function pSec9(){const i=+pg[1]-1,[n,u,a,b]=SEC[i],e=eng(),gs=Array.from({length:b-a+1},(_,k)=>a+k);
  return `${i===2&&e.br.length&&!RL()?`<div class="tb9">${e.br.map((x,k)=>{const l=e.c.filter(c=>c.b===x),d=l.filter(c=>c.g===11).length;return `<div class="bx"><b>第${CN[k]}組</b><code>${x}</code><span class="wpg">${l.map(c=>`<i class="${c.g===11?'p3':c.s==='x'?'pw':c.g>7?'p2':c.s==='r'?'p1':'p0'}"></i>`).join('')}</span><span class="s">${l.length?`${d}/${l.length} 張過了，全過才一起合併`:'等下一批票'}</span></div>`}).join('')}</div>`:''}
- <div class="cs9" style="--n:${b-a+1}">${gs.map(g=>{const l=srt(cards(e,g)),s=stk19(e,g);return `<section class="cg9 ${g===foc9?'on':''}" id="g${g}"><h2><i>${g}</i>${G[g][0]}<strong>${cnt19(e,g)}</strong></h2>${cw9(l)}<dl><dt>誰做</dt><dd>${G[g][1]}</dd><dt>過關</dt><dd>${G[g][2]}</dd><dt class="wt">不過</dt><dd>${G[g][3]}</dd></dl>${NOPROG.includes(g)?'<p class="np9">程式還沒做</p>':''}<div class="cl9">${cap(l,6,'g9'+g,card19)||(s?'':'<p class="mut s">現在沒有票</p>')}${s?`<p class="st9"><b>${s}</b> 張舊票在排隊${g===10?'。程式已經合併過，等補驗收':'，審票員做完一張拿一張'}</p>`:''}</div></section>`}).join('')}</div>
+ <div class="cs9" style="--n:${b-a+1}">${gs.map(g=>{const l=srt(cards(e,g)),s=stk19(e,g);return `<section class="cg9 ${g===foc9?'on':''}" id="g${g}"><h2><i>${g}</i>${G[g][0]}${g===19&&!cnt19(e,g)?'':`<strong>${cnt19(e,g)}</strong>`}</h2>${cw9(l)}<dl><dt>誰做</dt><dd>${G[g][1]}</dd><dt>過關</dt><dd>${G[g][2]}</dd><dt class="wt">不過</dt><dd>${G[g][3]}</dd></dl>${NOPROG.includes(g)?'<p class="np9">程式還沒做</p>':''}<div class="cl9">${cap(l,6,'g9'+g,card19)||(s||g===19?'':'<p class="mut s">現在沒有票</p>')}${g===19?list19(e):''}${s?`<p class="st9"><b>${s}</b> 張舊票在排隊${g===10?'。程式已經合併過，等補驗收':'，審票員做完一張拿一張'}</p>`:''}</div></section>`}).join('')}</div>
  ${RL()?'':i===0?`${dz9()}${cc('cc9',`session ${dname()}`,H[cur]||[],'說 bug、需求，或只是討論。我弄懂了才開票')}`:`<section class="bx lg9"><h2>剛剛發生</h2>${e.log.filter(x=>x[2]>=a&&x[2]<=b).slice(0,6).map(lg9).join('')||'<p class="mut s">還沒有</p>'}</section>`}`}
 const cw9=l=>{const n=s=>l.filter(c=>c.s===s).length;return l.length?`<p class="cw9">${[['r','在做'],['q','在等'],['x','卡住'],['o','等你'],['h','暫緩']].filter(([s])=>n(s)||s==='r').map(([s,t])=>`<span>${t} <b>${n(s)}</b></span>`).join('')}</p>`:''};
 const lg9=([id,t,a,b,w])=>`<p><b>${id}</b> ${esc(t)}<span>${G[a][0]} ${b>19?'':b<a&&a!==14?'退回':'→'} ${b>19?'':G[b][0]}${w?`，${w}`:''}</span></p>`;
 /* one card: the 19 gates, what happens now, what is next */
-function pT9(){const e=eng(),c=find9(t9);if(!c)return `<section class="bx"><h2>找不到 ${esc(t9||'')}</h2><button class="to" data-pg="all">回總覽</button></section>`;if(c.end)return `<div class="hd9"><button class="pill" data-pg="all">‹ 總覽</button><h2>${c.id}　${esc(c.t)}</h2>${fb9(c)}<button class="pill" data-gh>GitHub</button></div><section class="bx"><p class="big9">結案了</p><p>上線版本 ${c.v||''}</p></section>${box9(c)}${hv9(c)}${tk9(c)}`;const w=who(c),k=[c.id,c.g].join(),n=c.g===4?6:c.g+1;
+function pT9(){const e=eng(),c=find9(t9);if(!c)return `<section class="bx"><h2>找不到 ${esc(t9||'')}</h2><button class="to" data-pg="all">回總覽</button></section>`;if(c.end)return `<div class="hd9"><button class="pill" data-pg="all">‹ 總覽</button><h2>${c.id}　${esc(c.t)}</h2>${fb9(c)}<button class="pill" data-gh>GitHub</button></div><section class="bx"><p class="big9">結案了</p><p>${end9(c)[0]} 結案${(v=>v?`，版本 ${v}`:'')(c.v||hist(c).filter(z=>z[1]===15).pop()?.[5])}</p></section>${box9(c)}${hv9(c)}${tk9(c)}`;const w=who(c),k=[c.id,c.g].join(),n=c.g===4?6:c.g+1;
  return `<div class="hd9"><button class="pill" data-pg="s${sec(c.g)+1}">‹ ${SEC[sec(c.g)][0]}</button><h2>${c.id}　${esc(c.t)}</h2>${fb9(c)}<button class="pill" data-gh>GitHub</button></div>${box9(c)}${c.g===5&&c.s==='o'?sk9(c):''}<div class="tg9"><section class="bx"><h2>第 ${c.g} 關　${G[c.g][0]}</h2><p class="big9 s-${c.s}">${SW9[c.s]}</p><dl class="dl9"><dt>誰</dt><dd>${w[0]}${w[1]?`<span class="s mut">${w[1]}，session ${w[2]}</span>`:''}</dd><dt>現在</dt><dd>${now19(c)}</dd><dt>過關</dt><dd>${G[c.g][2]}，再到 ${G[n]?.[0]||'完成'}</dd><dt>不過</dt><dd>${G[c.g][3]}</dd>${c.b?`<dt>branch</dt><dd><code>${c.b}</code></dd>`:''}${c.v?`<dt>版本</dt><dd>${c.v}</dd>`:''}</dl>
  ${c.real?`<div class="opt"><button class="go" data-gh>到 GitHub 看這張票</button></div>`:c.s==='r'?`<ul class="q5">${G[c.g][4].map((q,i)=>`<li class="${i<c.k?'y':i===c.k?'nw':''}">${q}</li>`).join('')}</ul>`:''}${c.real||c.s==='o'?'':c.s==='x'?`<div class="opt"><button class="go" data-re9="${c.id}">開新 session 重做</button></div>`:''}
  ${w[1]&&!c.real&&c.g>2?`<button class="to" data-say9>跟${w[0]}說</button>`:''}</section>
@@ -859,7 +879,7 @@ addEventListener('click',ev=>{const b=ev.target.closest?.('.fx button');if(!b)re
 addEventListener('input',e=>{if(e.target.id==='fi9')$('fr9').innerHTML=res9(e.target.value)});
 addEventListener('keydown',e=>{if(e.target.id!=='fi9')return;if(e.key==='Escape'){e.target.value='';$('fr9').innerHTML=''}if(e.key==='Enter'){e.preventDefault();$('fr9').querySelector('button')?.click()}});
 addEventListener('click',e=>{if(!e.target.closest?.('[data-gh]')||pg!=='t9')return;const c=find9(t9);if(c?.url)open(c.url,'_blank','noopener')},true);
-if(RL()){document.body.classList.add('real');P.splice(0,P.length,...Object.keys(RL().p).map(n=>[n,0,0,0,0,0]));let ms=RL().ms;setInterval(()=>{const x=document.createElement('script');x.src='real.js?'+Date.now();x.onload=()=>{x.remove();if(RL().ms===ms)return;ms=RL().ms;for(const k in E)delete E[k];if($('pg').closest('[hidden]'))home();else{sync19();put($('pg'),body9());put($('fs'),tabs9());$('src').textContent=`真實資料，${RL().at} 從 GitHub 讀的。這版只能看，不會改到任何票`}};x.onerror=()=>x.remove();document.head.append(x)},15000)}
+if(RL()){document.body.classList.add('real');P.splice(0,P.length,...Object.keys(RL().p).map(n=>[n,0,0,0,0,0]));const old9=()=>{const m=Math.round((Date.now()-RL().ms)/6e4);if(m>12)$('src').innerHTML=`<b class="wt">資料停在 ${m>90?Math.round(m/60)+' 小時':m+' 分鐘'}前，沒有在更新</b>`};setInterval(old9,2e4);setTimeout(old9,300);let ms=RL().ms;setInterval(()=>{const x=document.createElement('script');x.src='real.js?'+Date.now();x.onload=()=>{x.remove();if(RL().ms===ms)return;ms=RL().ms;for(const k in E)delete E[k];if($('pg').closest('[hidden]'))home();else{sync19();put($('pg'),body9());put($('fs'),tabs9());$('src').textContent=`真實資料，${RL().at} 從 GitHub 讀的。這版只能看，不會改到任何票`}};x.onerror=()=>x.remove();document.head.append(x)},15000)}
 setTimeout(live9,900);
 
 /* skills: each one is a card at its gate; [id, name, real calls in 30 days for each project] */
@@ -890,9 +910,15 @@ $('dk').innerHTML=area(M[0],'#f59e0b','#fff')+'<p class="s">虛線是警戒 90%<
 $('mach').innerHTML=M.slice(1).map(m=>`<section class="card"><div class="ch" style="margin:0"><h2>${m[0]}</h2><span class="mut">${m[1]}，正常</span></div>${area(m,'#8aa399','#c5cdc8')}</section>`).join('');
 $('sites').innerHTML=[['ChimesERP',i=>i>44?'w':i===19?'p':''],['PTI-ARES',i=>''],['Yellow-Chick',i=>i===8?'p':''],['專案 E',i=>'u']].map(([n,f],k)=>`<div class="st"><span>${n} <span class="s ${k?'mut':'wt'}">${['變慢','正常','正常','未接監控'][k]}</span></span><div class="strip">${Array.from({length:48},(_,i)=>`<i class="${f(i)}" data-tip="${String(i/2|0).padStart(2,'0')}:${i%2?'30':'00'} ${'wp'.includes(f(i)||'-')?'變慢':f(i)==='u'?'沒有資料':'正常'}"></i>`).join('')}</div></div>`).join('');
 
-const V=['home','skills','work','progress','health'],START='home';
+$('ua').innerHTML=[['Codex 帳號 B',92,'週二 09:00 重置',1],['Claude 帳號 1',62,'週三 14:00 重置'],['Codex 帳號 A',41,'週四 20:00 重置']].map(([n,v,t,w])=>`<div class="uq ${w?'w':''}"><span><b>${n}</b><span>剩 <b>${100-v}%</b>，${t}</span></span><i style="--v:${v}%" role="img" aria-label="${n} 用了 ${v}%"></i></div>`).join('');
+const yi=n=>n>=100?(n/100).toFixed(1)+' 億':n+'00 萬';
+$('up').innerHTML=[['ChimesERP',410,320,210],['PTI-ARES',90,140,60],['rivendell',150,70,20],['Yellow-Chick',40,60,0]].map(([n,...v])=>`<div class="hb"><span>${n}</span><div>${v.map((x,i)=>x?`<i style="--n:${x};--c:var(--g${['','2','3'][i]})" data-tip="${n}：${['Claude','Codex','Gemini'][i]} ${yi(x)}"></i>`:'').join('')}</div><b>${yi(v.reduce((a,b)=>a+b))}</b></div>`).join('');
+$('ut').innerHTML=[['ERP-3911','費用可以附發票','3,600 萬','第 3 輪，退回重做兩次'],['ERP-3930','報價單縮成一張 A4','2,100 萬','第 7 關 寫程式'],['PTI-812','工程圖自動對正','1,800 萬','第 10 關 逐條驗收'],['RIV-064','主控台資料','1,200 萬','第 9 關 互審']].map(([i,t,n,w])=>`<div class="tk9 s-q"><span class="tk9a"><b>${i}</b></span><strong>${t}</strong><span><b>${n}</b></span><span class="tk9w">${w}</span></div>`).join('');
+
+const V=['home','skills','work','progress','health','usage'],START='home';
 function route(){const h=location.hash.slice(1),v=V.includes(h)?h:START;A('[data-v]').forEach(e=>e.hidden=e.dataset.v!==v);A('nav [data-go]').forEach(b=>b.toggleAttribute('aria-current',b.dataset.go===(v==='work'?'home':v)));scrollTo(0,0);if(v==='home')home()}
 A('nav [data-go]').forEach(b=>b.onclick=()=>{if(V.includes(b.dataset.go))location.hash=b.dataset.go;else $('mo').showModal()});
+$('mgo').onclick=()=>{$('mo').close();location.hash='progress'};
 addEventListener('hashchange',route);draw();route();
 const tip=$('tip');addEventListener('pointermove',e=>{const t=e.target.closest?.('[data-tip]');tip.style.opacity=t?1:0;if(t){tip.textContent=t.dataset.tip;tip.style.left=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=Math.max(8,e.clientY-40)+'px'}});
 }</script></body></html>
