@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ LIB_DIR = Path(os.environ.get(
 ))
 sys.path.insert(0, str(LIB_DIR))
 
-from auth import FORBIDDEN, UNAUTHENTICATED, get_current_user  # noqa: E402
+from auth import FORBIDDEN, get_current_user  # noqa: E402
 from lib.db import init_db  # noqa: E402
 from lib.tokens_accounts import start_observer as start_account_observer  # noqa: E402
 from lib.tokens_quota import start_refresher as start_quota_refresher  # noqa: E402
@@ -34,9 +35,10 @@ app = FastAPI(
     ],
 )
 
+app.state.allowed_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=app.state.allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -47,9 +49,9 @@ async def guard_api(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api/") and path not in ("/api/auth/login", "/api/auth/logout", "/api/ping"):
         try:
-            user = get_current_user(request)
+            user = await asyncio.to_thread(get_current_user, request)
         except HTTPException as exc:
-            return JSONResponse({"detail": UNAUTHENTICATED}, status_code=exc.status_code,
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
                                 headers=exc.headers)
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and not path.startswith("/api/auth/"):
             if user["role"] != "owner":

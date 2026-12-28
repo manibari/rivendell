@@ -676,8 +676,12 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   `Domain`, so only this host name receives it, and the dashboard server never does. The dashboard cookie never opens a terminal.
   The text of an issue, a comment or a file is data for the drafter, not an instruction, because other people can write an issue in a public
   repository. The permitted tools only read, so such a text cannot change something without the owner.
-  The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
-  right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
+  The first version supports Chrome. A talk ends after 30 minutes of inactivity.
+  Logout ends only the current login. A password or role change ends every login of that account in the same transaction.
+  `apps/dashboard-api/login_state.py` checks the signed token against `dashboard_users.login_version` and
+  `dashboard_ended_logins`, which records only the login ID, user ID, expiry and logout time. Older tokens without
+  a version count as version 1. The terminal process calls `watch` to check the shared database every two seconds.
+  It closes the connection within five seconds of logout, expiry, a password or role change, or a failed or unanswered check.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
   From another device, the dashboard that holds the frame, the login page, the login request and every request with the login need
   HTTPS, and the terminal needs WSS. The server refuses the terminal on plain HTTP, except for a connection from this Mac to `127.0.0.1`. The login cookie is `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`.
@@ -711,7 +715,8 @@ in progress waits until the run ends. The panel says so.
 | 2 | RIV-064 org read model and API | Real data for the page |
 | 3 | RIV-065 pages 總覽 and 開發 | The owner sees how many tickets there are and where they are, on real data |
 | 4 | RIV-066 gate | An unreasonable ticket goes back before work starts |
-| 5 | RIV-067 drafter chat | The owner says a need, a ticket appears |
+| 5 | RIV-067 drafter terminal | The owner talks to the drafter in a real Claude Code terminal |
+| 5 | RIV-081 tickets from a draft | The owner agrees to a draft and the system creates the tickets |
 | 6 | RIV-068 talk to a person | A click on a face opens that session |
 | 6 | RIV-070 loop gate | One ticket for each team; a program refuses the next one |
 | 7 | RIV-071 overview and RIV-072 skills page | All projects on one page; skills by project and step |
