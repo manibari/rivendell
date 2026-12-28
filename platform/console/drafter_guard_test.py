@@ -159,6 +159,36 @@ class GuardTest(unittest.TestCase):
                 if expected == "ask":
                     self.assertRegex(output["permissionDecisionReason"], "[一-龥]")
 
+    def test_workspace(self):
+        source = self.root / "src/main.py"
+        event = json.loads(self.event(command="git log"))
+        with patch.dict(os.environ, DRAFTER_FOLDER=str(source)), \
+                patch.object(guard, "checked", wraps=guard.checked) as checked:
+            self.assertFalse(guard.allowed(dict(event, cwd=str(source))))
+            checked.assert_not_called()
+        with patch.dict(os.environ, DRAFTER_REPO="invalid"):
+            self.assertFalse(guard.allowed(event))
+        for cwd in (".", str(self.root / "src")):
+            with self.subTest(cwd=cwd):
+                self.assertFalse(guard.allowed(dict(event, cwd=cwd)))
+        read = json.loads(self.event("Read", file_path=str(source)))
+        self.assertFalse(guard.allowed(dict(read, cwd=str(source))))
+        self.assertFalse(guard.allowed(dict(read, tool_input=[])))
+        self.assertFalse(guard.allowed(json.loads(self.event("Read", file_path="src"))))
+
+    def test_tool_options(self):
+        for tool, base, options in [
+            ("Bash", {"command": "git log"},
+             dict(description=[], timeout=True, extra=False, run_in_background=True,
+                  dangerouslyDisableSandbox=True)),
+            ("Read", {"file_path": "src/main.py"},
+             dict(offset=True, limit=True, pages=1, extra=False)),
+        ]:
+            for key, value in options.items():
+                with self.subTest(tool=tool, option=key):
+                    event = json.loads(self.event(tool, **base, **{key: value}))
+                    self.assertFalse(guard.allowed(event))
+
     def test_shell_words(self):
         commands = set()
         attacks = set()

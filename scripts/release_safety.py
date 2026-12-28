@@ -12,6 +12,7 @@ REQUIRED = (
     "apps/dashboard-api/tests/safety/test_terminal.py",
     "apps/dashboard-api/tests/safety/test_terminal_access.py",
     "apps/dashboard-api/tests/safety/test_terminal_frames.py",
+    "apps/dashboard-api/tests/safety/test_terminal_guards.py",
     "apps/dashboard-api/tests/safety/test_terminal_needs.py",
     "platform/console/drafter_guard_test.py",
     "platform/console/trust_test.py",
