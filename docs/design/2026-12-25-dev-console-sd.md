@@ -668,6 +668,8 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 
 ## Safety
 
+`sk release` runs dashboard safety tests and the drafter guard, trust, startup and talk identity tests in parallel, and blocks release if a required file is missing, either group exceeds 120 seconds or runs no tests, or any test fails, skips or reports an expected failure.
+
 The dashboard requests a separate two-minute link for each frame or tab from
 `POST /api/console/terminal/link`. The response supplies the terminal origin.
 Only state names from that origin and the current frame window update the bar.

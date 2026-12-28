@@ -9,11 +9,13 @@ from starlette.websockets import WebSocketDisconnect
 import auth
 import login_state
 from terminal import settings, bridge
-from console import drafter, talks
+
 if __package__:
     from .terminal_case import TerminalCase, EMAIL, LINK
 else:
     from terminal_case import TerminalCase, EMAIL, LINK
+
+from console import drafter, talks
 
 
 class TerminalSafety(TerminalCase):

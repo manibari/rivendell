@@ -120,6 +120,10 @@ class SafetyGateTests(unittest.TestCase):
         self.main = self.root / "main"
         self.api = self.root / "apps/dashboard-api"
         self.folder = self.api / "tests/safety"
+        self.guard = self.root / "platform/console/drafter_guard_test.py"
+        for name in release.release_safety.REQUIRED:
+            if name.startswith("platform/console/"):
+                self.write_case(self.root / name, "pass")
         self.old = dict.fromkeys(release.FILES, "before")
         for name, value in self.old.items():
             path = self.root / name
@@ -141,8 +145,18 @@ class SafetyGateTests(unittest.TestCase):
         path.symlink_to(sys.executable)
 
     def suite(self, body):
-        self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / "test_case.py").write_text(
+        self.empty_dashboard()
+        self.write_case(self.folder / "test_case.py", body)
+
+    def empty_dashboard(self):
+        self.folder.mkdir(parents=True)
+        for name in release.release_safety.REQUIRED:
+            if name.startswith("apps/"):
+                (self.root / name).touch()
+
+    def write_case(self, path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
             "import unittest\nclass Case(unittest.TestCase):\n"
             "    def test_one(self): pass\n"
             f"    def test_two(self): {body}\n"
@@ -170,7 +184,7 @@ class SafetyGateTests(unittest.TestCase):
 
     def test_empty(self):
         self.interpreter(self.root)
-        self.folder.mkdir(parents=True)
+        self.empty_dashboard()
         self.refused("沒有執行任何")
 
     def test_skip(self):
@@ -199,3 +213,21 @@ class SafetyGateTests(unittest.TestCase):
         self.interpreter(self.root)
         release.release_safety.require_pass(self.root, self.git)
         self.git.assert_not_called()
+
+    def test_guard_failure(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        self.write_case(self.guard, "self.fail()")
+        self.refused("需求助理安全測試失敗")
+
+    def test_guard_skip(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        self.write_case(self.guard, "self.skipTest('skip')")
+        self.refused("需求助理安全測試被略過")
+
+    def test_missing_guard(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        self.guard.unlink()
+        self.refused("找不到需求助理安全測試檔案 platform/console/drafter_guard_test.py")
