@@ -240,6 +240,62 @@ class TicketFormTests(unittest.TestCase):
         code_sections = [(spec.label, spec.required) for spec in ticket_form.SECTIONS]
         self.assertEqual(yaml_sections, code_sections)
 
+    def test_check_ticket_strict_ignores_fenced_flow_and_indented_headings(self) -> None:
+        fenced_spec = (
+            "改動說明\n"
+            "```\n"
+            "- 資料流：沒碰\n"
+            "- 權限：沒碰\n"
+            "```\n"
+            "- 不做：不改前端\n"
+        )
+        findings = ticket_form.check_ticket(VALID_TITLE, build_body({"規格說明": fenced_spec}), issue_type="Feature")
+        codes = [item.code for item in findings]
+        self.assertIn("flow-data", codes)
+        self.assertIn("flow-permission", codes)
+
+        indented_body = build_body().replace("### 規格說明", "  ### 規格說明")
+        indented_findings = ticket_form.check_ticket(VALID_TITLE, indented_body, issue_type="Feature")
+        self.assertIn(("section-missing", "規格說明", "error"), [(item.code, item.section, item.severity) for item in indented_findings])
+
+    def test_parse_rivendell_body_web_form_and_default_module(self) -> None:
+        web_body = build_body(extra="### 相依性\n\n_No response_")
+        zh, module, version, note = ticket_form.parse_rivendell_body(
+            web_body, labels=["module:dev.tickets"], default_zh="網頁開票"
+        )
+        self.assertEqual((zh, module, version), ("網頁開票", "dev.tickets", "-"))
+        self.assertEqual(note, web_body.strip())
+
+        _, default_module, default_version, _ = ticket_form.parse_rivendell_body(web_body, labels=[], default_zh="無模組")
+        self.assertEqual((default_module, default_version), (ticket_form.DEFAULT_MODULE, "-"))
+
+        for bad_web in (
+            "### 目的分類\n只有一段",
+            build_body({"驗收標準": None}),
+            build_body({"規格說明": "_No response_"}),
+            build_body() + "\n\n### 規格說明\n重複段落\n",
+        ):
+            with self.subTest(bad_web=bad_web[:30]):
+                with self.assertRaises(ValueError):
+                    ticket_form.parse_rivendell_body(bad_web)
+
+    def test_parse_rivendell_body_rejects_broken_old_header_with_sections(self) -> None:
+        one_section = "### 目的分類\n讓使用者看得到狀態。\n"
+        all_sections = build_body()
+        broken_prefixes = [
+            ("missing_zh", "module: dev.tickets\nversion: 1.2.3\n\n"),
+            ("missing_module", "zh: 舊票\nversion: 1.2.3\n\n"),
+            ("missing_version", "zh: 舊票\nmodule: dev.tickets\n\n"),
+            ("wrong_order_module_first", "module: dev.tickets\nzh: 舊票\nversion: 1.2.3\n\n"),
+            ("wrong_order_version_first", "version: 1.2.3\nzh: 舊票\nmodule: dev.tickets\n\n"),
+            ("no_empty_line_after_header", "zh: 舊票\nmodule: dev.tickets\nversion: 1.2.3\n"),
+        ]
+        for suffix_name, suffix in (("one_section", one_section), ("all_sections", all_sections)):
+            for case_name, prefix in broken_prefixes:
+                with self.subTest(case=case_name, suffix=suffix_name):
+                    with self.assertRaisesRegex(ValueError, "zh、module、version"):
+                        ticket_form.parse_rivendell_body(prefix + suffix, labels=["module:dev.tickets"], default_zh="舊票")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -142,7 +142,12 @@ def evaluate(
 
     if re.fullmatch(r"RIV-\d+", ticket):
         try:
-            ticket_form.parse_rivendell_body(issue.get("body"))
+            issue_labels = [
+                item["name"]
+                for item in (issue.get("labels") or [])
+                if isinstance(item, dict) and isinstance(item.get("name"), str)
+            ]
+            ticket_form.parse_rivendell_body(issue.get("body"), labels=issue_labels)
         except ValueError as exc:
             failed.append({"code": "ticket-form", "message": f"#{issue['number']} {ticket}：{exc}"})
 

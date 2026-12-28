@@ -701,6 +701,43 @@ else:
         self.assertIn("RIV-002 NEW: Form body", ticket_lines[1])
         self.assertIn("RIV-003 [BE] 網頁表單開票", ticket_lines[2])
 
+    def test_export_web_form_default_module_and_broken_header_rejected(self):
+        data = json.loads(self.db.read_text())
+        web_no_label = dict(
+            issue(20, "RIV-020 [BE] 無模組標籤網頁票"),
+            body=VALID_BODY,
+            labels=[],
+        )
+        data["issues"].append(web_no_label)
+        self.db.write_text(json.dumps(data))
+
+        self.command("export")
+        todos_text = self.todos.read_text()
+        self.assertIn("RIV-020 [BE] 無模組標籤網頁票** — zh: 無模組標籤網頁票; module: -; version: -;", todos_text)
+
+        broken_cases = [
+            ("missing_zh", "module: dev.tickets\nversion: 1.2.3\n\n### 目的分類\n單一段落\n"),
+            ("missing_module", "zh: 測試\nversion: 1.2.3\n\n### 目的分類\n單一段落\n"),
+            ("missing_version", "zh: 測試\nmodule: dev.tickets\n\n### 目的分類\n單一段落\n"),
+            ("wrong_order", "module: dev.tickets\nzh: 測試\nversion: 1.2.3\n\n### 目的分類\n單一段落\n"),
+            ("no_blank_line", "zh: 測試\nmodule: dev.tickets\nversion: 1.2.3\n### 目的分類\n單一段落\n"),
+            ("no_blank_line_full_form", "zh: 測試\nmodule: dev.tickets\nversion: 1.2.3\n" + VALID_BODY),
+        ]
+        for name, bad_body in broken_cases:
+            with self.subTest(case=name):
+                case_data = json.loads(self.db.read_text())
+                case_data["issues"] = [dict(issue(21, "RIV-021 BROKEN: Header"), body=bad_body)]
+                self.db.write_text(json.dumps(case_data))
+                err = self.command("export", code=1)
+                self.assertIn("#21 RIV-021", err)
+                self.assertIn("zh、module、version", err)
+
+        partial_data = json.loads(self.db.read_text())
+        partial_data["issues"] = [dict(issue(22, "RIV-022 [BE] 缺章節網頁票"), body="### 目的分類\n只有一段\n", labels=[])]
+        self.db.write_text(json.dumps(partial_data))
+        partial_err = self.command("export", code=1)
+        self.assertIn("#22 RIV-022", partial_err)
+
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":
         fake_gh()

@@ -52,12 +52,16 @@ FLOW_KEYS: tuple[str, str] = ("資料流", "權限")
 FIXED_LINES: tuple[str, str, str] = ("資料流", "權限", "不做")
 BUG_FIELDS: tuple[str, str, str] = ("重現步驟", "預期", "實際")
 MAX_CRITERIA = 7
+DEFAULT_MODULE = "-"
 RIVENDELL_HEADER_KEYS: tuple[str, str, str] = ("zh", "module", "version")
 RIVENDELL_BODY_RE = re.compile(r"zh: *([^\n]*)\nmodule: *([^\n]+)\nversion: *([^\n]+)(?:\n\n(.*))?", re.S)
+RIVENDELL_HEADER_LINE_RE = re.compile(r"^(?:zh|module|version):")
 RIVENDELL_HEADER_ERROR = "格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行"
 
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
-HEADING_RE = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+LEGACY_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.*)$")
+LEGACY_TASK_BOX_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
 TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+(\S.*)$")
 TASK_BOX_ANY_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\](?:[ \t]+.*)?$")
 LIST_MARK_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?")
@@ -84,11 +88,37 @@ def empty_form() -> str:
     return "\n\n".join(f"### {spec.label}\n" + "\n".join(SAMPLE_PROMPTS[spec.key]) for spec in SECTIONS) + "\n"
 
 
-def parse_rivendell_body(text: str | None) -> tuple[str, str, str, str | None]:
-    match = RIVENDELL_BODY_RE.fullmatch(normalize_newlines(text).rstrip("\n"))
-    if not match:
+def looks_like_rivendell_header(text: str | None) -> bool:
+    lines = normalize_newlines(text).splitlines()[:5]
+    return any(RIVENDELL_HEADER_LINE_RE.match(line) for line in lines)
+
+
+def module_from_labels(labels: Iterable[str]) -> str:
+    for item in labels:
+        if isinstance(item, str) and item.startswith("module:"):
+            value = item.split(":", 1)[1]
+            if value:
+                return value
+    return DEFAULT_MODULE
+
+
+def parse_rivendell_body(
+    text: str | None, *, labels: Iterable[str] = (), default_zh: str = ""
+) -> tuple[str, str, str, str | None]:
+    normalized = normalize_newlines(text)
+    match = RIVENDELL_BODY_RE.fullmatch(normalized.rstrip("\n"))
+    if match:
+        return match.groups()
+    if looks_like_rivendell_header(normalized):
         raise ValueError(RIVENDELL_HEADER_ERROR)
-    return match.groups()
+    raw_body = normalized.strip()
+    if not has_form_sections(raw_body):
+        raise ValueError(RIVENDELL_HEADER_ERROR)
+    struct_findings, _ = _check_section_structure(parse_sections(raw_body))
+    errors = [item for item in struct_findings if item.severity == "error"]
+    if errors:
+        raise ValueError("；".join(item.message for item in errors))
+    return default_zh, module_from_labels(labels), "-", raw_body
 
 
 def has_rivendell_header(text: str | None) -> bool:
@@ -196,9 +226,9 @@ def is_placeholder_section(text: str) -> bool:
     return True
 
 
-def has_flow_answer(text: str, key: str) -> bool:
+def _match_flow_answer(lines: Iterable[str], key: str) -> bool:
     line_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?{re.escape(key)}[：:][ \t]*(碰到|沒碰)(.*)$")
-    for _, line in iter_non_code_lines(text):
+    for line in lines:
         match = line_re.match(line)
         if not match:
             continue
@@ -207,6 +237,10 @@ def has_flow_answer(text: str, key: str) -> bool:
         if not re.match(rf"^[ \t]*(?:/|／|\||或)[ \t]*{other}", rest):
             return True
     return False
+
+
+def has_flow_answer(text: str, key: str) -> bool:
+    return _match_flow_answer(normalize_newlines(text).splitlines(), key)
 
 
 def missing_flow_answers(text: str) -> list[str]:
@@ -235,17 +269,22 @@ def _iter_section_lines(text: str, heading_prefix: str) -> Iterator[str]:
             yield line
 
 
-def criteria_items(text: str, *, heading_prefix: str = "驗收標準", ignore_placeholders: bool = False) -> list[str]:
-    return [
-        match.group(1).strip()
-        for line in _iter_section_lines(text, heading_prefix)
-        if (match := TASK_BOX_TEXT_RE.match(line))
-        and (not ignore_placeholders or not is_placeholder_value(match.group(1)))
-    ]
-
-
 def has_criteria(text: str, heading: str = "驗收標準") -> bool:
-    return bool(criteria_items(text, heading_prefix=heading))
+    section_level: int | None = None
+    for line in normalize_newlines(text).splitlines():
+        heading_match = LEGACY_HEADING_RE.match(line)
+        if heading_match:
+            level = len(heading_match.group(1))
+            title = heading_match.group(2).strip()
+            if section_level is None:
+                if title.startswith(heading):
+                    section_level = level
+            elif level <= section_level:
+                section_level = level if title.startswith(heading) else None
+            continue
+        if section_level is not None and LEGACY_TASK_BOX_RE.match(line):
+            return True
+    return False
 
 
 def count_criteria(text: str, *, heading_prefix: str = "驗收") -> int:
@@ -348,9 +387,10 @@ def check_ticket(
 
     if "規格說明" in valid:
         spec_text = valid["規格說明"].text
-        if not has_flow_answer(spec_text, "資料流"):
+        spec_lines = [line for _, line in iter_non_code_lines(spec_text)]
+        if not _match_flow_answer(spec_lines, "資料流"):
             findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請補上「資料流：碰到（說明）」或「資料流：沒碰」。"))
-        if not has_flow_answer(spec_text, "權限"):
+        if not _match_flow_answer(spec_lines, "權限"):
             findings.append(Finding("flow-permission", "規格說明", "「規格說明」缺少有效回答，請補上「權限：碰到（說明）」或「權限：沒碰」。"))
         if not has_non_goal(spec_text):
             findings.append(Finding("non-goal", "規格說明", "「規格說明」缺少「不做：」說明，請補上本票明確不做的範圍。"))

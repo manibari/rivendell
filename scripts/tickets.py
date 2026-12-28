@@ -82,8 +82,8 @@ class TicketRows(list):
         self.ids = Counter()
 
 
-def parse_body(text):
-    return ticket_form.parse_rivendell_body(text)
+def parse_body(text, *, labels=(), default_zh=""):
+    return ticket_form.parse_rivendell_body(text, labels=labels, default_zh=default_zh)
 
 
 def read_tickets(*, reported=(), created=None):
@@ -108,18 +108,13 @@ def read_tickets(*, reported=(), created=None):
         rows.ids[key] += 1
         labels = [item["name"] for item in issue["labels"]]
         try:
-            zh, module, version, note = parse_body(issue["body"])
+            zh, module, version, note = parse_body(issue["body"], labels=labels, default_zh=fields["title"])
         except ValueError as exc:
-            raw_body = ticket_form.normalize_newlines(issue["body"]).strip()
-            if ticket_form.has_form_sections(raw_body):
-                module = next((item.split(":", 1)[1] for item in labels if item.startswith("module:")), "-")
-                zh, version, note = fields["title"], "-", raw_body
-            else:
-                message = f"#{issue['number']} {key}：{exc}"
-                rows.skipped[key] = message
-                if message not in reported:
-                    print(message, file=sys.stderr)
-                continue
+            message = f"#{issue['number']} {key}：{exc}"
+            rows.skipped[key] = message
+            if message not in reported:
+                print(message, file=sys.stderr)
+            continue
         status = next((s for s in ("review", "in-progress") if "status:" + s in labels), "open")
         if issue["state"] == "CLOSED":
             status = "done" if issue["stateReason"] == "COMPLETED" else "dropped"

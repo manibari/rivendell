@@ -3,11 +3,14 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+from scripts import ready_check
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ready_check.py"
@@ -431,7 +434,117 @@ class ReadyCheckTests(unittest.TestCase):
         resolved = self.run_ready({}, "--dir", str(wt_dir), "--resolve", "--json", cwd=self.root, expected_code=0)
         self.assertEqual(json.loads(resolved.stdout), {"repo": RIV, "mode": "enforce", "has_profile": True})
 
-    def test_code_block_criteria_and_flow_ignored(self):
+    def test_origin_main_compatibility_on_comparison_table(self):
+        old_heading_re = re.compile(r"^(#{1,6})[ \t]+(.*)$")
+        old_task_box_re = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
+        old_flow_keys = ("資料流", "權限")
+
+        def old_has_criteria(body: str, heading: str) -> bool:
+            lines = body.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+            section_level = None
+            for line in lines:
+                heading_match = old_heading_re.match(line)
+                if heading_match:
+                    level = len(heading_match.group(1))
+                    title = heading_match.group(2).strip()
+                    if section_level is None:
+                        if title.startswith(heading):
+                            section_level = level
+                    elif level <= section_level:
+                        section_level = level if title.startswith(heading) else None
+                    continue
+                if section_level is not None and old_task_box_re.match(line):
+                    return True
+            return False
+
+        def old_has_flow_answer(body: str, key: str) -> bool:
+            line_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?{re.escape(key)}[：:][ \t]*(碰到|沒碰)(.*)$")
+            for line in body.replace("\r\n", "\n").replace("\r", "\n").splitlines():
+                match = line_re.match(line)
+                if not match:
+                    continue
+                answer, rest = match.group(1), match.group(2)
+                other = "沒碰" if answer == "碰到" else "碰到"
+                if re.match(rf"^[ \t]*(?:/|／|\||或)[ \t]*{other}", rest):
+                    continue
+                return True
+            return False
+
+        def old_missing_flow_answers(body: str) -> list[str]:
+            return [key for key in old_flow_keys if not old_has_flow_answer(body, key)]
+
+        cases = [
+            ("empty", ""),
+            ("plain_text", "沒有標題也沒有回答"),
+            ("basic_h2_valid", "資料流：沒碰\n權限：碰到（改角色）\n## 驗收標準\n- [ ] 通過"),
+            ("basic_h3_checked_upper_x", "- 資料流：碰到\n* 權限：沒碰\n### 驗收標準 (AC)\n- [X] 完成"),
+            ("checked_lower_x", "+ 資料流: 沒碰\n- 權限: 沒碰\n## 驗收標準\n- [x] 完成"),
+            ("box_without_text", "## 驗收標準\n- [ ]\n- [x]   \n"),
+            ("backtick_fence_all_inside", "```markdown\n資料流：沒碰\n權限：沒碰\n## 驗收標準\n- [ ] fake\n```\n"),
+            ("tilde_fence_all_inside", "~~~\n資料流：沒碰\n權限：沒碰\n## 驗收標準\n- [ ] fake\n~~~\n"),
+            ("four_backtick_fence", "````md\n資料流：碰到\n權限：沒碰\n## 驗收標準\n- [ ] inside 4 ticks\n````\n"),
+            ("unclosed_backtick_fence_before_all", "```bash\necho hi\n資料流：沒碰\n權限：沒碰\n## 驗收標準\n- [ ] after unclosed\n"),
+            ("unclosed_tilde_fence_before_all", "~~~\ncode\n資料流：沒碰\n權限：沒碰\n## 驗收標準\n- [ ] after unclosed tilde\n"),
+            ("boxes_inside_backtick_fence_under_ac", "## 驗收標準\n```\n- [ ] boxed in fence\n```\n"),
+            ("boxes_inside_tilde_fence_under_ac", "## 驗收標準\n~~~\n- [ ] boxed in tilde\n~~~\n"),
+            ("unclosed_fence_inside_ac_before_box", "## 驗收標準\n```\n- [ ] after unclosed inside ac\n"),
+            ("closing_heading_inside_fence", "## 驗收標準\n```\n## 其他\n```\n- [ ] after fenced heading\n"),
+            ("indented_fence_hiding_content", "  ```\n資料流：沒碰\n權限：沒碰\n## 驗收標準\n- [ ] indented fence\n  ```\n"),
+            ("indented_heading_1_space", " ## 驗收標準\n- [ ] one space indent\n"),
+            ("indented_heading_2_spaces", "  ## 驗收標準\n- [ ] two spaces indent\n"),
+            ("indented_heading_4_spaces", "    ### 驗收標準\n- [ ] four spaces indent\n"),
+            ("indented_heading_tab", "\t## 驗收標準\n- [ ] tab indent\n"),
+            ("indented_closing_heading", "## 驗收標準\n  ## 其他\n- [ ] after indented sibling\n"),
+            ("tab_closing_heading", "## 驗收標準\n\t## 其他\n- [ ] after tab sibling\n"),
+            ("tab_after_hashes", "##\t驗收標準\n\t-\t[ ]\t有 tab 的項目\n"),
+            ("tab_in_flow_answers", "\t-\t資料流：\t碰到（說明）\n\t*\t權限:\t沒碰\n"),
+            ("crlf_endings", "資料流：沒碰\r\n權限：沒碰\r\n## 驗收標準\r\n- [ ] windows crlf\r\n"),
+            ("cr_only_endings", "資料流：沒碰\r權限：沒碰\r## 驗收標準\r- [ ] old mac cr\r"),
+            ("mixed_line_endings_and_fence", "```\r\n資料流：沒碰\r\n```\r\n## 驗收標準\r\n- [ ] ok\r\n"),
+            ("list_markers_star_plus_dash", "- 資料流：沒碰\n+ 權限：碰到\n## 驗收標準\n* [ ] star box not dash\n"),
+            ("indented_task_box_spaces", "## 驗收標準\n    - [ ] nested list box\n"),
+            ("indented_task_box_tab", "## 驗收標準\n\t- [x] tab list box\n"),
+            ("nested_deeper_heading_keeps_section", "## 驗收標準\n### 子項目\n- [ ] inside h3 under h2\n"),
+            ("nested_shallow_heading_closes_section", "### 驗收標準\n## 其他\n- [ ] outside after h2\n"),
+            ("nested_equal_heading_closes_section", "## 驗收標準\n## 其他\n- [ ] outside after sibling h2\n"),
+            ("reopened_ac_section", "## 驗收標準\n純文字\n## 其他\n- [ ] ignored\n## 驗收標準 (補充)\n- [ ] reopened\n"),
+            ("h6_heading", "###### 驗收標準\n- [ ] level 6\n"),
+            ("seven_hashes_not_heading", "####### 驗收標準\n- [ ] level 7 invalid\n"),
+            ("empty_heading_single_space_closes_section", "## 驗收標準\n## \n- [ ] after single-space empty h2\n"),
+            ("empty_heading_multi_space_closes_section", "## 驗收標準\n##   \n- [ ] after multi-space empty h2\n"),
+            ("trailing_hashes_heading", "## 驗收標準 ##\n- [ ] with closing hashes\n"),
+            ("hashes_only_heading_closes_section", "## 驗收標準\n## ###\n- [ ] after hash-only h2\n"),
+            ("unchosen_flow_slash_variants", "資料流：碰到/沒碰\n權限：沒碰／碰到\n"),
+            ("unchosen_flow_pipe_and_or", "- 資料流：碰到 | 沒碰\n- 權限：沒碰 或 碰到\n"),
+            ("unchosen_then_valid_flow", "資料流：碰到／沒碰\n資料流：沒碰\n權限：碰到|沒碰\n權限：碰到（說明）\n"),
+            ("flow_valid_in_fence_only", "資料流：碰到／沒碰\n```\n資料流：沒碰\n權限：沒碰\n```\n"),
+            ("inline_backticks_not_fence", "```inline``` text\n資料流：沒碰\n權限：沒碰\n## 驗收標準\n- [ ] after inline code\n"),
+            ("heading_inside_fence_reopens_ac", "## 驗收標準\n## 其他\n```\n## 驗收標準\n```\n- [ ] after fenced ac heading\n"),
+            ("tilde_fence_with_info_string", "~~~yaml\n資料流：沒碰\n權限：沒碰\n~~~\n"),
+            ("flow_missing_one_key", "資料流：沒碰\n權限：不清楚\n"),
+            ("indented_deeper_heading_in_ac", "## 驗收標準\n  ### 子標題\n- [ ] ok\n"),
+            ("box_before_heading_only", "- [ ] before any heading\n## 驗收標準\n純文字\n"),
+        ]
+        self.assertGreaterEqual(len(cases), 40)
+        for name, text in cases:
+            with self.subTest(case=name):
+                self.assertEqual(
+                    ready_check.has_criteria(text, "驗收標準"),
+                    old_has_criteria(text, "驗收標準"),
+                )
+                self.assertEqual(
+                    ready_check.has_flow_answer(text, "資料流"),
+                    old_has_flow_answer(text, "資料流"),
+                )
+                self.assertEqual(
+                    ready_check.has_flow_answer(text, "權限"),
+                    old_has_flow_answer(text, "權限"),
+                )
+                self.assertEqual(
+                    ready_check.missing_flow_answers(text),
+                    old_missing_flow_answers(text),
+                )
+
         profiles = self.enforce_profiles()
         in_code = erp_issue(
             31,
@@ -440,12 +553,56 @@ class ReadyCheckTests(unittest.TestCase):
                 "資料流：沒碰\n"
                 "權限：沒碰\n"
                 "## 驗收標準\n"
-                "- [ ] fake\n"
+                "- [ ] inside fence\n"
                 "```\n"
             ),
         )
-        res = self.run_ready({ERP: [in_code]}, "ERP-31", "--repo", ERP, "--json", profiles=profiles, expected_code=1)
-        self.assertEqual([item["code"] for item in json.loads(res.stdout)["failed"]], ["no-criteria", "no-flow-answer"])
+        res = self.run_ready({ERP: [in_code]}, "ERP-31", "--repo", ERP, "--json", profiles=profiles, expected_code=0)
+        self.assertTrue(json.loads(res.stdout)["ready"])
+
+        indented = erp_issue(
+            32,
+            body="資料流：沒碰\n權限：沒碰\n  ## 驗收標準\n- [ ] indented heading\n",
+        )
+        res_indented = self.run_ready(
+            {ERP: [indented]}, "ERP-32", "--repo", ERP, "--json", profiles=profiles, expected_code=1
+        )
+        self.assertEqual([item["code"] for item in json.loads(res_indented.stdout)["failed"]], ["no-criteria"])
+
+    def test_rivendell_web_form_and_broken_header_in_ready_check(self):
+        web_form_body = (
+            "### 目的分類\n\n讓開發者透過網頁表單開立票單。\n\n"
+            "### 背景與目的\n\n使用 GitHub 表單開票沒有舊標頭。\n\n"
+            "### 規格說明\n\n支援網頁表單讀取。\n- 資料流：沒碰\n- 權限：沒碰\n- 不做：不改舊票\n\n"
+            "### 相依性\n\n_No response_\n\n"
+            "### 驗收標準 (AC)\n\n- [ ] 網頁表單票可通過檢查\n"
+        )
+        web_issue = riv_issue(40, ticket="RIV-040", body=web_form_body, labels=[])
+        ok = self.run_ready({RIV: [web_issue]}, "RIV-040", "--repo", RIV, "--kind", "fix", "--json", expected_code=0)
+        self.assertTrue(json.loads(ok.stdout)["ready"])
+
+        partial_issue = riv_issue(41, ticket="RIV-041", body="### 目的分類\n只有一個章節\n", labels=[])
+        partial = self.run_ready(
+            {RIV: [partial_issue]}, "RIV-041", "--repo", RIV, "--kind", "fix", "--json", expected_code=1
+        )
+        self.assertEqual([item["code"] for item in json.loads(partial.stdout)["failed"]], ["ticket-form"])
+
+        broken_headers = [
+            ("missing_zh", "module: tickets\nversion: 1.2.3\n\n### 目的分類\n說明\n"),
+            ("missing_module", "zh: 測試\nversion: 1.2.3\n\n### 目的分類\n說明\n"),
+            ("missing_version", "zh: 測試\nmodule: tickets\n\n### 目的分類\n說明\n"),
+            ("wrong_order", "module: tickets\nzh: 測試\nversion: 1.2.3\n\n### 目的分類\n說明\n"),
+            ("no_blank_line", "zh: 測試\nmodule: tickets\nversion: 1.2.3\n### 目的分類\n說明\n"),
+        ]
+        for name, bad_body in broken_headers:
+            with self.subTest(case=name):
+                broken_issue = riv_issue(42, ticket="RIV-042", body=bad_body, labels=[])
+                res = self.run_ready(
+                    {RIV: [broken_issue]}, "RIV-042", "--repo", RIV, "--kind", "fix", "--json", expected_code=1
+                )
+                failed = json.loads(res.stdout)["failed"]
+                self.assertEqual([item["code"] for item in failed], ["ticket-form"])
+                self.assertIn("zh、module、version", failed[0]["message"])
 
     def test_evil_cwd_scripts_ticket_form_is_not_loaded(self):
         evil_cwd = self.root / "evil-cwd"
