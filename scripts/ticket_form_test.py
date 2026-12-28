@@ -1,0 +1,245 @@
+"""Table-driven unit tests for scripts/ticket_form.py and .github/ISSUE_TEMPLATE/*."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+
+import yaml
+
+from scripts import ticket_form
+
+ROOT = Path(__file__).resolve().parents[1]
+VALID_TITLE = "RIV-076 [BE] 開票前檢查統一票單格式"
+VALID_SECTIONS = {
+    "目的分類": "讓開發者與審查者在開票前就有統一格式，避免缺漏進看板。",
+    "背景與目的": "老闆 2026-12-26 要求先定義清楚票的格式，全專案統一。",
+    "規格說明": (
+        "新增 ticket_form.py 並在開票前檢查。\n"
+        "- 資料流：碰到（票單內文格式改為統一章節）\n"
+        "- 權限：沒碰\n"
+        "- 不做：不改 ChimesERP 現有票單內容"
+    ),
+    "驗收標準": "- [ ] 缺章節時開票拒絕且不呼叫寫入 API",
+}
+
+
+def build_body(overrides: dict[str, str | None] | None = None, *, extra: str = "", header: bool = False) -> str:
+    data = dict(VALID_SECTIONS)
+    if overrides:
+        data.update(overrides)
+    blocks: list[str] = []
+    for spec in ticket_form.SECTIONS:
+        if spec.key not in data or data[spec.key] is None:
+            continue
+        blocks.append(f"### {spec.label}\n{data[spec.key]}")
+    body = "\n\n".join(blocks)
+    if extra:
+        body = f"{body}\n\n{extra}"
+    if header:
+        return f"zh: 票單格式檢查\nmodule: dev.tickets\nversion: -\n\n{body}"
+    return body
+
+
+class TicketFormTests(unittest.TestCase):
+    def test_valid_feature_and_rivendell_header(self) -> None:
+        for with_header in (False, True):
+            findings = ticket_form.check_ticket(
+                VALID_TITLE, build_body(header=with_header), issue_type="Feature"
+            )
+            self.assertEqual(findings, [])
+
+    def test_optional_dependency_with_no_response_passes(self) -> None:
+        body = build_body(extra="### 相依性\n\n_No response_")
+        findings = ticket_form.check_ticket(VALID_TITLE, body, issue_type="Feature")
+        self.assertEqual(findings, [])
+
+    def test_required_sections_missing_empty_placeholder_and_code_block(self) -> None:
+        required_keys = [spec.key for spec in ticket_form.SECTIONS if spec.required]
+        for key in required_keys:
+            label = next(spec.label for spec in ticket_form.SECTIONS if spec.key == key)
+            with self.subTest(case="missing", section=key):
+                findings = ticket_form.check_ticket(VALID_TITLE, build_body({key: None}), issue_type="Feature")
+                self.assertIn(("section-missing", label, "error"), [(item.code, item.section, item.severity) for item in findings])
+            with self.subTest(case="empty", section=key):
+                findings = ticket_form.check_ticket(VALID_TITLE, build_body({key: "   \n  "}), issue_type="Feature")
+                self.assertIn(("section-empty", label, "error"), [(item.code, item.section, item.severity) for item in findings])
+            for sample in ("_No response_", "N/A", "待補", "「待補」"):
+                with self.subTest(case="placeholder", section=key, sample=sample):
+                    findings = ticket_form.check_ticket(VALID_TITLE, build_body({key: sample}), issue_type="Feature")
+                    self.assertIn(("section-empty", label, "error"), [(item.code, item.section, item.severity) for item in findings])
+            for fence in ("```markdown", "~~~"):
+                with self.subTest(case="in-code-block", section=key, fence=fence):
+                    code_block = f"{fence}\n### {label}\n{VALID_SECTIONS[key]}\n{fence[:3]}"
+                    findings = ticket_form.check_ticket(
+                        VALID_TITLE, build_body({key: None}, extra=code_block), issue_type="Feature"
+                    )
+                    self.assertIn(("section-missing", label, "error"), [(item.code, item.section, item.severity) for item in findings])
+
+    def test_empty_form_itself_is_rejected_on_all_required_sections(self) -> None:
+        findings = ticket_form.check_ticket(VALID_TITLE, ticket_form.empty_form(), issue_type="Feature")
+        empty_sections = {item.section for item in findings if item.code == "section-empty"}
+        self.assertEqual(empty_sections, {"目的分類", "背景與目的", "規格說明", "驗收標準 (AC)"})
+
+    def test_empty_form_puts_dependencies_before_acceptance_criteria(self) -> None:
+        form = ticket_form.empty_form()
+        self.assertLess(form.index("### 相依性"), form.index("### 驗收標準 (AC)"))
+
+    def test_wrong_order_and_duplicate_sections(self) -> None:
+        reordered = (
+            f"### 背景與目的\n{VALID_SECTIONS['背景與目的']}\n\n"
+            f"### 目的分類\n{VALID_SECTIONS['目的分類']}\n\n"
+            f"### 規格說明\n{VALID_SECTIONS['規格說明']}\n\n"
+            f"### 驗收標準 (AC)\n{VALID_SECTIONS['驗收標準']}\n"
+        )
+        order_findings = ticket_form.check_ticket(VALID_TITLE, reordered, issue_type="Feature")
+        self.assertEqual(
+            [(item.code, item.section, item.severity) for item in order_findings],
+            [("section-order", "目的分類", "warning")],
+        )
+        self.assertFalse(ticket_form.has_errors(order_findings))
+
+        ac_before_spec = (
+            f"### 目的分類\n{VALID_SECTIONS['目的分類']}\n\n"
+            f"### 背景與目的\n{VALID_SECTIONS['背景與目的']}\n\n"
+            "### 相依性\n需等前一張設計定案。\n\n"
+            f"### 驗收標準 (AC)\n{VALID_SECTIONS['驗收標準']}\n\n"
+            f"### 規格說明\n{VALID_SECTIONS['規格說明']}\n"
+        )
+        ac_order_findings = ticket_form.check_ticket(VALID_TITLE, ac_before_spec, issue_type="Feature")
+        self.assertEqual(
+            [(item.code, item.section, item.severity) for item in ac_order_findings],
+            [("section-order", "規格說明", "warning")],
+        )
+        self.assertFalse(ticket_form.has_errors(ac_order_findings))
+
+        base_blocks = [
+            f"### 目的分類\n{VALID_SECTIONS['目的分類']}",
+            f"### 背景與目的\n{VALID_SECTIONS['背景與目的']}",
+            f"### 規格說明\n{VALID_SECTIONS['規格說明']}",
+            f"### 驗收標準 (AC)\n{VALID_SECTIONS['驗收標準']}",
+        ]
+        dep_block = "### 相依性\n需等前一張設計定案。"
+        for insert_at in range(len(base_blocks) + 1):
+            with self.subTest(dependencies_index=insert_at):
+                blocks = list(base_blocks)
+                blocks.insert(insert_at, dep_block)
+                dep_findings = ticket_form.check_ticket(VALID_TITLE, "\n\n".join(blocks), issue_type="Feature")
+                self.assertEqual(dep_findings, [])
+
+        duplicated = build_body() + "\n\n### 規格說明\n重複的一段\n"
+        dup_findings = ticket_form.check_ticket(VALID_TITLE, duplicated, issue_type="Feature")
+        self.assertIn(("section-duplicate", "規格說明", "error"), [(item.code, item.section, item.severity) for item in dup_findings])
+
+    def test_chimes_erp_like_body_with_dependencies_before_ac_has_no_error(self) -> None:
+        chimes_body = (
+            "### 目的分類\n"
+            "讓採購人員可以在採購單列表直接依廠商代碼篩選資料。\n\n"
+            "### 背景與目的\n"
+            "使用者反映目前採購單過多，只能逐頁尋找特定廠商單據。\n\n"
+            "### 規格說明\n"
+            "於採購單查詢 API 與前端篩選列新增 vendorCode 條件。\n"
+            "- 資料流：碰到（查詢 API 新增 vendorCode 篩選參數並傳入查詢層）\n"
+            "- 權限：沒碰\n"
+            "- 不做：不調整既有 Excel 匯出欄位與排序邏輯\n\n"
+            "### 相依性\n"
+            "無，可獨立實作。\n\n"
+            "### 驗收標準 (AC)\n"
+            "- [ ] 輸入存在的廠商代碼時，列表僅顯示該廠商採購單\n"
+            "- [ ] 清空廠商代碼時，列表恢復顯示全部採購單\n"
+            "- [ ] 後端查詢單元測試通過\n"
+        )
+        title = "ERP-412 [BE] 採購單查詢新增廠商代碼篩選"
+        self.assertEqual(ticket_form.check_ticket(title, chimes_body, issue_type="Feature"), [])
+        self.assertFalse(ticket_form.has_errors(ticket_form.check_ticket(title, chimes_body)))
+        h2_body = chimes_body.replace("### ", "## ")
+        self.assertEqual(ticket_form.check_ticket(title, h2_body, issue_type="Feature"), [])
+
+    def test_fixed_lines_missing_invalid_and_ascii_colon(self) -> None:
+        cases = [
+            ("missing-data", "改動說明\n- 權限：沒碰\n- 不做：不改舊票", "flow-data"),
+            ("invalid-data", "改動說明\n- 資料流：不清楚\n- 權限：沒碰\n- 不做：不改舊票", "flow-data"),
+            ("unchosen-data", "改動說明\n- 資料流：碰到／沒碰\n- 權限：沒碰\n- 不做：不改舊票", "flow-data"),
+            ("missing-perm", "改動說明\n- 資料流：沒碰\n- 不做：不改舊票", "flow-permission"),
+            ("invalid-perm", "改動說明\n- 資料流：沒碰\n- 權限：待確認\n- 不做：不改舊票", "flow-permission"),
+            ("missing-nongoal", "改動說明\n- 資料流：沒碰\n- 權限：沒碰", "non-goal"),
+            ("placeholder-nongoal", "改動說明\n- 資料流：沒碰\n- 權限：沒碰\n- 不做：待補", "non-goal"),
+        ]
+        for name, spec_text, expected_code in cases:
+            with self.subTest(case=name):
+                findings = ticket_form.check_ticket(VALID_TITLE, build_body({"規格說明": spec_text}), issue_type="Feature")
+                self.assertIn(expected_code, [item.code for item in findings])
+                self.assertTrue(ticket_form.has_errors(findings))
+
+        ascii_spec = "改動說明\n資料流: 碰到(改內文)\n* 權限:沒碰\n+ 不做:不改前端"
+        self.assertEqual(
+            ticket_form.check_ticket(VALID_TITLE, build_body({"規格說明": ascii_spec}), issue_type="Feature"),
+            [],
+        )
+
+    def test_criteria_zero_seven_and_eight_checkboxes(self) -> None:
+        for bad_ac in ("純文字沒有方塊", "- [ ]\n- [x]   ", "```\n- [ ] 在程式碼區塊裡\n```\n說明文字"):
+            with self.subTest(ac=bad_ac):
+                findings = ticket_form.check_ticket(VALID_TITLE, build_body({"驗收標準": bad_ac}), issue_type="Feature")
+                self.assertIn("no-criteria", [item.code for item in findings])
+                self.assertTrue(ticket_form.has_errors(findings))
+
+        seven = "\n".join(f"- [ ] 驗收條件第 {idx} 項" for idx in range(1, 8))
+        self.assertEqual(
+            ticket_form.check_ticket(VALID_TITLE, build_body({"驗收標準": seven}), issue_type="Feature"),
+            [],
+        )
+
+        eight = "\n".join(f"- [ ] 驗收條件第 {idx} 項" for idx in range(1, 9))
+        warn_findings = ticket_form.check_ticket(VALID_TITLE, build_body({"驗收標準": eight}), issue_type="Feature")
+        self.assertEqual([(item.code, item.severity) for item in warn_findings], [("too-many-criteria", "warning")])
+        self.assertFalse(ticket_form.has_errors(warn_findings))
+
+    def test_windows_line_endings_and_60000_chars(self) -> None:
+        crlf_body = build_body(header=True).replace("\n", "\r\n")
+        self.assertEqual(ticket_form.check_ticket(VALID_TITLE, crlf_body, issue_type="Feature"), [])
+
+        long_text = "長內文測試段落。" * 7600
+        self.assertGreater(len(long_text), 60000)
+        long_body = build_body({"背景與目的": long_text})
+        self.assertEqual(ticket_form.check_ticket(VALID_TITLE, long_body, issue_type="Feature"), [])
+
+    def test_title_with_no_sentence(self) -> None:
+        for bad_title in ("", "   ", "RIV-076", "RIV-076 [BE]", "RIV-076 [BE]   ", "RIV-076 TEST:", "RIV-076 [FE] -", "換行\n標題"):
+            with self.subTest(title=bad_title):
+                findings = ticket_form.check_ticket(bad_title, build_body(), issue_type="Feature")
+                self.assertTrue(any(item.section == "標題" and item.severity == "error" for item in findings), findings)
+
+    def test_bug_details_error_vs_warning(self) -> None:
+        body = build_body()
+        for kwargs in ({"issue_type": "Bug"}, {"labels": ["kind:fix"]}):
+            with self.subTest(kwargs=kwargs):
+                findings = ticket_form.check_ticket(VALID_TITLE, body, **kwargs)
+                self.assertEqual([(item.code, item.severity) for item in findings], [("bug-details", "error")])
+
+        unknown_findings = ticket_form.check_ticket(VALID_TITLE, body)
+        self.assertEqual([(item.code, item.severity) for item in unknown_findings], [("bug-details", "warning")])
+        self.assertFalse(ticket_form.has_errors(unknown_findings))
+
+        bug_bg = "使用者回報列表空白。\n- 重現步驟：開啟列表頁\n- 預期：顯示 10 筆資料\n- 實際：顯示 0 筆"
+        self.assertEqual(
+            ticket_form.check_ticket(VALID_TITLE, build_body({"背景與目的": bug_bg}), issue_type="Bug"),
+            [],
+        )
+
+    def test_github_issue_template_matches_ticket_form(self) -> None:
+        config_data = yaml.safe_load((ROOT / ".github/ISSUE_TEMPLATE/config.yml").read_text(encoding="utf-8"))
+        self.assertIs(config_data.get("blank_issues_enabled"), False)
+
+        form_data = yaml.safe_load((ROOT / ".github/ISSUE_TEMPLATE/ticket.yml").read_text(encoding="utf-8"))
+        yaml_sections = [
+            (entry["attributes"]["label"], bool((entry.get("validations") or {}).get("required", False)))
+            for entry in form_data.get("body", [])
+            if entry.get("type") != "markdown"
+        ]
+        code_sections = [(spec.label, spec.required) for spec in ticket_form.SECTIONS]
+        self.assertEqual(yaml_sections, code_sections)
+
+
+if __name__ == "__main__":
+    unittest.main()

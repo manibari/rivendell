@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -12,8 +13,18 @@ import unittest
 
 
 SOURCE = Path(__file__).resolve().parents[1]
-NEW = ("new", "--slug", "TEST", "--title", "A ticket", "--zh", "測試",
-       "--module", "test", "--note", "first\nsecond")
+VALID_BODY = (
+    "### 目的分類\n讓開發者在開票前由程式檢查格式。\n\n"
+    "### 背景與目的\n老闆要求統一票單格式，缺漏不得開票。\n\n"
+    "### 規格說明\n新增格式檢查模組。\n"
+    "- 資料流：碰到（票單內文改為統一章節）\n"
+    "- 權限：沒碰\n"
+    "- 不做：不改 ChimesERP 現有票單\n\n"
+    "### 驗收標準 (AC)\n"
+    "- [ ] 缺少章節時拒絕開票且不寫入 GitHub\n"
+)
+NEW_BASE = ("new", "--slug", "TEST", "--title", "A ticket", "--zh", "測試",
+            "--module", "test", "--note", "first\nsecond")
 
 
 def issue(number, title, module="test"):
@@ -27,7 +38,7 @@ def install_fake(root, issues):
     binary.write_text("#!/usr/bin/env python3\n" + Path(__file__).read_text())
     binary.chmod(0o755)
     db = root / "fake.json"
-    db.write_text(json.dumps(dict(issues=issues, labels=[], comments=[], writes=[])))
+    db.write_text(json.dumps(dict(issues=issues, labels=[], comments=[], writes=[], open_pages={})))
     return binary, db
 
 
@@ -35,12 +46,28 @@ def fake_gh():
     args = sys.argv[1:]
     path = Path(__file__).with_name("fake.json")
     data = json.loads(path.read_text())
+    with path.with_name("calls.log").open("a") as log:
+        print(json.dumps(args), file=log)
     issues = data["issues"]
     if args[:2] == ["issue", "list"]:
         print(json.dumps(issues))
         return
     if args[:2] == ["label", "list"]:
         print(json.dumps([dict(name=name) for name in data["labels"]]))
+        return
+    if args[:1] == ["api"] and "--paginate" in args:
+        api_path = args[1]
+        repo = "/".join(api_path.split("/")[1:3])
+        open_pages = data.get("open_pages") or {}
+        if repo not in open_pages:
+            sys.exit(7)
+        payload = open_pages[repo]
+        if payload is None:
+            sys.exit(7)
+        if payload == "bad-json":
+            print("{broken")
+            return
+        print(json.dumps(payload, ensure_ascii=False))
         return
     data["writes"].append(args)
     if os.environ.get("FAKE_FAIL_COMMENT") and args[-3].endswith("/comments"):
@@ -85,6 +112,11 @@ class TicketTests(unittest.TestCase):
         self.cli = self.root / "scripts/tickets.py"
         self.cli.parent.mkdir()
         shutil.copyfile(SOURCE / "scripts/tickets.py", self.cli)
+        shutil.copyfile(SOURCE / "scripts/ticket_form.py", self.cli.with_name("ticket_form.py"))
+        shutil.copyfile(SOURCE / "scripts/tickets_check.py", self.cli.with_name("tickets_check.py"))
+        self.valid_body = self.root / "valid-body.md"
+        self.valid_body.write_text(VALID_BODY, encoding="utf-8")
+        self.new_cmd = (*NEW_BASE, "--body-file", str(self.valid_body))
         self.todos = self.root / "TODOS.md"
         self.todos.write_text("sentinel")
         self.ledger = self.root / "docs/development/deliveries.md"
@@ -108,14 +140,14 @@ class TicketTests(unittest.TestCase):
 
     def test_mixed_list_show_new(self):
         self.mixed()
-        for args in [("list", "--json"), NEW]:
+        for args in [("list", "--json"), self.new_cmd]:
             result = subprocess.run([sys.executable, self.cli, *args], cwd=self.root,
                                     env=dict(os.environ, SK_GH_BIN=str(self.binary)),
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr.count("#126 RIV-089"), 1)
             self.assertIn("zh、module、version", result.stderr)
-            if args == NEW:
+            if args == self.new_cmd:
                 self.assertIn("RIV-090 ", result.stdout)
             else:
                 self.assertEqual([r["id"] for r in json.loads(result.stdout)], ["RIV-001", "RIV-086"])
@@ -163,7 +195,7 @@ class TicketTests(unittest.TestCase):
         self.assertIn("截斷", self.command("list", code=2))
 
     def test_lifecycle(self):
-        self.assertIn("RIV-001 https://example.invalid/issues/11", self.command(*NEW))
+        self.assertIn("RIV-001 https://example.invalid/issues/11", self.command(*self.new_cmd))
         self.command("set-status", "RIV-001", "in-progress")
         self.command("set-status", "RIV-001", "review")
         self.ledger.write_text('```json\n{"work_ids":["RIV-001"],"delivered_on":"2026-12-01"}\n```')
@@ -171,13 +203,17 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertIsInstance(rows[0]["age_days"], int)
         self.assertEqual(rows[0]["labels"], ["module:test", "status:review"])
-        self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["note"], "first\nsecond")
+        self.assertEqual(
+            json.loads(self.command("show", "RIV-001", "--json"))["note"],
+            VALID_BODY.rstrip("\n") + "\n\nfirst\nsecond",
+        )
         self.command("export")
-        self.assertIn("- [r] **RIV-001 TEST: A ticket** — zh: 測試; module: test; version: -; first; second",
-                      self.todos.read_text())
+        todos_text = self.todos.read_text()
+        self.assertIn("- [r] **RIV-001 TEST: A ticket** — zh: 測試; module: test; version: -; ### 目的分類;", todos_text)
+        self.assertIn("first; second", todos_text)
         self.command("set-status", "RIV-001", "open")
         self.assertIn("- [ ]", self.command("list"))
-        self.assertIn("found 2", self.command(*NEW, code=1, FAKE_RACE="1"))
+        self.assertIn("found 2", self.command(*self.new_cmd, code=1, FAKE_RACE="1"))
 
     def seed(self, *states):
         data = json.loads(self.db.read_text())
@@ -201,7 +237,7 @@ class TicketTests(unittest.TestCase):
         latest = datetime.fromisoformat("2026-12-23T20:00:00+00:00").astimezone().date()
         self.assertEqual(self.ledger.read_bytes(), original.replace("null", f'"{latest}"', 1).encode())
         self.assertIn("Updated 0", self.command("sync-accepted"))
-        self.assertIn("RIV-007", self.command(*NEW))
+        self.assertIn("RIV-007", self.command(*self.new_cmd))
 
     def test_sync_accepted_leaves_the_version_that_failed(self):
         self.seed("COMPLETED")
@@ -219,7 +255,7 @@ class TicketTests(unittest.TestCase):
         self.seed("review", None)
         self.ledger.write_text("")
         for args in [("set-status", "RIV-001", "open"), ("mark-released", "RIV-002", "1.0.0", "abc1234"),
-                     ("export",), ("sync-accepted",), NEW]:
+                     ("export",), ("sync-accepted",), self.new_cmd]:
             self.command(*args)
         data = json.loads(self.db.read_text())
         self.assertTrue(all(row["state"] == "OPEN" for row in data["issues"]))
@@ -369,7 +405,7 @@ else:
         return row["version"], row["status"]
 
     def test_only_acceptance_returns_a_released_ticket(self):
-        self.command(*NEW)
+        self.command(*self.new_cmd)
         self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
         for status in ("open", "in-progress"):
             self.assertIn("only acceptance and a release",
@@ -377,7 +413,7 @@ else:
         self.assertEqual(self.version("RIV-001"), ("1.2.3", "review"))
 
     def test_an_old_recovery_command_does_not_replace_a_newer_version(self):
-        self.command(*NEW)
+        self.command(*self.new_cmd)
         self.returned("RIV-001", "1.10.0")
         before = self.db.read_text()
         for version in ("1.9.9", "1.10.0"):
@@ -386,8 +422,8 @@ else:
         self.assertEqual(self.db.read_text(), before)
 
     def test_recovery_completes_a_new_and_a_returned_ticket(self):
-        self.command(*NEW)
-        self.command(*NEW)
+        self.command(*self.new_cmd)
+        self.command(*self.new_cmd)
         self.returned("RIV-002", "1.2.3")
         self.command("mark-released", "RIV-001", "1.2.4", "abc1234")  # then the release stopped
         for ticket in ("RIV-001", "RIV-002"):
@@ -396,7 +432,7 @@ else:
         self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.2.4 (abc1234)"] * 2)
 
     def test_mark_released_sets_version_review_and_comment(self):
-        self.command(*NEW)
+        self.command(*self.new_cmd)
         self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
         row = json.loads(self.command("show", "RIV-001", "--json"))
         self.assertEqual((row["version"], row["status"]), ("1.2.3", "review"))
@@ -420,7 +456,7 @@ else:
         self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
 
     def test_unreadable(self):
-        for args in [("list",), ("show", "RIV-001"), NEW, ("set-status", "RIV-001", "open"),
+        for args in [("list",), ("show", "RIV-001"), self.new_cmd, ("set-status", "RIV-001", "open"),
                      ("export",), ("sync-accepted",)]:
             self.assertIn("Tickets not readable", self.command(*args, code=2, SK_GH_BIN=str(self.root / "missing")))
         for script in ("exit 1", "echo invalid"):
@@ -428,6 +464,242 @@ else:
             self.assertIn("Tickets not readable", self.command("export", code=2))
         self.assertEqual(self.todos.read_text(), "sentinel")
 
+
+    def test_form_prints_empty_form_without_calling_gh(self):
+        out = self.command("form")
+        for heading in ("### 目的分類", "### 背景與目的", "### 規格說明", "### 驗收標準 (AC)", "### 相依性"):
+            self.assertIn(heading, out)
+        self.assertFalse((self.root / "calls.log").exists())
+
+    def test_new_without_body_file_refuses_with_empty_form_and_no_gh_call(self):
+        before = self.db.read_text()
+        err = self.command(*NEW_BASE, code=2)
+        self.assertIn("### 目的分類", err)
+        self.assertIn("### 驗收標準 (AC)", err)
+        self.assertEqual(self.db.read_text(), before)
+        self.assertFalse((self.root / "calls.log").exists())
+        self.assertEqual(self.todos.read_text(), "sentinel")
+
+    def test_new_with_invalid_body_file_refuses_with_all_findings_and_no_write(self):
+        bad_file = self.root / "bad.md"
+        bad_file.write_text("### 目的分類\n待補\n\n### 規格說明\n只寫一句\n", encoding="utf-8")
+        before = self.db.read_text()
+        err = self.command(
+            "new", "--slug", "TEST", "--title", "A ticket", "--zh", "測試", "--module", "test",
+            "--body-file", str(bad_file), code=2,
+        )
+        for expected in ("section-empty", "section-missing", "flow-data", "flow-permission", "non-goal"):
+            self.assertIn(expected, err)
+        self.assertEqual(self.db.read_text(), before)
+        self.assertFalse((self.root / "calls.log").exists())
+        self.assertEqual(self.todos.read_text(), "sentinel")
+
+    def test_new_with_warning_only_body_creates_issue(self):
+        eight = "\n".join(f"- [ ] 驗收項目 {idx}" for idx in range(1, 9))
+        warn_file = self.root / "warn.md"
+        warn_file.write_text(VALID_BODY.replace("- [ ] 缺少章節時拒絕開票且不寫入 GitHub", eight), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, self.cli, "new", "--slug", "TEST", "--title", "Warn ticket",
+             "--zh", "警告票", "--module", "test", "--body-file", str(warn_file)],
+            cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("RIV-001 ", result.stdout)
+        self.assertIn("too-many-criteria", result.stderr)
+
+    def test_check_reads_all_open_pages_and_never_writes(self):
+        data = json.loads(self.db.read_text())
+        good = dict(number=1, title="RIV-001 [BE] 檢查格式", state="open",
+                    type=dict(name="Feature"), labels=[], body=VALID_BODY)
+        bad = dict(number=2, title="RIV-002 [BE] 缺章節", state="open",
+                   type=dict(name="Bug"), labels=[], body="只有一行")
+        pr = dict(number=3, title="PR ignored", state="open", pull_request={})
+        data["open_pages"] = {"owner/demo": [[good, pr], [bad]]}
+        self.db.write_text(json.dumps(data))
+
+        text_result = subprocess.run(
+            [sys.executable, self.cli, "check", "--repo", "owner/demo"],
+            cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+        )
+        self.assertEqual(text_result.returncode, 1)
+        self.assertIn("共讀 2 張，合格 1 張，不合格 1 張", text_result.stdout)
+        self.assertIn("#2 RIV-002", text_result.stdout)
+
+        json_result = subprocess.run(
+            [sys.executable, self.cli, "check", "--repo", "owner/demo", "--json"],
+            cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+        )
+        self.assertEqual(json_result.returncode, 1)
+        payload = json.loads(json_result.stdout)
+        self.assertEqual((payload["total"], payload["ok"], payload["invalid"]), (2, 1, 1))
+        self.assertEqual(json.loads(self.db.read_text())["writes"], [])
+
+        data = json.loads(self.db.read_text())
+        data["open_pages"] = {"owner/clean": [[good]]}
+        self.db.write_text(json.dumps(data))
+        clean_out = self.command("check", "--repo", "owner/clean")
+        self.assertIn("共讀 1 張，合格 1 張，不合格 0 張", clean_out)
+
+    def test_check_summary_table_sorting_and_summary_option(self):
+        from scripts import ticket_form, tickets_check
+
+        form_src = Path(ticket_form.__file__).read_text(encoding="utf-8")
+        codes = set(re.findall(r'Finding\("([a-z-]+)"', form_src))
+        self.assertTrue(codes)
+        for code in codes:
+            self.assertIn(code, tickets_check.FINDING_NAMES)
+            self.assertTrue(tickets_check.FINDING_NAMES[code].strip())
+
+        good = dict(number=1, title="RIV-001 [BE] 合格票", state="open",
+                    type=dict(name="Feature"), labels=[], body=VALID_BODY)
+        missing_two_sections = dict(
+            number=2,
+            title="RIV-002 [BE] 缺兩個章節與三條固定行",
+            state="open",
+            type=dict(name="Feature"),
+            labels=[],
+            body="### 規格說明\n只寫規格沒有固定行\n\n### 驗收標準 (AC)\n- [ ] 驗證一項\n",
+        )
+        missing_three_lines = dict(
+            number=3,
+            title="RIV-003 [BE] 缺三條固定行",
+            state="open",
+            type=dict(name="Feature"),
+            labels=[],
+            body=(
+                "### 目的分類\n目的說明。\n\n"
+                "### 背景與目的\n背景說明。\n\n"
+                "### 規格說明\n沒有回答固定行。\n\n"
+                "### 驗收標準 (AC)\n- [ ] 驗證一項\n"
+            ),
+        )
+        missing_flow_and_many_ac = dict(
+            number=4,
+            title="RIV-004 [BE] 缺資料流與權限且驗收過多",
+            state="open",
+            type=dict(name="Feature"),
+            labels=[],
+            body=(
+                "### 目的分類\n目的說明。\n\n"
+                "### 背景與目的\n背景說明。\n\n"
+                "### 規格說明\n規格說明。\n- 不做：不改前端\n\n"
+                "### 驗收標準 (AC)\n" + "\n".join(f"- [ ] 條件 {idx}" for idx in range(1, 9)) + "\n"
+            ),
+        )
+        data = json.loads(self.db.read_text())
+        data["open_pages"] = {
+            "owner/summary": [[good, missing_two_sections, missing_three_lines, missing_flow_and_many_ac]],
+            "owner/clean": [[good]],
+        }
+        self.db.write_text(json.dumps(data))
+
+        full_res = subprocess.run(
+            [sys.executable, self.cli, "check", "--repo", "owner/summary"],
+            cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+        )
+        self.assertEqual(full_res.returncode, 1)
+        full_lines = full_res.stdout.splitlines()
+        self.assertEqual(full_lines[0], "owner/summary 共讀 4 張，合格 1 張，不合格 3 張，含警告 1 張")
+        self.assertIn("代碼", full_lines[1])
+        self.assertIn("項目", full_lines[1])
+        self.assertIn("票數", full_lines[1])
+        expected_rows = [
+            ("flow-data", tickets_check.FINDING_NAMES["flow-data"], "3"),
+            ("flow-permission", tickets_check.FINDING_NAMES["flow-permission"], "3"),
+            ("non-goal", tickets_check.FINDING_NAMES["non-goal"], "2"),
+            ("section-missing", tickets_check.FINDING_NAMES["section-missing"], "1"),
+            ("too-many-criteria", tickets_check.FINDING_NAMES["too-many-criteria"], "1"),
+        ]
+        for offset, (code, zh_name, count_str) in enumerate(expected_rows, start=2):
+            self.assertEqual(full_lines[offset].split(), [code, zh_name, count_str])
+        self.assertTrue(full_lines[7].startswith("#2 "))
+        self.assertIn("#3 ", full_res.stdout)
+        self.assertIn("#4 ", full_res.stdout)
+
+        summary_res = subprocess.run(
+            [sys.executable, self.cli, "check", "--repo", "owner/summary", "--summary"],
+            cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+        )
+        self.assertEqual(summary_res.returncode, 1)
+        self.assertEqual(summary_res.stdout.splitlines(), full_lines[:7])
+        self.assertNotIn("#2 ", summary_res.stdout)
+
+        clean_summary = subprocess.run(
+            [sys.executable, self.cli, "check", "--repo", "owner/clean", "--summary"],
+            cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+        )
+        self.assertEqual(clean_summary.returncode, 0)
+        self.assertEqual(clean_summary.stdout.splitlines(), ["owner/clean 共讀 1 張，合格 1 張，不合格 0 張"])
+
+    def test_check_broken_pipe_has_no_python_error(self):
+        many = [
+            dict(number=idx, title=f"ERP-{idx} [BE] 缺少章節的測試票單 {idx}", state="open",
+                 type=dict(name="Bug"), labels=[], body="只有一行內容")
+            for idx in range(1, 251)
+        ]
+        data = json.loads(self.db.read_text())
+        data["open_pages"] = {"owner/many": [many]}
+        self.db.write_text(json.dumps(data))
+        env = {**os.environ, "SK_GH_BIN": str(self.binary)}
+
+        with subprocess.Popen(
+            [sys.executable, self.cli, "check", "--repo", "owner/many"],
+            cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as producer:
+            with subprocess.Popen(
+                ["head", "-n", "3"],
+                stdin=producer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as head:
+                assert producer.stdout is not None
+                producer.stdout.close()
+                head_out, head_err = head.communicate(timeout=10)
+                head_code = head.returncode
+            assert producer.stderr is not None
+            prod_err = producer.stderr.read()
+            producer.stderr.close()
+            producer.wait(timeout=10)
+        self.assertEqual(head_code, 0)
+        self.assertEqual(head_err, "")
+        self.assertEqual(len(head_out.splitlines()), 3)
+        self.assertEqual(prod_err, "")
+        self.assertNotIn("BrokenPipeError", prod_err)
+        self.assertNotIn("Traceback", prod_err)
+
+    def test_check_unreadable_or_incomplete_reports_unreadable(self):
+        for payload in (None, "bad-json", {"incomplete": True}, [[{"number": "bad", "title": "x"}]]):
+            data = json.loads(self.db.read_text())
+            data["open_pages"] = {"owner/fail": payload}
+            self.db.write_text(json.dumps(data))
+            err = self.command("check", "--repo", "owner/fail", code=2)
+            self.assertIn("未判讀", err)
+            res_json = subprocess.run(
+                [sys.executable, self.cli, "check", "--repo", "owner/fail", "--json"],
+                cwd=self.root, env={**os.environ, "SK_GH_BIN": str(self.binary)}, text=True, capture_output=True,
+            )
+            self.assertEqual(res_json.returncode, 2)
+            self.assertEqual(json.loads(res_json.stdout)["status"], "未判讀")
+
+    def test_export_reads_old_new_and_web_form_tickets(self):
+        data = json.loads(self.db.read_text())
+        old_ticket = issue(11, "RIV-001 OLD: Legacy note")
+        new_cli_ticket = dict(
+            issue(12, "RIV-002 NEW: Form body"),
+            body="zh: 新格式\nmodule: dev.tickets\nversion: -\n\n" + VALID_BODY,
+        )
+        web_form_ticket = dict(
+            issue(13, "RIV-003 [BE] 網頁表單開票"),
+            body=VALID_BODY,
+            labels=[dict(name="module:dev.tickets")],
+        )
+        data["issues"].extend([old_ticket, new_cli_ticket, web_form_ticket])
+        self.db.write_text(json.dumps(data))
+
+        self.command("export")
+        ticket_lines = [line for line in self.todos.read_text().splitlines() if line.startswith("- [")]
+        self.assertEqual(len(ticket_lines), 3)
+        self.assertIn("RIV-001 OLD: Legacy note", ticket_lines[0])
+        self.assertIn("RIV-002 NEW: Form body", ticket_lines[1])
+        self.assertIn("RIV-003 [BE] 網頁表單開票", ticket_lines[2])
 
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":

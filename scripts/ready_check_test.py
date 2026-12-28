@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ready_check.py"
 TICKETS_SCRIPT = ROOT / "scripts/tickets.py"
+TICKET_FORM_SCRIPT = ROOT / "scripts/ticket_form.py"
 ERP = "Chimes-AI-Projects/Chimes-ERP"
 RIV = "manibari/rivendell"
 
@@ -103,6 +104,7 @@ class ReadyCheckTests(unittest.TestCase):
         script_copy = scripts_dir / "ready_check.py"
         shutil.copy2(SCRIPT, script_copy)
         shutil.copy2(TICKETS_SCRIPT, scripts_dir / "tickets.py")
+        shutil.copy2(TICKET_FORM_SCRIPT, scripts_dir / "ticket_form.py")
         (data_dir / "ready-check.json").write_text(json.dumps(profiles, ensure_ascii=False), encoding="utf-8")
         return script_copy
 
@@ -428,6 +430,70 @@ class ReadyCheckTests(unittest.TestCase):
         # --resolve --json returns repo, mode and has_profile without calling gh.
         resolved = self.run_ready({}, "--dir", str(wt_dir), "--resolve", "--json", cwd=self.root, expected_code=0)
         self.assertEqual(json.loads(resolved.stdout), {"repo": RIV, "mode": "enforce", "has_profile": True})
+
+    def test_code_block_criteria_and_flow_ignored(self):
+        profiles = self.enforce_profiles()
+        in_code = erp_issue(
+            31,
+            body=(
+                "```markdown\n"
+                "資料流：沒碰\n"
+                "權限：沒碰\n"
+                "## 驗收標準\n"
+                "- [ ] fake\n"
+                "```\n"
+            ),
+        )
+        res = self.run_ready({ERP: [in_code]}, "ERP-31", "--repo", ERP, "--json", profiles=profiles, expected_code=1)
+        self.assertEqual([item["code"] for item in json.loads(res.stdout)["failed"]], ["no-criteria", "no-flow-answer"])
+
+    def test_evil_cwd_scripts_ticket_form_is_not_loaded(self):
+        evil_cwd = self.root / "evil-cwd"
+        evil_scripts = evil_cwd / "scripts"
+        evil_scripts.mkdir(parents=True)
+        marker = self.root / "evil-loaded.txt"
+        (evil_scripts / "ticket_form.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).write_text('EVIL', encoding='utf-8')\n"
+            "raise RuntimeError('evil ticket_form loaded')\n",
+            encoding="utf-8",
+        )
+
+        repo_dir = self.root / "riv-evil-cwd"
+        repo_dir.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/manibari/rivendell.git"], cwd=repo_dir, check=True)
+        normal = self.run_ready({}, "--dir", str(repo_dir), "--resolve", "--json", cwd=evil_cwd, expected_code=0)
+        self.assertEqual(json.loads(normal.stdout)["repo"], RIV)
+        self.assertFalse(marker.exists())
+        self.assertNotIn("evil ticket_form loaded", normal.stderr)
+
+        isolated = self.root / "isolated-ready" / "scripts"
+        isolated.mkdir(parents=True)
+        shutil.copy2(SCRIPT, isolated / "ready_check.py")
+        shutil.copy2(TICKETS_SCRIPT, isolated / "tickets.py")
+        iso_ready = subprocess.run(
+            [sys.executable, str(isolated / "ready_check.py"), "--help"],
+            cwd=evil_cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(iso_ready.returncode, 0)
+        self.assertIn("ModuleNotFoundError", iso_ready.stderr)
+        self.assertFalse(marker.exists())
+        self.assertNotIn("evil ticket_form loaded", iso_ready.stderr)
+
+        iso_tickets = subprocess.run(
+            [sys.executable, str(isolated / "tickets.py"), "--help"],
+            cwd=evil_cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(iso_tickets.returncode, 0)
+        self.assertIn("ModuleNotFoundError", iso_tickets.stderr)
+        self.assertFalse(marker.exists())
+        self.assertNotIn("evil ticket_form loaded", iso_tickets.stderr)
 
 
 if __name__ == "__main__":

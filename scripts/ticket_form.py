@@ -1,0 +1,392 @@
+"""Unified ticket form definition and validator (pure, no network or file I/O)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+import re
+
+
+@dataclass(frozen=True)
+class SectionSpec:
+    key: str
+    label: str
+    required: bool
+
+
+class FormRejected(Exception):
+    pass
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    section: str
+    message: str
+    severity: str = "error"
+
+    def to_dict(self) -> dict[str, str]:
+        return {"code": self.code, "severity": self.severity, "section": self.section, "message": self.message}
+
+@dataclass(frozen=True)
+class ParsedSection:
+    spec: SectionSpec
+    heading: str
+    level: int
+    line_no: int
+    lines: tuple[str, ...]
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+SECTIONS: tuple[SectionSpec, ...] = (
+    SectionSpec("目的分類", "目的分類", True),
+    SectionSpec("背景與目的", "背景與目的", True),
+    SectionSpec("規格說明", "規格說明", True),
+    SectionSpec("相依性", "相依性", False),
+    SectionSpec("驗收標準", "驗收標準 (AC)", True),
+)
+SECTION_ORDER: dict[str, int] = {spec.key: idx for idx, spec in enumerate(SECTIONS)}
+FLOW_KEYS: tuple[str, str] = ("資料流", "權限")
+FIXED_LINES: tuple[str, str, str] = ("資料流", "權限", "不做")
+BUG_FIELDS: tuple[str, str, str] = ("重現步驟", "預期", "實際")
+MAX_CRITERIA = 7
+RIVENDELL_HEADER_KEYS: tuple[str, str, str] = ("zh", "module", "version")
+RIVENDELL_BODY_RE = re.compile(r"zh: *([^\n]*)\nmodule: *([^\n]+)\nversion: *([^\n]+)(?:\n\n(.*))?", re.S)
+RIVENDELL_HEADER_ERROR = "格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行"
+
+FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+HEADING_RE = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+(\S.*)$")
+TASK_BOX_ANY_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\](?:[ \t]+.*)?$")
+LIST_MARK_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?")
+TITLE_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+(?=$|\s)")
+TITLE_AREA_RE = re.compile(r"^\[[^\]]+\](?=$|\s)")
+TITLE_SLUG_RE = re.compile(r"^[A-Z0-9-]+:")
+
+SAMPLE_PROMPTS: dict[str, tuple[str, ...]] = {
+    "目的分類": ("（一句話說明誰從這張票得到什麼）",),
+    "背景與目的": ("（引用原話；若是錯誤修復，請補上重現步驟、預期、實際）",),
+    "規格說明": ("（說明要改什麼）", "- 資料流：碰到／沒碰（說明）", "- 權限：碰到／沒碰（說明）", "- 不做：待補"),
+    "驗收標準": ("- [ ] 待補",),
+    "相依性": ("（有相依時才填理由；相依連結請用 GitHub blocked by）",),
+}
+ALL_SAMPLE_LINES: frozenset[str] = frozenset(line.strip() for lines in SAMPLE_PROMPTS.values() for line in lines)
+PLACEHOLDER_TOKENS: frozenset[str] = frozenset({"_no response_", "no response", "n/a", "na", "tbd", "todo", "待補", "待補充", "...", "…", "-"})
+
+
+def normalize_newlines(text: str | None) -> str:
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def empty_form() -> str:
+    return "\n\n".join(f"### {spec.label}\n" + "\n".join(SAMPLE_PROMPTS[spec.key]) for spec in SECTIONS) + "\n"
+
+
+def parse_rivendell_body(text: str | None) -> tuple[str, str, str, str | None]:
+    match = RIVENDELL_BODY_RE.fullmatch(normalize_newlines(text).rstrip("\n"))
+    if not match:
+        raise ValueError(RIVENDELL_HEADER_ERROR)
+    return match.groups()
+
+
+def has_rivendell_header(text: str | None) -> bool:
+    return RIVENDELL_BODY_RE.fullmatch(normalize_newlines(text).rstrip("\n")) is not None
+
+
+def strip_rivendell_header(text: str | None) -> str:
+    normalized = normalize_newlines(text)
+    match = RIVENDELL_BODY_RE.fullmatch(normalized.rstrip("\n"))
+    return (match.group(4) or "") if match else normalized
+
+
+def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
+    fence_char, fence_len = "", 0
+    for line_no, line in enumerate(normalize_newlines(text).splitlines(), 1):
+        fence_match = FENCE_RE.match(line)
+        if not fence_char:
+            if fence_match:
+                marker, rest = fence_match.group(1), fence_match.group(2)
+                if not (marker[0] == "`" and "`" in rest):
+                    fence_char, fence_len = marker[0], len(marker)
+                    yield line_no, line, True
+                    continue
+            yield line_no, line, False
+        else:
+            yield line_no, line, True
+            if fence_match:
+                marker, rest = fence_match.group(1), fence_match.group(2)
+                if marker[0] == fence_char and len(marker) >= fence_len and not rest.strip():
+                    fence_char, fence_len = "", 0
+
+
+def iter_non_code_lines(text: str) -> Iterator[tuple[int, str]]:
+    for line_no, line, in_code in _iter_lines_with_code_flag(text):
+        if not in_code:
+            yield line_no, line
+
+
+def iter_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Iterator[tuple[int, int, str]]:
+    for line_no, line in iter_non_code_lines(text):
+        match = HEADING_RE.match(line)
+        if match and min_level <= len(match.group(1)) <= max_level:
+            yield line_no, len(match.group(1)), match.group(2).strip()
+
+
+def match_section_spec(heading_title: str) -> SectionSpec | None:
+    return next((spec for spec in SECTIONS if heading_title.startswith(spec.key)), None)
+
+
+def missing_section_headings(text: str, required: Iterable[str]) -> list[str]:
+    headings = [title for _, _, title in iter_headings(text, min_level=2, max_level=3)]
+    return [sec for sec in required if not any(title.startswith(sec) for title in headings)]
+
+
+def has_form_sections(text: str) -> bool:
+    return any(match_section_spec(title) is not None for _, _, title in iter_headings(text))
+
+
+def parse_sections(text: str) -> list[ParsedSection]:
+    sections: list[ParsedSection] = []
+    cur_spec: SectionSpec | None = None
+    cur_heading, cur_level, cur_line = "", 0, 0
+    cur_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal cur_spec, cur_lines
+        if cur_spec is not None:
+            sections.append(ParsedSection(cur_spec, cur_heading, cur_level, cur_line, tuple(cur_lines)))
+            cur_spec, cur_lines = None, []
+
+    for line_no, line, in_code in _iter_lines_with_code_flag(text):
+        if not in_code and (match := HEADING_RE.match(line)):
+            level, title = len(match.group(1)), match.group(2).strip()
+            spec = match_section_spec(title) if 2 <= level <= 3 else None
+            if spec is not None:
+                flush()
+                cur_spec, cur_heading, cur_level, cur_line = spec, title, level, line_no
+                continue
+            if cur_spec is not None and level <= cur_level:
+                flush()
+                continue
+        if cur_spec is not None:
+            cur_lines.append(line)
+    flush()
+    return sections
+
+
+def is_placeholder_value(value: str) -> bool:
+    raw = value.strip()
+    if not raw or raw in ALL_SAMPLE_LINES:
+        return True
+    cleaned = LIST_MARK_RE.sub("", raw).strip().strip("（）()「」『』[]*` ").lower()
+    return not cleaned or cleaned in PLACEHOLDER_TOKENS
+
+
+def is_placeholder_section(text: str) -> bool:
+    for _, line in iter_non_code_lines(text):
+        stripped = line.strip()
+        if not stripped or stripped in ALL_SAMPLE_LINES or is_placeholder_value(stripped):
+            continue
+        box_match = TASK_BOX_TEXT_RE.match(stripped)
+        if box_match and is_placeholder_value(box_match.group(1)):
+            continue
+        return False
+    return True
+
+
+def has_flow_answer(text: str, key: str) -> bool:
+    line_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?{re.escape(key)}[：:][ \t]*(碰到|沒碰)(.*)$")
+    for _, line in iter_non_code_lines(text):
+        match = line_re.match(line)
+        if not match:
+            continue
+        answer, rest = match.group(1), match.group(2)
+        other = "沒碰" if answer == "碰到" else "碰到"
+        if not re.match(rf"^[ \t]*(?:/|／|\||或)[ \t]*{other}", rest):
+            return True
+    return False
+
+
+def missing_flow_answers(text: str) -> list[str]:
+    return [key for key in FLOW_KEYS if not has_flow_answer(text, key)]
+
+
+def has_non_goal(text: str) -> bool:
+    line_re = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?不做[：:][ \t]*(.*)$")
+    return any(
+        (match := line_re.match(line)) and not is_placeholder_value(match.group(1))
+        for _, line in iter_non_code_lines(text)
+    )
+
+
+def _iter_section_lines(text: str, heading_prefix: str) -> Iterator[str]:
+    section_level: int | None = None
+    for _, line in iter_non_code_lines(text):
+        if match := HEADING_RE.match(line):
+            level, title = len(match.group(1)), match.group(2).strip()
+            if section_level is None:
+                section_level = level if title.startswith(heading_prefix) else None
+            elif level <= section_level:
+                section_level = level if title.startswith(heading_prefix) else None
+            continue
+        if section_level is not None:
+            yield line
+
+
+def criteria_items(text: str, *, heading_prefix: str = "驗收標準", ignore_placeholders: bool = False) -> list[str]:
+    return [
+        match.group(1).strip()
+        for line in _iter_section_lines(text, heading_prefix)
+        if (match := TASK_BOX_TEXT_RE.match(line))
+        and (not ignore_placeholders or not is_placeholder_value(match.group(1)))
+    ]
+
+
+def has_criteria(text: str, heading: str = "驗收標準") -> bool:
+    return bool(criteria_items(text, heading_prefix=heading))
+
+
+def count_criteria(text: str, *, heading_prefix: str = "驗收") -> int:
+    return sum(1 for line in _iter_section_lines(text, heading_prefix) if TASK_BOX_ANY_RE.match(line))
+
+
+def check_title(title: str | None) -> list[Finding]:
+    raw = (title or "").strip()
+    if not raw or "\n" in raw or "\r" in raw:
+        return [Finding("title-missing", "標題", "標題不可空白或換行，請補上一句說明完成後的改變。")]
+    rest = TITLE_SLUG_RE.sub("", TITLE_AREA_RE.sub("", TITLE_ID_RE.sub("", raw).strip()).strip()).strip()
+    if len(rest.strip(":：-— ")) < 2:
+        return [Finding("title-no-sentence", "標題", "標題缺少說明句子，請補上一句說明完成後的改變。")]
+    return []
+
+
+def resolve_bug_kind(*, issue_type: str | None = None, labels: Iterable[str] = (), kind: str | None = None) -> str:
+    label_set = {item.strip().lower() for item in labels if isinstance(item, str)}
+    norm_type, norm_kind = (issue_type or "").strip().lower(), (kind or "").strip().lower()
+    if norm_type == "bug" or "kind:fix" in label_set or norm_kind in ("fix", "bug"):
+        return "bug"
+    if norm_type in ("feature", "task") or (label_set & {"kind:feature", "kind:task"}) or norm_kind in ("feature", "task"):
+        return "other"
+    return "unknown"
+
+
+def _has_bug_field(lines: list[str], key: str) -> bool:
+    key_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?{re.escape(key)}[^\n：:]{{0,6}}(?:\*\*)?[：:][ \t]*(.*)$")
+    subhead_re = re.compile(rf"^[ \t]*#{{4,6}}[ \t]+{re.escape(key)}")
+    for idx, line in enumerate(lines):
+        if match := key_re.match(line):
+            if not is_placeholder_value(match.group(1)):
+                return True
+            if idx + 1 < len(lines) and not is_placeholder_value(lines[idx + 1]):
+                next_line = lines[idx + 1].lstrip("-*+ \t")
+                if not any(next_line.startswith(other) for other in BUG_FIELDS):
+                    return True
+        if subhead_re.match(line):
+            for follow in lines[idx + 1 :]:
+                if HEADING_RE.match(follow):
+                    break
+                if follow.strip() and not is_placeholder_value(follow):
+                    return True
+    return False
+
+
+def missing_bug_fields(section_text: str) -> list[str]:
+    lines = [line for _, line in iter_non_code_lines(section_text)]
+    return [field for field in BUG_FIELDS if not _has_bug_field(lines, field)]
+
+
+def _check_section_structure(parsed: list[ParsedSection]) -> tuple[list[Finding], dict[str, ParsedSection]]:
+    findings: list[Finding] = []
+    first_by_key: dict[str, ParsedSection] = {}
+    duplicates: set[str] = set()
+    for sec in parsed:
+        if sec.spec.key in first_by_key:
+            duplicates.add(sec.spec.key)
+        else:
+            first_by_key[sec.spec.key] = sec
+
+    for spec in SECTIONS:
+        if spec.key in duplicates:
+            findings.append(Finding("section-duplicate", spec.label, f"「{spec.label}」章節重複出現，請合併為一個章節。"))
+
+    max_order, seen_order = -1, set()
+    for sec in parsed:
+        if sec.spec.key in seen_order or sec.spec.key == "相依性":
+            continue
+        seen_order.add(sec.spec.key)
+        order = SECTION_ORDER[sec.spec.key]
+        if order < max_order:
+            findings.append(
+                Finding("section-order", sec.spec.label, f"「{sec.spec.label}」章節順序與建議不符，建議依序排列：目的分類、背景與目的、規格說明、相依性、驗收標準 (AC)。", severity="warning")
+            )
+        else:
+            max_order = order
+
+    valid: dict[str, ParsedSection] = {}
+    for spec in SECTIONS:
+        sec = first_by_key.get(spec.key)
+        if sec is None:
+            if spec.required:
+                findings.append(Finding("section-missing", spec.label, f"缺少必填章節「{spec.label}」，請補上「### {spec.label}」與內容。"))
+        elif is_placeholder_section(sec.text):
+            if spec.required:
+                findings.append(Finding("section-empty", spec.label, f"「{spec.label}」沒有實質內容或僅留範本字樣，請補上具體說明。"))
+        else:
+            valid[spec.key] = sec
+    return findings, valid
+
+
+def check_ticket(
+    title: str | None, text: str | None, *, labels: Iterable[str] = (), issue_type: str | None = None, kind: str | None = None,
+) -> list[Finding]:
+    """Validate ticket title and markdown body against the unified form."""
+    findings = list(check_title(title))
+    struct_findings, valid = _check_section_structure(parse_sections(strip_rivendell_header(text)))
+    findings.extend(struct_findings)
+
+    if "規格說明" in valid:
+        spec_text = valid["規格說明"].text
+        if not has_flow_answer(spec_text, "資料流"):
+            findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請補上「資料流：碰到（說明）」或「資料流：沒碰」。"))
+        if not has_flow_answer(spec_text, "權限"):
+            findings.append(Finding("flow-permission", "規格說明", "「規格說明」缺少有效回答，請補上「權限：碰到（說明）」或「權限：沒碰」。"))
+        if not has_non_goal(spec_text):
+            findings.append(Finding("non-goal", "規格說明", "「規格說明」缺少「不做：」說明，請補上本票明確不做的範圍。"))
+
+    if "驗收標準" in valid:
+        boxes = [
+            match.group(1).strip()
+            for _, line in iter_non_code_lines(valid["驗收標準"].text)
+            if (match := TASK_BOX_TEXT_RE.match(line)) and not is_placeholder_value(match.group(1))
+        ]
+        if not boxes:
+            findings.append(Finding("no-criteria", "驗收標準 (AC)", "「驗收標準 (AC)」缺少有文字的核取方塊，請補上至少 1 項「- [ ] ...」。"))
+        elif len(boxes) > MAX_CRITERIA:
+            findings.append(
+                Finding("too-many-criteria", "驗收標準 (AC)", f"「驗收標準 (AC)」有 {len(boxes)} 項核取方塊（超過 {MAX_CRITERIA} 項上限），建議拆成多張票。", severity="warning")
+            )
+
+    if "背景與目的" in valid:
+        bug_kind = resolve_bug_kind(issue_type=issue_type, labels=labels, kind=kind)
+        if bug_kind in ("bug", "unknown") and (missing_bug := missing_bug_fields(valid["背景與目的"].text)):
+            joined = "、".join(missing_bug)
+            if bug_kind == "bug":
+                findings.append(Finding("bug-details", "背景與目的", f"錯誤修復票在「背景與目的」缺少：{joined}，請補齊後再送出。"))
+            else:
+                findings.append(
+                    Finding("bug-details", "背景與目的", f"未指定票的類型；若本票為錯誤修復（Bug），請在「背景與目的」補上：{joined}。", severity="warning")
+                )
+    return findings
+
+
+def has_errors(findings: Iterable[Finding]) -> bool:
+    return any(item.severity == "error" for item in findings)
+
+
+def format_findings(findings: Iterable[Finding]) -> str:
+    return "\n".join(
+        f"[{'警告' if item.severity == 'warning' else '錯誤'}] [{item.code}] ({item.section}) {item.message}"
+        for item in findings
+    )

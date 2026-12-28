@@ -1,11 +1,18 @@
 """Read issue metadata and report gaps by repository."""
 
+import argparse
 from collections import Counter, defaultdict
 import json
 import os
 from pathlib import Path
 import re
 import sys
+
+if __package__:
+    from . import ticket_form
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ticket_form
 
 PROFILES = Path(__file__).resolve().parents[1] / "data/issue-check.json"
 
@@ -45,7 +52,7 @@ def label_gaps(issue, profile):
                 yield "field-differs:" + field
 
 
-def gaps(issue, profile, body_pattern):
+def gaps(issue, profile, body_pattern=None):
     title = issue["title"]
     if not re.match(profile["title_pattern"], title):
         yield "title"
@@ -59,13 +66,11 @@ def gaps(issue, profile, body_pattern):
         yield "type"
     yield from label_gaps(issue, profile)
 
-    body = (issue.get("body") or "").replace("\r\n", "\n").rstrip("\n")
-    if profile.get("body_pattern") == "tickets.BODY" and not body_pattern.fullmatch(body):
+    body = issue.get("body") or ""
+    if profile.get("body_pattern") == "tickets.BODY" and not ticket_form.has_rivendell_header(body):
         yield "body:format"
-    headings = re.findall(r"^#{2,3}[ \t]+(.*)", body, re.M)
-    for section in profile["body_sections"]:
-        if not any(text.startswith(section) for text in headings):
-            yield "body:" + section
+    for section in ticket_form.missing_section_headings(body, profile["body_sections"]):
+        yield "body:" + section
 
 
 def inspect_repo(repo, profile, tickets):
@@ -130,3 +135,30 @@ def run(args, tickets):
     if unreadable:
         return 2
     return int(any(report["with_gap"] for report in reports.values()))
+
+
+def main(argv=None):
+    if __package__:
+        from . import tickets
+    else:
+        import tickets
+
+    parser = argparse.ArgumentParser(description="檢查票單資料 / Check issue metadata")
+    parser.add_argument("--repo")
+    parser.add_argument("--limit", type=int, default=20)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--summary", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    try:
+        return run(args, tickets)
+    except tickets.TicketsUnreadable as exc:
+        print(f"無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
+        return 2
+    except (ValueError, OSError) as exc:
+        print(f"操作失敗 / Ticket operation failed: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

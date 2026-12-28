@@ -18,6 +18,8 @@ SCRIPT = Path(__file__).with_name("code-run")
 REPO_ROOT = SCRIPT.resolve().parents[4]
 READY_SCRIPT = REPO_ROOT / "scripts/ready_check.py"
 TICKETS_SCRIPT = REPO_ROOT / "scripts/tickets.py"
+TICKET_FORM_SCRIPT = REPO_ROOT / "scripts/ticket_form.py"
+TICKETS_CHECK_SCRIPT = REPO_ROOT / "scripts/tickets_check.py"
 
 LOADER = SourceFileLoader("code_run_ready_target", str(SCRIPT))
 SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
@@ -113,6 +115,8 @@ class CodeRunReadyTest(unittest.TestCase):
         script_copy = scripts_dir / "ready_check.py"
         shutil.copy2(READY_SCRIPT, script_copy)
         shutil.copy2(TICKETS_SCRIPT, scripts_dir / "tickets.py")
+        shutil.copy2(TICKET_FORM_SCRIPT, scripts_dir / "ticket_form.py")
+        shutil.copy2(TICKETS_CHECK_SCRIPT, scripts_dir / "tickets_check.py")
         (data_dir / "ready-check.json").write_text(json.dumps(profiles, ensure_ascii=False), encoding="utf-8")
         return script_copy
 

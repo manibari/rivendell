@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import tickets
+from scripts import issue_check, tickets
 
 ERP = "Chimes-AI-Projects/Chimes-ERP"
 RIV = "manibari/rivendell"
@@ -76,7 +76,7 @@ class CheckTests(unittest.TestCase):
             real = json.loads((Path(tickets.__file__).parents[1] / "data/issue-check.json").read_text())
             (self.root / "profiles.json").write_text(json.dumps({**real, ERP: profile}))
             extra["SK_ISSUE_PROFILES"] = str(self.root / "profiles.json")
-        result = subprocess.run([sys.executable, tickets.__file__, "check", *args],
+        result = subprocess.run([sys.executable, issue_check.__file__, *args],
                                 env={**os.environ, "SK_GH_BIN": str(self.binary), **extra},
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stderr)
@@ -146,3 +146,8 @@ class CheckTests(unittest.TestCase):
         result = self.check({ERP: None, RIV: []}, "--summary", code=2)
         self.assertIn(ERP, result.stderr)
         self.assertIn(RIV, result.stdout)
+
+    def test_heading_inside_code_block_is_ignored(self):
+        in_code = erp(1, body="## 目的分類\n## 背景與目的\n```\n### 規格說明\n```\n## 驗收標準")
+        result = self.check({ERP: [in_code]}, "--repo", ERP, "--json", code=1)
+        self.assertEqual(json.loads(result.stdout)[ERP]["rows"], [dict(number=1, state="open", gaps=["body:規格說明"])])

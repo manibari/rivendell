@@ -10,9 +10,10 @@ import subprocess
 import sys
 
 if __package__:
-    from . import tickets
+    from . import ticket_form, tickets
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ticket_form
     import tickets
 
 
@@ -21,9 +22,9 @@ GITHUB_REMOTE = re.compile(
     r"(?:https?://|ssh://)?(?:[^/@]+@)?github(?:\.com|-[\w.-]+)(?::\d+)?[/:]([\w.-]+/[\w.-]+)/?",
     re.I,
 )
-HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.*)$")
-TASK_BOX_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
-FLOW_KEYS = ("資料流", "權限")
+has_criteria = ticket_form.has_criteria
+has_flow_answer = ticket_form.has_flow_answer
+missing_flow_answers = ticket_form.missing_flow_answers
 
 
 def parse_github_repo(url: str) -> str | None:
@@ -79,43 +80,6 @@ def fetch_open_issues(repo: str) -> list[dict]:
                 continue
             issues.append(item)
     return issues
-
-
-def has_criteria(body: str, heading: str) -> bool:
-    lines = body.replace("\r\n", "\n").replace("\r", "\n").splitlines()
-    section_level: int | None = None
-    for line in lines:
-        heading_match = HEADING_RE.match(line)
-        if heading_match:
-            level = len(heading_match.group(1))
-            title = heading_match.group(2).strip()
-            if section_level is None:
-                if title.startswith(heading):
-                    section_level = level
-            elif level <= section_level:
-                section_level = level if title.startswith(heading) else None
-            continue
-        if section_level is not None and TASK_BOX_RE.match(line):
-            return True
-    return False
-
-
-def has_flow_answer(body: str, key: str) -> bool:
-    line_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?{re.escape(key)}[：:][ \t]*(碰到|沒碰)(.*)$")
-    for line in body.replace("\r\n", "\n").replace("\r", "\n").splitlines():
-        match = line_re.match(line)
-        if not match:
-            continue
-        answer, rest = match.group(1), match.group(2)
-        other = "沒碰" if answer == "碰到" else "碰到"
-        if re.match(rf"^[ \t]*(?:/|／|\||或)[ \t]*{other}", rest):
-            continue
-        return True
-    return False
-
-
-def missing_flow_answers(body: str) -> list[str]:
-    return [key for key in FLOW_KEYS if not has_flow_answer(body, key)]
 
 
 def find_ticket_issue(ticket: str, issues: list[dict]) -> dict | None:
@@ -178,7 +142,7 @@ def evaluate(
 
     if re.fullmatch(r"RIV-\d+", ticket):
         try:
-            tickets.parse_body(issue.get("body"))
+            ticket_form.parse_rivendell_body(issue.get("body"))
         except ValueError as exc:
             failed.append({"code": "ticket-form", "message": f"#{issue['number']} {ticket}：{exc}"})
 
