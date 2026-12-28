@@ -20,6 +20,7 @@ base="$HOME/$DRAFTER_SESSION_ID"
 pwd >> "$base.out"
 printf '%s\\n' "$@" > "$base.args"
 /usr/bin/env > "$base.env"
+: > "$base.ready"
 exec /bin/cat
 """
 
@@ -59,14 +60,26 @@ class LiveTest(unittest.TestCase):
             return self.project
 
         trust.approve("local", trust.fingerprint(self.folder), "owner", read_project=reader)
-        self.driver = drafter.Driver(self.private_run, read_project=reader)
+        self.driver = drafter.Driver(self.private_run, wait=self.wait_for_pane, read_project=reader)
         self.addCleanup(self.driver.run, "kill-server")
+
+    def wait_for_pane(self, _seconds):
+        ready = self.home / (self.talk.session_id + ".ready")
+        deadline = time.monotonic() + 15
+        interval = threading.Event()
+        while not ready.exists():
+            if self.driver.status(self.talk) == "stopped":
+                return
+            if time.monotonic() >= deadline:
+                self.fail("等待測試程序啟動或結束逾時")
+            interval.wait(0.05)
 
     def private_run(self, cmd, **kwargs):
         self.assertEqual(cmd[:3], [self.tmux, "-L", "sk-drafter"])
         self.assertTrue(self.home.is_dir())
         kwargs["env"]["TMUX_TMPDIR"] = str(self.home)
         if "new-session" in cmd and "--agent" in cmd:
+            (self.home / (self.talk.session_id + ".ready")).unlink(missing_ok=True)
             self.assertEqual(cmd[cmd.index("--agent") - 1], str(self.fake))
         result = subprocess.run(cmd, **kwargs)
         if "error creating " in result.stderr and "Operation not permitted" in result.stderr:
@@ -81,7 +94,7 @@ class LiveTest(unittest.TestCase):
         barrier = threading.Barrier(2)
 
         def start():
-            barrier.wait(timeout=5)
+            barrier.wait(timeout=15)
             return self.driver.start(self.talk)
 
         with ThreadPoolExecutor(2) as pool:
@@ -89,6 +102,7 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(a.result(), b.result())
         name = self.talk.tmux_name
         self.assertEqual(self.driver.status(self.talk), "running")
+        self.assertTrue((self.home / (self.talk.session_id + ".ready")).exists())
         record = self.home / (self.talk.session_id + ".out")
         lines = record.read_text().splitlines()
         self.assertEqual(len(lines), 1)

@@ -18,6 +18,7 @@ class LoginState:
     jti: str | None = field(default=None, repr=False)
     exp: int | None = None
     reason: str | None = None
+    version: int | None = None
 
     @property
     def unavailable(self):
@@ -39,6 +40,16 @@ def check(token: str | None, *, clock=time.time) -> LoginState:
         user_id = int(payload["sub"])
         jti, exp = payload["jti"], payload["exp"]
         version = payload.get("login_version", 1)
+        return check_parent(jti, user_id, version, payload.get("role"), exp, clock=clock)
+    except (JWTError, ValueError, KeyError, TypeError, OverflowError):
+        return LoginState(reason="invalid")
+    except (sqlite3.Error, OSError):
+        return LoginState(reason="unavailable")
+
+
+def check_parent(jti, user_id, version, role, exp, *, clock=time.time) -> LoginState:
+    try:
+        expected_role = role
         if not isinstance(jti, str) or not jti or type(exp) is not int or type(version) is not int:
             return LoginState(reason="invalid")
         if exp <= clock():
@@ -56,13 +67,13 @@ def check(token: str | None, *, clock=time.time) -> LoginState:
     if row is None:
         return LoginState(reason="unknown")
     email, role, current, ended = row
-    if role != payload.get("role") or current != version:
+    if role != expected_role or current != version:
         return LoginState(reason="changed")
     if ended:
         return LoginState(reason="ended")
     if exp <= clock():
         return LoginState(reason="expired")
-    return LoginState({"id": user_id, "email": email, "role": role}, jti, exp)
+    return LoginState({"id": user_id, "email": email, "role": role}, jti, exp, version=version)
 
 
 def end_login(payload: LoginState | dict) -> None:

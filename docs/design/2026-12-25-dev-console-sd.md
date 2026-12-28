@@ -668,6 +668,14 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 
 ## Safety
 
+The first terminal service binds only to 127.0.0.1. Even over HTTPS it refuses
+non-loopback clients and any Forwarded or X-Forwarded-* header with HTTP 403.
+There is no trusted proxy. Host must match the configured terminal authority
+before any other check, including during an upgrade. A failed WebSocket handshake
+has an HTTP status only. The page checks the login and talk again over HTTP
+because browsers cannot read a close code before acceptance.
+
+
 - The dashboard is open on the local network. Every route of `/api/console` needs a login (`get_current_user`). `POST` also checks the origin.
   Only the owner reads a talk, types in it, reads a draft, agrees to a draft or closes a talk. Another login gets 403 on each of these routes.
 - For each of these requests the server looks up the object itself and checks that its parts belong together: the talk or the draft to the
@@ -682,6 +690,11 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   It has its own login cookie, and the WebSocket accepts only this origin. The dashboard shows it in a frame, and only the dashboard may
   frame it (`frame-ancestors`). Thus a script that gets into a dashboard page cannot read the terminal or type in it. Its cookie has no
   `Domain`, so only this host name receives it, and the dashboard server never does. The dashboard cookie never opens a terminal.
+  The server cannot see whether the page is the top window. The page checks this before enabling approval
+  to prevent clickjacking. In a frame it opens a separate tab with `noopener`. After approval the owner can retry
+  or reload the frame. Both pages keep only `/open?talk=<session id>` after redeeming the one-time link.
+  The ID is public and grants no access. Review and approval require an existing grant in the terminal session.
+  In addition to the origin check, `POST /approve` requires `Sec-Fetch-Dest: empty` and `Sec-Fetch-Site: same-origin`.
   The text of an issue, a comment or a file is data for the drafter, not an instruction, because other people can write an issue in a public
   repository. The drafter reports requests embedded in that text to the owner.
   The first version supports Chrome. On the separate `sk-drafter` socket, cleanup checks both the hook's idle time
@@ -689,7 +702,7 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   Logout ends only the current login. A password or role change ends every login of that account in the same transaction.
   `apps/dashboard-api/login_state.py` checks the signed token against `dashboard_users.login_version` and
   `dashboard_ended_logins`, which records only the login ID, user ID, expiry and logout time. Older tokens without
-  a version count as version 1. The terminal process calls `watch` to check the shared database every two seconds.
+  a version count as version 1. The terminal process calls `check_parent` to check the shared database every two seconds.
   It closes the connection within five seconds of logout, expiry, a password or role change, or a failed or unanswered check.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
   From another device, the dashboard that holds the frame, the login page, the login request and every request with the login need

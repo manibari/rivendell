@@ -75,6 +75,13 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS terminal_links (
+            digest BLOB PRIMARY KEY,
+            jti TEXT NOT NULL, user_id INTEGER NOT NULL, version INTEGER NOT NULL,
+            parent_exp INTEGER NOT NULL, project TEXT NOT NULL, talk_key TEXT NOT NULL,
+            talk_id TEXT NOT NULL, expires REAL NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS dashboard_ended_logins (
             jti TEXT PRIMARY KEY,
             user_id INTEGER NOT NULL,

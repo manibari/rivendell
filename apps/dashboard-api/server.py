@@ -105,6 +105,8 @@ app.include_router(harvest_router)
 app.include_router(console_usage_router)
 app.include_router(console_health_router)
 app.include_router(console_router)
+from routes.terminal_link import router as terminal_link_router  # noqa: E402
+app.include_router(terminal_link_router)
 
 
 from routes.monitoring.overview import router as health_router  # noqa: E402

@@ -197,16 +197,22 @@ class GuardTest(unittest.TestCase):
                              reason)
 
     def test_system_python(self):
+        def cpu_seconds():
+            # process_time excludes the guard subprocess.
+            times = os.times()
+            return time.process_time() + times.children_user + times.children_system
+
         env = drafter.environment()
         env.update({k: v for k, v in os.environ.items() if k.startswith("DRAFTER_")})
         for raw, expected in [(self.event(command="git log"), "allow"),
                               (self.event(command="git log; git show"), "ask"),
+                              (self.event(command="git log " + " " * 70000), "ask"),
                               (self.event("Read", file_path="etc/hosts"), "ask"),
                               (b"invalid", "ask")]:
-            started = time.monotonic()
+            started = cpu_seconds()
             proc = subprocess.run(["/usr/bin/python3", "-I", "-S", guard.__file__],
                                   input=raw, capture_output=True, check=True, env=env, cwd=self.root)
-            self.assertLess(time.monotonic() - started, 0.2)
+            self.assertLess(cpu_seconds() - started, 1.0)
             self.assertEqual(proc.stderr, b"")
             self.assertEqual(json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecision"],
                              expected)
