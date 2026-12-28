@@ -147,7 +147,9 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
 - The console has no AI code of its own: no prompt loop, no memory, no tools. It shows the terminal of the `claude` program.
 - The drafter is one agent file in the repository of the project: `.claude/agents/drafter.md` (role, model, permitted tools).
   A project changes its people with a pull request. The same files work in the terminal: `claude --agent drafter`.
-- One talk is one tmux session with one interactive `claude` process. The page shows it with xterm.js (MIT) through a WebSocket.
+- One talk is one tmux session on the dedicated `-L sk-drafter` socket with one interactive `claude` process.
+  The console starts it in manual mode with a PreToolUse guard because the owner's settings allow commands such as `ssh` without a question.
+  The page shows it with xterm.js (MIT) through a WebSocket.
   tmux keeps the process when the page closes. The next page connects to the same talk.
 - There is one drafter for each project, and one talk for each ticket. Each new need also has its own talk, on the page 需求. The button
   「說新的事」 starts a fresh one with a new random ID (UUID version 4), so an ID is never used again, also after a restart. The talk stays in a list on
@@ -158,7 +160,12 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
   The console keeps only the list of the new needs that are not finished. The tmux name has the same three parts.
   The session of a developer or a QA is another session: the console takes its ID from the run record of that person and that round, never from this rule.
   The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
-- A talk that is not used ends after 30 minutes (owner 2026-12-28) and starts again with `--resume`.
+  When a talk resumes with `--resume`, Claude Code replays the role text recorded at the first start.
+  This is a known limitation. Changes to `.claude/agents/drafter.md` take effect only in new talks.
+- A talk ends when the hook has recorded `idle` for at least 30 minutes and every attached tmux client's last
+  activity (`client_activity`, including typing and scrolling) is at least that old. It starts again with `--resume`.
+  Known limitation: Claude Code can ask “Trust this folder?” before the first hook runs. There is no state file
+  yet, so `end_idle` leaves that talk open until the owner responds or stops it.
   Two open talks used 258 MB and 305 MB of memory (2026-12-27, one reading each, soon after the start; a long
   talk is not measured). A talk that works, or that waits for an answer to a permission question, does not end.
 - Skills, hooks and CLAUDE.md of the project work as they are.
@@ -676,8 +683,9 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   frame it (`frame-ancestors`). Thus a script that gets into a dashboard page cannot read the terminal or type in it. Its cookie has no
   `Domain`, so only this host name receives it, and the dashboard server never does. The dashboard cookie never opens a terminal.
   The text of an issue, a comment or a file is data for the drafter, not an instruction, because other people can write an issue in a public
-  repository. The permitted tools only read, so such a text cannot change something without the owner.
-  The first version supports Chrome. A talk ends after 30 minutes of inactivity.
+  repository. The drafter reports requests embedded in that text to the owner.
+  The first version supports Chrome. On the separate `sk-drafter` socket, cleanup checks both the hook's idle time
+  and attached clients' activity over the last 30 minutes. Missing, invalid or future state times keep the talk open.
   Logout ends only the current login. A password or role change ends every login of that account in the same transaction.
   `apps/dashboard-api/login_state.py` checks the signed token against `dashboard_users.login_version` and
   `dashboard_ended_logins`, which records only the login ID, user ID, expiry and logout time. Older tokens without
@@ -696,8 +704,14 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   MCP servers, settings commands, and commands in project skills and slash commands before the owner agrees. The check covers both project settings files, `.mcp.json`, the drafter definition, `.claude/skills/*/SKILL.md` and `.claude/commands/**/*.md`, including plugin and environment settings. The console keeps the hash of these files and of each script or program in the repository that they start; when they change, the next start
   waits until the owner agrees again. A talk with the drafter starts in the main checkout, never in the branch of a ticket that did not
   pass, and never for a pull request of a person who is not a collaborator.
-- The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
-  `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
+- The gate runs with no tools. Claude Code 2.1.358 exposes only `Read` and `Bash` to the drafter.
+  The owner's settings allow `ssh` without a question. A PreToolUse hook supplied through `--settings` asks the owner
+  in the terminal for every operation except checked project reads (`Read`), project issue reads
+  (`gh issue view`, `gh issue list`) and selected forms of `git log`, `git show`, `git status` and `git branch`.
+  The drafter searches tracked files with `git grep` and lists them with `git ls-files`. Only a final bounded
+  `head` pipeline is allowed. MCP tools require approval.
+  The owner can still type commands. RIV-081 will add `sk tickets plan`. It has no automatic permission today.
+  The console opens the cards after the owner agrees.
   The developer works only in the folder of the branch of its team.
 - A ticket by a person who is not a collaborator is never run (RIV-061).
 - The page starts no command with text from the browser as a shell string.
