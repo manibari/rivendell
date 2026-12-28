@@ -1,4 +1,6 @@
 (() => {
+  const framed = window.top !== window;
+  document.documentElement.classList.toggle("embedded", framed);
   let link = new URLSearchParams(location.search).get("link");
   let id = link ? null : new URLSearchParams(location.search).get("talk");
   const talkPath = () => "/open?talk=" + encodeURIComponent(id);
@@ -10,8 +12,10 @@
     let dashboard, timer, socket, display, failures = 0;
     const delays = [1000, 2000, 5000, 10000];
 
-    function state(name, message) {
-      get("#notice").textContent = message;
+    function state(name, message, detail = false) {
+      const notice = get("#notice");
+      notice.textContent = message;
+      notice.hidden = framed && !detail && name !== "login" && name !== "approval";
       if (window.parent !== window && dashboard) {
         window.parent.postMessage({type:"state", state:name}, dashboard);
       }
@@ -56,16 +60,27 @@
     }
 
     function showReview(result) {
-      state("approval", result.reason);
+      state("approval", result.reason === "擁有者尚未核准此專案"
+        ? "這個專案還沒同意過" : result.reason);
       review.hidden = false;
       const info = result.review;
-      const labels = {hooks:"掛鉤", servers:"MCP 伺服器", commands:"指令", files:"檔案",
-        env:"環境變數名稱", headers:"標頭名稱", unresolved:"無法判讀"};
-      get("pre").textContent = info ? [result.project, ...Object.entries(labels).map(
-        ([key,label]) => label + "\n" + (info[key].map(item => typeof item === "string"
-          ? item : Object.values(item).join(" · ")).join("\n") || "無")
-      )].join("\n\n") : "";
-      if (window.top !== window) {
+      const labels = {
+        hooks:"自動執行的程式（hooks）", servers:"外部工具（MCP）",
+        commands:"技能和指令裡的命令", files:"會記住內容的檔案",
+        env:"環境變數", headers:"連線標頭", unresolved:"看不懂、不能放行的"
+      };
+      const groups = info ? [result.project] : [];
+      if (info) {
+        for (const [key, label] of Object.entries(labels)) {
+          const rows = info[key].map(item => {
+            const values = typeof item === "string" ? [item] : Object.values(item);
+            return values.filter(value => value != null && String(value).trim()).join(" · ");
+          }).filter(Boolean);
+          if (rows.length) groups.push([label, ...rows].join("\n"));
+        }
+      }
+      get("pre").textContent = groups.join("\n\n");
+      if (framed) {
         get("#framed a").href = talkPath();
         get("#framed").hidden = false;
         retry.hidden = false;
@@ -101,7 +116,7 @@
           return again(true);
         }
         const errors = {4403:"沒有權限",4404:"找不到這個對話",4429:"連線數已達上限",4500:"啟動失敗"};
-        state("lost", errors[event.code] || "連線斷了，正在確認 Claude Code 還在不在");
+        state("lost", errors[event.code] || "連線斷了，正在確認 Claude Code 還在不在", !!errors[event.code]);
         again();
       };
     }
@@ -129,7 +144,7 @@
         connect();
       } catch (error) {
         if (error === 401) return login(credentials ? "登入失敗，請確認電子郵件和密碼。" : "請登入");
-        if (error === 409) return state("denied", "密碼正確，但這個連結過期了，請從儀表板重新開啟");
+        if (error === 409) return state("denied", "密碼正確，但這個連結過期了，請從儀表板重新開啟", true);
         if (error === 429) return login("嘗試次數過多，請稍後再試。");
         if (error === 403 || error === 404) return state("denied", "無法開啟這個對話");
         state("offline", "連不到這台 Mac，不知道還在不在跑");
@@ -149,7 +164,7 @@
         await post("/logout", {});
         login("");
       } catch {
-        state("offline", "無法確認登出，請再試一次。");
+        state("offline", "無法確認登出，請再試一次。", true);
       }
     };
     openTalk();

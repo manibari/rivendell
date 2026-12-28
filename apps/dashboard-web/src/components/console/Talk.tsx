@@ -115,13 +115,17 @@ export function Talk({ project, target, title, onClose, onChange }: Props) {
   }
 
   return <section aria-label={title} className="min-w-0 overflow-hidden rounded-xl bg-[#141917] text-sm text-white">
-    <div className="flex flex-wrap items-center gap-x-3 px-3 py-1 [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:underline">
-      <strong>{title}</strong>
-      <span className="mr-auto" role="status">{messages[state]}</span>
+    <div className="flex flex-wrap items-center gap-x-1 px-2 py-1 text-xs sm:gap-x-3 sm:px-3 sm:text-sm [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:underline">
+      <div className="mr-auto flex min-w-0 items-center gap-2 max-sm:w-full">
+        <strong className="truncate" title={title}>{title}</strong>
+        <span className="shrink-0" role="status">{messages[state]}</span>
+      </div>
       {wrong ? <WrongHost origin={wrong} /> : <>
         {(state === "login" || state === "offline" || state === "denied") &&
           <button onClick={retry}>重新開啟對話</button>}
-        <button disabled={opening} onClick={openTab}>在新分頁開啟</button>
+        <button disabled={opening} onClick={openTab}>
+          {state === "approval" ? "在新分頁確認" : "在新分頁開啟"}
+        </button>
         {tabError && <span role="alert">無法開啟新分頁</span>}
       </>}
       <button onClick={onClose}>收起</button>

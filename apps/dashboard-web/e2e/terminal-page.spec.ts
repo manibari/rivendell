@@ -142,6 +142,9 @@ test("票上輸入、收起、接續同一個程式，兩個來源互相隔離",
       data: { type: "state", state: "lost" } }));
   }, term);
   await expect(bar(page)).toHaveText("已連線");
+  await expect(frame(page).locator("#notice")).toBeHidden();
+  await expect(frame(page).locator("#logout")).toBeHidden();
+  await expect(frame(page).locator("#copy")).toBeVisible();
   await button(page, "收起").click();
   await expect(page.locator("iframe")).toHaveCount(0);
   await expect(button(page, cardButton)).toBeFocused();
@@ -219,6 +222,8 @@ test("重新開啟和新分頁各取一次連結", async ({ page, context }) => 
   await button(page, "在新分頁開啟").click();
   const tab = await opened;
   await expect(tab.locator(".xterm-rows")).toContainText("fixture-ready");
+  await expect(tab).toHaveTitle("需求助理");
+  await expect(tab.locator("#logout")).toBeVisible();
   expect(await tab.evaluate(() => window.opener === null)).toBe(true);
   expect(requests).toBe(3);
   await tab.close();
@@ -254,6 +259,10 @@ test("框內不能核准專案", async ({ page }) => {
     await button(page, cardButton).click();
     await login(page);
     await expect(frame(page).getByText("確認專案啟動設定")).toBeVisible();
+    await expect(bar(page)).toHaveText("請在新分頁確認專案啟動設定");
+    await expect(button(page, "在新分頁確認")).toBeVisible();
+    await expect(frame(page).getByRole("link", { name: "在新分頁確認" })).toBeVisible();
+    await expect(frame(page).getByRole("heading", { name: "先確認這個專案會自動執行的程式" })).toBeVisible();
     await expect(frame(page).locator("#approve")).toBeHidden();
   } finally {
     fs.writeFileSync(agent, "Fixture");
