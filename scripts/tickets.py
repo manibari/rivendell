@@ -21,8 +21,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/development/deliveries.md"
-TITLE = re.compile(r"^(RIV-\d+) (?:([A-Z0-9-]+): |(\[[^\]]+\]) )(.+)$")
-BODY = ticket_form.RIVENDELL_BODY_RE
+TITLE = ticket_form.RIVENDELL_TITLE_RE
 BLOCK = re.compile(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
 MARK = {"open": " ", "in-progress": "~", "review": "r", "done": "x", "dropped": "-"}
 ACTIVE = ("open", "in-progress", "review")

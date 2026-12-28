@@ -52,9 +52,15 @@ def label_gaps(issue, profile):
                 yield "field-differs:" + field
 
 
-def gaps(issue, profile, body_pattern=None):
+def title_matches(title, pattern):
+    if pattern == "ticket_form.RIVENDELL_TITLE_RE":
+        return ticket_form.RIVENDELL_TITLE_RE.fullmatch(title) is not None
+    return re.match(pattern, title) is not None
+
+
+def gaps(issue, profile):
     title = issue["title"]
-    if not re.match(profile["title_pattern"], title):
+    if not title_matches(title, profile["title_pattern"]):
         yield "title"
     order = profile["area_order"]
     match = re.search(r"\[([^\]]+)\]", title)
@@ -67,8 +73,16 @@ def gaps(issue, profile, body_pattern=None):
     yield from label_gaps(issue, profile)
 
     body = issue.get("body") or ""
-    if profile.get("body_pattern") == "tickets.BODY" and not ticket_form.has_rivendell_header(body):
-        yield "body:format"
+    if profile.get("body_pattern") == "ticket_form.parse_rivendell_body":
+        issue_labels = [
+            item["name"]
+            for item in (issue.get("labels") or [])
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        ]
+        try:
+            ticket_form.parse_rivendell_body(issue.get("body"), labels=issue_labels)
+        except ValueError:
+            yield "body:format"
     for section in ticket_form.missing_section_headings(body, profile["body_sections"]):
         yield "body:" + section
 
@@ -86,7 +100,7 @@ def inspect_repo(repo, profile, tickets):
         if "pull_request" in issue:
             continue
         count += 1
-        codes = list(gaps(issue, profile, tickets.BODY))
+        codes = list(gaps(issue, profile))
         if codes:
             kinds.update(codes)
             titles[issue["number"]] = issue["title"][:60]

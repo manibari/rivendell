@@ -54,6 +54,7 @@ BUG_FIELDS: tuple[str, str, str] = ("重現步驟", "預期", "實際")
 MAX_CRITERIA = 7
 DEFAULT_MODULE = "-"
 RIVENDELL_HEADER_KEYS: tuple[str, str, str] = ("zh", "module", "version")
+RIVENDELL_TITLE_RE = re.compile(r"^(RIV-\d+) (?:([A-Z0-9-]+): |(\[[^\]]+\]) )(\S[^\r\n]*)$")
 RIVENDELL_BODY_RE = re.compile(r"zh: *([^\n]*)\nmodule: *([^\n]+)\nversion: *([^\n]+)(?:\n\n(.*))?", re.S)
 RIVENDELL_HEADER_LINE_RE = re.compile(r"^(?:zh|module|version):")
 RIVENDELL_HEADER_ERROR = "格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行"
@@ -119,10 +120,6 @@ def parse_rivendell_body(
     if errors:
         raise ValueError("；".join(item.message for item in errors))
     return default_zh, module_from_labels(labels), "-", raw_body
-
-
-def has_rivendell_header(text: str | None) -> bool:
-    return RIVENDELL_BODY_RE.fullmatch(normalize_newlines(text).rstrip("\n")) is not None
 
 
 def strip_rivendell_header(text: str | None) -> str:

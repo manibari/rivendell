@@ -1,5 +1,7 @@
 """Exercise the check command against a local issues API."""
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +11,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import issue_check, tickets
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from scripts import issue_check, ready_check, tickets
+import ticket_gate
+import ticket_gate_core
+import ticket_gate_io
 
 ERP = "Chimes-AI-Projects/Chimes-ERP"
 RIV = "manibari/rivendell"
@@ -58,6 +67,32 @@ def erp(number, **changes):
                body="## 目的分類\n## 背景與目的\n### 規格說明（第一步）\n## 驗收標準")
     row.update(changes)
     return row
+
+
+RIV_WEB_FORM_BODY = (
+    "### 目的分類\n\n讓開發者透過 GitHub 網頁表單開票。\n\n"
+    "### 背景與目的\n\n統一票單格式後，網頁開票沒有舊標頭。\n\n"
+    "### 規格說明\n\n由共用函式驗證票單內文。\n"
+    "- 資料流：沒碰\n"
+    "- 權限：沒碰\n"
+    "- 不做：不改既有舊票\n\n"
+    "### 相依性\n\n_No response_\n\n"
+    "### 驗收標準 (AC)\n\n- [ ] 網頁表單票可通過四項檢查\n"
+)
+
+
+def riv_issue(number, title, body, labels=("module:dev.tickets",)):
+    return dict(
+        number=number,
+        title=title,
+        body=body,
+        state="OPEN",
+        stateReason=None,
+        closedAt=None,
+        labels=[dict(name=label_name) for label_name in labels],
+        author_association="OWNER",
+        url=f"https://example.invalid/issues/{number}",
+    )
 
 
 class CheckTests(unittest.TestCase):
@@ -151,3 +186,109 @@ class CheckTests(unittest.TestCase):
         in_code = erp(1, body="## 目的分類\n## 背景與目的\n```\n### 規格說明\n```\n## 驗收標準")
         result = self.check({ERP: [in_code]}, "--repo", ERP, "--json", code=1)
         self.assertEqual(json.loads(result.stdout)[ERP]["rows"], [dict(number=1, state="open", gaps=["body:規格說明"])])
+
+    def test_rivendell_web_form_and_title_pattern(self):
+        repo_root = Path(tickets.__file__).parents[1]
+        riv_profile = json.loads((repo_root / "data/issue-check.json").read_text(encoding="utf-8"))[RIV]
+        web_ticket = riv_issue(13, "RIV-003 [BE] 網頁表單開票", RIV_WEB_FORM_BODY)
+        result = self.check({RIV: [web_ticket]}, "--repo", RIV, "--json", code=0, profile=None)
+        self.assertEqual(json.loads(result.stdout)[RIV], dict(issues=1, with_gap=0, kinds={}, rows=[]))
+
+        title_cases = [
+            ("RIV-001 OLD: Legacy note", True),
+            ("RIV-052 CHECK-2: Check issues", True),
+            ("RIV-003 [BE] 網頁表單開票", True),
+            ("RIV-076 [FE+BE] 開票前檢查統一票單格式", True),
+            ("Old specification", False),
+            ("RIV-001", False),
+            ("RIV-001 OLD:", False),
+            ("RIV-001 OLD:   ", False),
+            ("RIV-001 [BE]", False),
+            ("RIV-001 [BE]   ", False),
+            ("RIV-001 [] 空區域", False),
+            ("RIV-001 [BE]: 多冒號", False),
+            ("RIV-001 [BE]缺空白", False),
+            ("RIV-001 OLD:缺空白", False),
+            ("RIV-001 old: 小寫代碼", False),
+            ("RIV-001 缺區域或代碼", False),
+            ("ERP-001 [BE] 別的專案", False),
+            ("RIV-001 [BE] 換行\n第二行", False),
+            ("RIV-001 [BE] 尾端換行\n", False),
+            ("RIV-001 [BE] 含回車\r第二行", False),
+        ]
+        for title_text, expected in title_cases:
+            with self.subTest(title=title_text):
+                tickets_ok = tickets.TITLE.fullmatch(title_text) is not None
+                issue_row = riv_issue(99, title_text, RIV_WEB_FORM_BODY)
+                check_ok = "title" not in list(issue_check.gaps(issue_row, riv_profile))
+                self.assertEqual(tickets_ok, expected)
+                self.assertEqual(check_ok, tickets_ok)
+
+    def test_rivendell_readability_table_across_export_ready_gate_and_issue_check(self):
+        repo_root = Path(tickets.__file__).parents[1]
+        ready_profile = json.loads((repo_root / "data/ready-check.json").read_text(encoding="utf-8"))[RIV]
+        court = ticket_gate_io.CourtConfig(
+            project="rivendell",
+            repo=RIV,
+            model="test-model",
+            max_returns=3,
+            passed_label="gate:passed",
+            returned_label="gate:returned",
+            questions=[],
+        )
+        cases = [
+            ("form_ticket", "RIV-003", riv_issue(13, "RIV-003 [BE] 網頁表單開票", RIV_WEB_FORM_BODY), True),
+            ("old_ticket", "RIV-001", riv_issue(11, "RIV-001 OLD: Legacy note", "zh: 舊票\nmodule: dev.tickets\nversion: -\n\n舊票備註"), True),
+            ("broken_old_header", "RIV-021", riv_issue(21, "RIV-021 BROKEN: Header", "zh: 測試\nmodule: dev.tickets\nversion: 1.2.3\n" + RIV_WEB_FORM_BODY), False),
+            ("form_missing_section", "RIV-022", riv_issue(22, "RIV-022 [BE] 缺章節網頁票", "### 目的分類\n只有一段\n"), False),
+        ]
+        for case_name, ticket_id, issue_row, expected in cases:
+            with self.subTest(case=case_name):
+                with (
+                    patch.object(tickets, "gh_json", return_value=[issue_row]),
+                    patch.object(tickets, "ROOT", self.root),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    try:
+                        tickets.export()
+                        export_ok = True
+                    except tickets.InvalidForm:
+                        export_ok = False
+
+                ready_report = ready_check.evaluate(ticket_id, RIV, ready_profile, [issue_row], "fix")
+                ready_failed_codes = [item["code"] for item in ready_report["failed"]]
+                ready_ok = ready_report["ready"] and "ticket-form" not in ready_failed_codes
+
+                sentinel = ticket_gate_core.ReviewOutcome({"ticket": ticket_id, "verdict": "passed"}, 0)
+                with patch.object(ticket_gate_core, "review_one", return_value=sentinel) as review_mock:
+                    gate_outcome = ticket_gate.review_ticket(
+                        court,
+                        issue_row,
+                        [issue_row],
+                        kind="fix",
+                        dry_run=True,
+                        json_mode=True,
+                        state_records=[],
+                        prefetched_comments=[],
+                    )
+                gate_ok = gate_outcome.result["verdict"] == "passed"
+                self.assertEqual(review_mock.called, expected)
+                if not expected:
+                    self.assertEqual(gate_outcome.result["verdict"], "returned")
+                    self.assertEqual(gate_outcome.result.get("model"), "form check")
+                    self.assertEqual([item["id"] for item in gate_outcome.result["items"]], ["ticket-form"])
+
+                check_result = self.check(
+                    {RIV: [issue_row]}, "--repo", RIV, "--json", code=0 if expected else 1, profile=None
+                )
+                check_report = json.loads(check_result.stdout)[RIV]
+                check_gaps = check_report["rows"][0]["gaps"] if check_report["rows"] else []
+                check_ok = "body:format" not in check_gaps and "title" not in check_gaps
+
+                self.assertEqual(export_ok, expected)
+                self.assertEqual(ready_ok, expected)
+                self.assertEqual(gate_ok, expected)
+                self.assertEqual(check_ok, expected)
+                if not expected:
+                    self.assertEqual(ready_failed_codes, ["ticket-form"])
+                    self.assertEqual(check_gaps, ["body:format"])
