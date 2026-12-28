@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unittest
 
 import yaml
 
-from scripts import ticket_form
+from scripts import ticket_form, tickets
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID_TITLE = "RIV-076 [BE] 開票前檢查統一票單格式"
@@ -295,6 +296,59 @@ class TicketFormTests(unittest.TestCase):
                 with self.subTest(case=case_name, suffix=suffix_name):
                     with self.assertRaisesRegex(ValueError, "zh、module、version"):
                         ticket_form.parse_rivendell_body(prefix + suffix, labels=["module:dev.tickets"], default_zh="舊票")
+
+    def test_rivendell_title_re_matches_origin_main_with_same_groups(self) -> None:
+        origin_main_title = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+): (.+)$")
+        cases = [
+            ("RIV-001 OLD: Legacy note", ("RIV-001", "OLD", "Legacy note")),
+            ("RIV-052 CHECK-2: Check issues", ("RIV-052", "CHECK-2", "Check issues")),
+            ("RIV-1024 FIX: Large ticket id", ("RIV-1024", "FIX", "Large ticket id")),
+            ("RIV-077 FIX:  Fix export", ("RIV-077", "FIX", " Fix export")),
+            ("RIV-077 FIX:   Fix export", ("RIV-077", "FIX", "  Fix export")),
+            ("RIV-077 FIX: \tFix export", ("RIV-077", "FIX", "\tFix export")),
+            ("RIV-077 FIX:  \t Fix export", ("RIV-077", "FIX", " \t Fix export")),
+            ("RIV-077 FIX: Fix export   ", ("RIV-077", "FIX", "Fix export   ")),
+            ("RIV-077 FIX:  Fix export  ", ("RIV-077", "FIX", " Fix export  ")),
+            ("RIV-077 FIX:  ", ("RIV-077", "FIX", " ")),
+            ("RIV-077 FIX:   ", ("RIV-077", "FIX", "  ")),
+            ("RIV-077 FIX: \t", ("RIV-077", "FIX", "\t")),
+            ("RIV-077 FIX: line1\rline2", ("RIV-077", "FIX", "line1\rline2")),
+            ("RIV-077 FIX: ", None),
+            ("RIV-077 FIX:", None),
+            ("RIV-077 FIX:Fix export", None),
+            ("RIV-077 fix: Lowercase slug", None),
+            ("RIV-077 FIX: line1\nline2", None),
+            ("RIV-077 FIX: line1\n", None),
+            ("RIV-076 [FE] Fix export", ("RIV-076", "[FE]", "Fix export")),
+            ("RIV-076 [FE+BE] 開票前檢查統一票單格式", ("RIV-076", "[FE+BE]", "開票前檢查統一票單格式")),
+            ("RIV-076 [FE]  Fix export", ("RIV-076", "[FE]", " Fix export")),
+            ("RIV-076 [FE] \tFix export", ("RIV-076", "[FE]", "\tFix export")),
+            ("RIV-076 [FE] Fix export   ", ("RIV-076", "[FE]", "Fix export   ")),
+            ("RIV-076 [FE]   ", ("RIV-076", "[FE]", "  ")),
+            ("RIV-076 [FE] ", None),
+            ("RIV-076 [FE]: Fix export", None),
+            ("RIV-076 [] Fix export", None),
+            ("RIV-076 [FE]Fix export", None),
+            ("ERP-076 [FE] Fix export", None),
+        ]
+        self.assertGreaterEqual(len(cases), 20)
+        self.assertIs(tickets.TITLE, ticket_form.RIVENDELL_TITLE_RE)
+        for title, expected_groups in cases:
+            with self.subTest(title=title):
+                main_match = origin_main_title.fullmatch(title)
+                new_match = ticket_form.RIVENDELL_TITLE_RE.fullmatch(title)
+                if main_match is not None:
+                    self.assertIsNotNone(new_match)
+                    self.assertEqual(new_match.groups(), main_match.groups())
+                self.assertEqual(new_match.groups() if new_match else None, expected_groups)
+                if expected_groups is not None:
+                    self.assertEqual(
+                        tickets.title_fields(title),
+                        dict(zip(("id", "slug", "title"), expected_groups)),
+                    )
+                else:
+                    with self.assertRaises(ValueError):
+                        tickets.title_fields(title)
 
 
 if __name__ == "__main__":

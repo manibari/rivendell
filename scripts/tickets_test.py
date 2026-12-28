@@ -738,6 +738,46 @@ else:
         partial_err = self.command("export", code=1)
         self.assertIn("#22 RIV-022", partial_err)
 
+    def test_export_and_next_number_read_untidy_titles(self):
+        data = json.loads(self.db.read_text())
+        data["issues"].extend([
+            issue(77, "RIV-077 FIX:  Fix export"),
+            dict(issue(78, "RIV-078 [FE]  Extra space"), body=VALID_BODY, labels=[dict(name="module:dev.tickets")]),
+            issue(79, "RIV-079 FIX: \tTab subject"),
+            issue(80, "RIV-080 FIX:   "),
+        ])
+        self.db.write_text(json.dumps(data))
+
+        self.command("export")
+        todos_text = self.todos.read_text()
+        self.assertIn("RIV-077 FIX:  Fix export", todos_text)
+        self.assertIn("RIV-078 [FE]  Extra space", todos_text)
+        self.assertIn("RIV-079 FIX: \tTab subject", todos_text)
+        self.assertIn("RIV-080 FIX:   ", todos_text)
+        self.assertIn("RIV-081 ", self.command(*self.new_cmd))
+
+    def test_new_number_protects_against_unreadable_open_and_closed_titles(self):
+        data = json.loads(self.db.read_text())
+        data["issues"].extend([
+            issue(11, "RIV-010 GOOD: Readable ticket"),
+            issue(12, "RIV-095"),
+            issue(13, "RIV-096 缺代碼的開放票"),
+            dict(issue(14, "RIV-120: 關閉且標題不符格式"), state="CLOSED", stateReason="NOT_PLANNED"),
+            dict(issue(15, "RIV-121 [BE]: 多冒號關閉票"), state="CLOSED", stateReason="COMPLETED"),
+            issue(16, "Discuss RIV-999 later"),
+            issue(17, "ERP-500 [BE] Other project"),
+        ])
+        self.db.write_text(json.dumps(data))
+
+        listed = json.loads(self.command("list", "--json"))
+        self.assertEqual([row["id"] for row in listed], ["RIV-010"])
+        self.assertIn("RIV-122 ", self.command(*self.new_cmd))
+
+        data = json.loads(self.db.read_text())
+        data["issues"].append(issue(18, "RIV-130\nmultiline unreadable open title"))
+        self.db.write_text(json.dumps(data))
+        self.assertIn("RIV-131 ", self.command(*self.new_cmd))
+
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":
         fake_gh()

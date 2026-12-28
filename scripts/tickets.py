@@ -22,6 +22,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/development/deliveries.md"
 TITLE = ticket_form.RIVENDELL_TITLE_RE
+TITLE_NUMBER = re.compile(r"^RIV-(\d+)")
 BLOCK = re.compile(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
 MARK = {"open": " ", "in-progress": "~", "review": "r", "done": "x", "dropped": "-"}
 ACTIVE = ("open", "in-progress", "review")
@@ -62,8 +63,7 @@ def title_fields(title):
     match = TITLE.fullmatch(title)
     if not match:
         raise ValueError("Expected RIV-NNN SLUG: title or RIV-NNN [AREA] title")
-    ticket_id, slug, area, subject = match.groups()
-    return {"id": ticket_id, "slug": slug or area, "title": subject}
+    return dict(zip(("id", "slug", "title"), match.groups()))
 
 
 class DuplicateTickets(TicketsUnreadable):
@@ -79,6 +79,12 @@ class TicketRows(list):
         super().__init__()
         self.skipped = {}
         self.ids = Counter()
+        self.max_number = 0
+
+
+def next_ticket_number(rows):
+    highest = max((int(key[4:]) for key in getattr(rows, "ids", ())), default=0)
+    return max(highest, getattr(rows, "max_number", 0)) + 1
 
 
 def parse_body(text, *, labels=(), default_zh=""):
@@ -94,6 +100,9 @@ def read_tickets(*, reported=(), created=None):
     for issue in issues:
         if not isinstance(issue, dict) or not isinstance(issue.get("title"), str):
             raise TicketsUnreadable("票單項目格式錯誤")
+        prefix = TITLE_NUMBER.match(issue["title"])
+        if prefix:
+            rows.max_number = max(rows.max_number, int(prefix.group(1)))
         if not TITLE.fullmatch(issue["title"]):
             continue
         if (not required <= issue.keys()
@@ -362,7 +371,7 @@ def run(args):
             import tickets_check
         content = tickets_check.prepare_new_body(args)
         rows = read_tickets()
-        number = max((int(key[4:]) for key in rows.ids), default=0) + 1
+        number = next_ticket_number(rows)
         key = f"RIV-{number:03}"
         row = dict(title_fields(f"{key} {args.slug}: {args.title}"), zh=args.zh,
                    module=args.module, version="-", note=content, status="open")

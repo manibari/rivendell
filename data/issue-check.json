@@ -18,7 +18,7 @@
   },
   "manibari/rivendell": {
     "sep": ":",
-    "title_pattern": "ticket_form.RIVENDELL_TITLE_RE",
+    "title_pattern": "^RIV-\\d+ (?:[A-Z0-9-]+: |\\[[^\\]]+\\] )\\S[^\\r\\n]*\\Z",
     "types": null,
     "label_keys": [
       {"key": "module", "required_when": "always", "values": null}
