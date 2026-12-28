@@ -69,6 +69,7 @@ the owner wants it to read and understand (see "A skin on Claude Code").
 |---|---|---|---|
 | Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into teams (developer and QA), places and stock | write anything |
 | Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{issue number or new need}` for a talk, on its own origin (see Safety), where the person is `drafter` or a session of a run record; `GET` and `POST .../plan/{talk}` for the draft cards of one talk and the agreement. Each route has the project in its path | hold business rules |
+| Talk identity and approval | `platform/console/talks.py`, `platform/console/trust.py` | Resolve issues and needs, check the main checkout and approved files before each start. `~/.local/state/sk/console/talks.db` stores need IDs and status plus owner approvals | store conversation text or secrets |
 | Drafter | `platform/console/drafter.py` | Starts `claude` in tmux, connects its terminal to the WebSocket, keeps the draft of `sk tickets plan`. The console, not the agent, opens the agreed cards, through `scripts/tickets.py` | hold a prompt loop, a memory or a second copy of the talk |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
 | Runner | `scripts/ticket_runner.py` (RIV-061) | Starts one executive session for each approved ticket, watches it, clears it | select tickets that the gate did not pass |
@@ -157,7 +158,7 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
   The console keeps only the list of the new needs that are not finished. The tmux name has the same three parts.
   The session of a developer or a QA is another session: the console takes its ID from the run record of that person and that round, never from this rule.
   The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
-- A talk that is not used ends after a time (proposal: 30 minutes, not decided) and starts again with `--resume`.
+- A talk that is not used ends after 30 minutes (owner 2026-12-28) and starts again with `--resume`.
   Two open talks used 258 MB and 305 MB of memory (2026-12-27, one reading each, soon after the start; a long
   talk is not measured). A talk that works, or that waits for an answer to a permission question, does not end.
 - Skills, hooks and CLAUDE.md of the project work as they are.
@@ -692,7 +693,7 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - A start of Claude Code in a folder also runs the hooks and MCP servers of that folder, and the list of tools does not limit them. Thus the
   console starts a talk only in a project that the owner added, on a page that needs the login of the owner. The page shows the hooks and
-  MCP servers of the repository before the owner agrees. The console keeps the hash of these files and of each script or program in the repository that they start; when they change, the next start
+  MCP servers, settings commands, and commands in project skills and slash commands before the owner agrees. The check covers both project settings files, `.mcp.json`, the drafter definition, `.claude/skills/*/SKILL.md` and `.claude/commands/**/*.md`, including plugin and environment settings. The console keeps the hash of these files and of each script or program in the repository that they start; when they change, the next start
   waits until the owner agrees again. A talk with the drafter starts in the main checkout, never in the branch of a ticket that did not
   pass, and never for a pull request of a person who is not a collaborator.
 - The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
