@@ -209,8 +209,28 @@ test("大量票可在三秒內操作並展開", async ({ page }) => {
   await column.getByRole("button", { name: "還有 894 張" }).click();
   expect(Date.now() - start).toBeLessThan(3000);
   await expect(column.locator("a")).toHaveCount(900);
-  await column.locator("a").last().click();
-  await expect(page).toHaveURL(/card\/900$/);
+  const lastCard = column.locator("a").last();
+  const clickStart = Date.now();
+  await lastCard.click();
+  await expect(page).toHaveURL(/card\/900$/, { timeout: 1000 });
+  await expect(page.locator("article")).toContainText("ABC-900", { timeout: 1000 });
+  expect(Date.now() - clickStart).toBeLessThanOrEqual(1000);
+});
+
+test("展開的卡片可用鍵盤開啟", async ({ page }) => {
+  const board = fixture();
+  board.cards = Array.from({ length: 12 }, (_, index) => ticket(index + 1, 6));
+  await route(page, board);
+  await page.goto(base + "/prepare");
+  const column = page.locator("#g6");
+  await column.getByRole("button", { name: "還有 6 張" }).click();
+  await expect(column.locator("a")).toHaveCount(12);
+  await column.locator("a").nth(10).focus();
+  await page.keyboard.press("Tab");
+  await expect(column.locator("a").last()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/card\/12$/, { timeout: 1000 });
+  await expect(page.locator("article")).toContainText("ABC-12", { timeout: 1000 });
 });
 
 for (const width of [375, 768, 1024, 1440]) {
