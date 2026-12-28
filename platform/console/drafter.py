@@ -107,9 +107,11 @@ def idle(session, cutoff):
 
 
 class Driver:
-    def __init__(self, runner=subprocess.run, wait=time.sleep, read_project=registered):
+    def __init__(self, runner=subprocess.run, wait=time.sleep, read_project=registered,
+                 *, pause=time.sleep):
         self.runner = runner
         self.wait = wait
+        self.pause = pause
         self.read_project = read_project
 
     def run(self, *args, env=None):
@@ -123,11 +125,17 @@ class Driver:
             raise DrafterError("無法執行 tmux。") from None
 
     def status(self, talk):
-        result = self.run("has-session", "-t", target(talk))
-        if result is None:
-            return "unknown"
-        if result.returncode == 0:
-            return "running"
+        for attempt in range(2):
+            result = self.run("has-session", "-t", target(talk))
+            if result is None or not result.returncode:
+                return "unknown" if result is None else "running"
+            message = result.stderr.strip().lower()
+            if not (message in ("server exited", "server exited unexpectedly", "lost server",
+                                "error connecting to") or message.startswith("error connecting to ")):
+                break
+            if attempt:
+                return "stopped"
+            self.pause(0.05)
         if any(message in result.stderr.lower() for message in (
                 "can't find session", "no server running", "no such file or directory",
                 "no sessions", "connection refused")):

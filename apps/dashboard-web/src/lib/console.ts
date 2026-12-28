@@ -108,3 +108,25 @@ const rank = { 等你: 0, 處理中: 1, 卡住: 2, 排隊: 3, 暫緩: 4 };
 export function priority(card: Card) {
   return rank[card.state19] * 2 + (card.why.includes("退回重做") ? 0 : 1);
 }
+
+export type Need = { id: string; started_at: string | null; status: string };
+export type TalkTarget = { issue: number } | { need: string };
+export class DashboardRequired extends Error {
+  constructor(readonly origin: string) {
+    super("請在這台電腦上開啟對話");
+  }
+}
+
+export async function consoleRequest<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const response = await fetch("/api/console/" + path, {
+    method: body ? "POST" : "GET", cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(15000),
+  });
+  if (response.status === 403) {
+    const { dashboard } = await response.json();
+    if (dashboard) throw new DashboardRequired(dashboard);
+  }
+  if (!response.ok) throw new Error("無法完成要求");
+  return response.json();
+}

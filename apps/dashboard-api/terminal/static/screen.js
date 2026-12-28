@@ -48,13 +48,22 @@ window.openScreen = (node, socket, copy) => {
   copy.disabled = true;
   term.onSelectionChange(() => { copy.disabled = !term.hasSelection(); });
   copy.onclick = () => navigator.clipboard.writeText(term.getSelection());
-  const resize = new ResizeObserver(([entry]) => {
+  // An offscreen terminal may render its first cell after the resize event.
+  let pending;
+  function fit() {
+    if (!pending) return;
     const cell = term._core._renderService.dimensions.css.cell;
     if (!cell.width || !cell.height) return;
-    const c = Math.max(20, Math.min(400, Math.floor(entry.contentRect.width / cell.width)));
-    const r = Math.max(5, Math.min(200, Math.floor(entry.contentRect.height / cell.height)));
+    const c = Math.max(20, Math.min(400, Math.floor(pending.width / cell.width)));
+    const r = Math.max(5, Math.min(200, Math.floor(pending.height / cell.height)));
+    pending = null;
     term.resize(c, r);
     send({t:"s", c, r});
+  }
+  const render = term.onRender(fit);
+  const resize = new ResizeObserver(([entry]) => {
+    pending = entry.contentRect;
+    fit();
   });
   resize.observe(node);
   term.focus();
@@ -62,6 +71,7 @@ window.openScreen = (node, socket, copy) => {
     write:bytes => term.write(bytes),
     dispose() {
       resize.disconnect();
+      render.dispose();
       copy.onclick = null;
       term.dispose();
       node.replaceChildren();

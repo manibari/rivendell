@@ -605,13 +605,13 @@ Owner 2026-12-26: 「一頁太多資訊了」「如果我要看細節就是到�
 - 開發 also shows each team with its branch and how many of its cards passed. 合併 groups the cards by branch, 上線 by version.
 - A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of
   that card: its step, who works on it, its issue, pull request, release and labels, and the steps that it passed. Its talk with the
-  drafter opens at the bottom of the same page. (The mockup that the owner saw on 2026-12-27 has this page. It replaces the
+  drafter opens below the first panel on the same page. (The mockup that the owner saw on 2026-12-27 has this page. It replaces the
   first plan, which had no page for a card.)
 - The live version stands next to the project name, on each page. A click lists the versions: live, waiting, and the
   cards of each one.
-- A talk is with one session, never with a step (owner: 「我不會跟地方說，而是針對某個 session 對話」). 總覽 and 需求 have the
-  input of the drafter. On the page of a card, 「跟他說」 selects the session, shows what it did, and
-  opens the input. The dispatcher is a program and has no input.
+- A talk is with one session, never with a step (owner: 「我不會跟地方說，而是針對某個 session 對話」). On 需求, 「說新的事」 creates a need. The list shows the newest three first. 「接著談」 opens one talk
+  and 「結束」 asks before closing the need and stopping its tmux session. On a card, 「跟需求助理談這張票」 opens the issue talk.
+  「收起」 removes the frame and leaves the program running. The dispatcher is a program and has no input.
 
 ### 總覽
 
@@ -667,6 +667,15 @@ Today `data/ticket-runner.json` and `data/ready-check.json` hold the rules of ri
 RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the programs that enforce these rules; RIV-064 only reads. ChimesERP keeps its entry until it has its own court.
 
 ## Safety
+
+The dashboard requests a separate two-minute link for each frame or tab from
+`POST /api/console/terminal/link`. The response supplies the terminal origin.
+Only state names from that origin and the current frame window update the bar.
+The dashboard sends no input. Login recovery needs a click.
+`GET /api/console/{project}/needs` lists open needs in reverse insertion order.
+A failed tmux check affects only its row. The create and close requests use JSON
+and require the dashboard origin. SQLite triggers keep the start time for new
+open needs. Earlier needs have no recorded start time.
 
 The first terminal service binds only to 127.0.0.1. Even over HTTPS it refuses
 non-loopback clients and any Forwarded or X-Forwarded-* header with HTTP 403.

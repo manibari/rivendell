@@ -32,7 +32,8 @@ class DriverTest(unittest.TestCase):
         self.talk = talks._talk(self.project, 88)
         self.runner = Mock()
         self.wait = Mock()
-        self.driver = drafter.Driver(self.runner, self.wait, lambda _: self.project)
+        self.pause = Mock()
+        self.driver = drafter.Driver(self.runner, self.wait, lambda _: self.project, pause=self.pause)
         self.env = self.use(patch.dict(os.environ, HOME=temp.name, EXTRA_VALUE="unwanted"))
         self.which = self.use(patch.object(drafter.shutil, "which", side_effect=lambda x, path: "/bin/" + x))
         self.may = self.use(patch.object(trust, "may_start", return_value=(True, "")))
@@ -123,6 +124,24 @@ class DriverTest(unittest.TestCase):
         self.driver.stop(self.talk)
         self.assertEqual(self.runner.call_args.args[0][5:],
                          ["kill-session", "-t", "=" + self.talk.tmux_name])
+
+    def test_disappearing_server(self):
+        for message in ("server exited", "server exited unexpectedly", "lost server",
+                        "error connecting to /tmp/socket (Connection refused)"):
+            with self.subTest(message=message):
+                failure = subprocess.CompletedProcess([], 1, "", message)
+                self.pause.reset_mock()
+                self.runner.side_effect = [failure, ABSENT]
+                self.assertEqual(self.driver.status(self.talk), "stopped")
+                self.pause.assert_called_once_with(0.05)
+                self.runner.side_effect = [failure, OK]
+                self.assertEqual(self.driver.status(self.talk), "running")
+                self.runner.side_effect = [failure, failure]
+                self.assertEqual(self.driver.status(self.talk), "stopped")
+                self.runner.side_effect = [failure, subprocess.CompletedProcess([], 1, "", "unexpected")]
+                with self.assertRaises(drafter.DrafterError):
+                    self.driver.status(self.talk)
+                self.wait.assert_not_called()
 
     def test_status_and_failure(self):
         self.runner.side_effect = [OK, ABSENT, subprocess.CompletedProcess(
