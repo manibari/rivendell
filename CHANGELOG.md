@@ -59,6 +59,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.30.2 — 票很多時，點卡片馬上換頁 — 2026-12-29
+
+- RIV-091 SLOW-CARD-CLICK: A click on a card opens at once with 900 cards (37387ca)
+
 ## 0.30.1 — 健康頁只算 7 天內讀不到的紀錄，寬螢幕排法照設計圖 — 2026-12-28
 
 - RIV-087 CONSOLE-HEALTH: the console shows the health of the Mac and what to handle first (ca551a0)
