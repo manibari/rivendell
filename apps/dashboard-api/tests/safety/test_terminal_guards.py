@@ -1,6 +1,7 @@
 import asyncio
 import time
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -13,6 +14,7 @@ else:
     from terminal_case import EMAIL, TerminalCase
 
 from console import drafter, talks
+from lib import db
 from terminal import links, sessions, settings, viewer
 
 
@@ -79,8 +81,18 @@ class BoundaryTests(TerminalCase):
                 self.assertIn("secure", response.headers["set-cookie"].partition(";")[2].lower())
 
     def test_methods(self):
-        self.assertEqual(self.client.head("/open").status_code, 405)
-        self.assertEqual(self.client.post("/login", json={}).status_code, 403)
+        # Compare on the same connection to detect commits by the app.
+        with closing(db.get_conn()) as conn:
+            before = conn.execute("PRAGMA data_version").fetchone()[0]
+            response = self.client.head("/open")
+            self.assertNotEqual(response.status_code, 403)
+            self.assertEqual(response.content, b"")
+            self.assertEqual(conn.execute("PRAGMA data_version").fetchone()[0], before)
+
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            with self.subTest(method=method):
+                response = self.client.request(method, "/login", json={})
+                self.assertEqual(response.status_code, 403)
 
 
 class SettingsTests(unittest.TestCase):
