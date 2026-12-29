@@ -68,14 +68,26 @@ def title_matches(title, pattern):
     return re.match(pattern, title) is not None
 
 
+def _first_bracket_group(title):
+    start = title.find("[")
+    while start != -1:
+        end = title.find("]", start + 1)
+        if end == -1:
+            return None
+        if end > start + 1:
+            return title[start + 1 : end]
+        start = title.find("[", end + 1)
+    return None
+
+
 def gaps(issue, profile):
     title = issue["title"]
     if not title_matches(title, profile["title_pattern"]):
         yield "title"
     order = profile["area_order"]
-    match = re.search(r"\[([^\]]+)\]", title)
-    if order and match:
-        areas = match[1].split("+")
+    area_text = _first_bracket_group(title)
+    if order and area_text is not None:
+        areas = area_text.split("+")
         if areas != [area for area in order if area in areas]:
             yield "area-order"
     if profile["types"] is not None:

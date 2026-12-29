@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -454,3 +455,18 @@ class CheckTests(unittest.TestCase):
             code, out, _ = run_issue_check([row])
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(out)[ERP]["issues"], 1)
+
+    def test_area_order_bracket_matching_is_linear(self):
+        profile = json.loads(issue_check.PROFILES.read_text(encoding="utf-8"))[ERP]
+        self.assertIn("area-order", list(issue_check.gaps(erp(1, title="ERP-1 [] [BE+FE] bad order"), profile)))
+        self.assertNotIn("area-order", list(issue_check.gaps(erp(1, title="ERP-1 [] [FE+BE] good order"), profile)))
+        self.assertNotIn("area-order", list(issue_check.gaps(erp(1, title="ERP-1 [][] empty brackets"), profile)))
+        self.assertIn("area-order", list(issue_check.gaps(erp(1, title="ERP-1 [[BE+FE] nested"), profile)))
+
+        hostile = erp(1, title="[" * 60_000)
+        started = time.perf_counter()
+        result = list(issue_check.gaps(hostile, profile))
+        elapsed = time.perf_counter() - started
+        self.assertIn("title", result)
+        self.assertNotIn("area-order", result)
+        self.assertLessEqual(elapsed, 1.0)

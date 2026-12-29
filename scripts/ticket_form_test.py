@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import random
 import re
+import time
 import unittest
 
 import yaml
 
-from scripts import ticket_form, tickets
+from scripts import issue_check, ready_check, ticket_form, tickets, tickets_check
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID_TITLE = "RIV-076 [BE] 開票前檢查統一票單格式"
@@ -661,6 +663,197 @@ class TicketFormTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ticket_form.IssueShapeError):
                             ticket_form.check_github_issue(candidate, required_fields=all_required)
+
+
+class LinearParsingTests(unittest.TestCase):
+    def test_heading_reading_matches_old_regex_on_random_lines(self) -> None:
+        old_heading_re = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+        def read_old(line: str) -> tuple[int, str] | None:
+            match = old_heading_re.match(line)
+            if not match:
+                return None
+            return len(match.group(1)), match.group(2).strip()
+
+        explicit_cases = [
+            "",
+            "#",
+            "# ",
+            "#  ",
+            "#\t",
+            "#\t ",
+            "# #",
+            "#  #",
+            "# ##",
+            "# ##  ",
+            "#text",
+            "##text",
+            "####### too deep",
+            "### 驗收標準 (AC) ###  \t",
+            "## Title\t###\t ",
+            "# a#  #",
+            "# a###",
+            "# ###  #",
+            "# \v #",
+            " ### leading space",
+            "# a\n",
+            "# a\n\n",
+            "# a\nb",
+        ]
+        for line in explicit_cases:
+            with self.subTest(line=line):
+                self.assertEqual(ticket_form.parse_heading(line), read_old(line))
+
+        self.assertEqual(
+            list(ticket_form.iter_headings("### Title ### \t\n## # ##\n## #text\n#text\n", min_level=1, max_level=6)),
+            [(1, 3, "Title"), (2, 2, "#"), (3, 2, "#text")],
+        )
+
+        rng = random.Random(76007)
+        alphabet = ["#", "#", "#", " ", " ", "\t", "a", "b", "驗", "收", "-", ":", "[", "]", "`", "\v", "\f", "\r"]
+        differences: list[tuple[str, tuple[int, str] | None, tuple[int, str] | None]] = []
+        for index in range(20_000):
+            if index % 4 == 0:
+                prefix = "#" * rng.randint(0, 8) + "".join(rng.choices([" ", "\t", ""], k=rng.randint(0, 4)))
+                tail = "".join(rng.choices(alphabet, k=rng.randint(0, 12)))
+                line = prefix + tail
+            else:
+                line = "".join(rng.choices(alphabet, k=rng.randint(0, 16)))
+            expected = read_old(line)
+            actual = ticket_form.parse_heading(line)
+            if actual != expected:
+                differences.append((line, expected, actual))
+                if len(differences) >= 5:
+                    break
+        self.assertEqual(differences, [])
+
+    def test_public_readers_finish_hostile_60k_inputs_within_one_second(self) -> None:
+        hostile_len = 60_000
+        payloads: dict[str, str] = {
+            "spaces": " " * hostile_len,
+            "tabs": "\t" * hostile_len,
+            "hashes": "#" * hostile_len,
+            "backticks": "`" * hostile_len,
+            "tildes": "~" * hostile_len,
+            "dashes": "-" * hostile_len,
+            "brackets": "[" * hostile_len,
+            "colons": ":" * hostile_len,
+            "newlines": "\n" * hostile_len,
+            "heading_spaces": "### a" + " " * (hostile_len - 6) + "b",
+            "task_spaces": "- [ ]" + " " * (hostile_len - 5),
+            "zh_spaces": "zh:" + " " * (hostile_len - 3),
+            "module_spaces": "zh:\nmodule:" + " " * (hostile_len - 11),
+            "version_spaces": "zh:\nmodule:a\nversion:" + " " * (hostile_len - 21),
+        }
+        for name, text in payloads.items():
+            self.assertEqual(len(text), hostile_len, msg=name)
+
+        issue_profiles = json.loads((ROOT / "data/issue-check.json").read_text(encoding="utf-8"))
+        erp_profile = issue_profiles["Chimes-AI-Projects/Chimes-ERP"]
+        riv_profile = issue_profiles["manibari/rivendell"]
+        ready_profile = {
+            "mode": "block",
+            "limit": 15,
+            "waiting_label": "status:review",
+            "criteria_heading": "驗收標準",
+            "require_flow_answer": True,
+        }
+
+        def ignore_value_error(func, *args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            except ValueError:
+                return None
+
+        def call_readers(text: str) -> list[tuple[str, object]]:
+            sectioned = (
+                "### 目的分類\n說明\n"
+                f"### 背景與目的\n{text}\n"
+                f"### 規格說明\n{text}\n"
+                f"### 驗收標準\n{text}"
+            )
+            issue_obj = {
+                "number": 1,
+                "title": text,
+                "body": text,
+                "state": "open",
+                "labels": [],
+                "type": None,
+                "issue_field_values": [],
+            }
+            ready_issue = {
+                "number": 1,
+                "title": "RIV-1 " + text,
+                "body": text,
+                "state": "open",
+                "labels": [],
+            }
+            snapshot_row = {
+                "id": "RIV-1",
+                "slug": "TEST",
+                "title": text,
+                "status": "open",
+                "zh": text,
+                "module": "core",
+                "version": "-",
+                "note": text,
+            }
+            return [
+                ("ticket_form.parse_heading", lambda: ticket_form.parse_heading(text)),
+                ("ticket_form.normalize_newlines", lambda: ticket_form.normalize_newlines(text)),
+                ("ticket_form.looks_like_rivendell_header", lambda: ticket_form.looks_like_rivendell_header(text)),
+                ("ticket_form.parse_rivendell_body", lambda: ignore_value_error(ticket_form.parse_rivendell_body, text)),
+                ("ticket_form.strip_rivendell_header", lambda: ticket_form.strip_rivendell_header(text)),
+                ("ticket_form.iter_non_code_lines", lambda: list(ticket_form.iter_non_code_lines(text))),
+                ("ticket_form.iter_headings", lambda: list(ticket_form.iter_headings(text))),
+                ("ticket_form.match_section_spec", lambda: ticket_form.match_section_spec(text)),
+                (
+                    "ticket_form.missing_section_headings",
+                    lambda: ticket_form.missing_section_headings(text, ("目的分類", "背景與目的", "規格說明", "驗收標準")),
+                ),
+                ("ticket_form.has_form_sections", lambda: ticket_form.has_form_sections(text)),
+                ("ticket_form.parse_sections", lambda: ticket_form.parse_sections(text)),
+                ("ticket_form.is_placeholder_value", lambda: ticket_form.is_placeholder_value(text)),
+                ("ticket_form.is_placeholder_section", lambda: ticket_form.is_placeholder_section(text)),
+                ("ticket_form.has_flow_answer", lambda: ticket_form.has_flow_answer(text, "資料流")),
+                ("ticket_form.missing_flow_answers", lambda: ticket_form.missing_flow_answers(text)),
+                ("ticket_form.has_non_goal", lambda: ticket_form.has_non_goal(text)),
+                ("ticket_form.has_criteria", lambda: ticket_form.has_criteria("### 驗收標準\n" + text)),
+                ("ticket_form.count_criteria", lambda: ticket_form.count_criteria("### 驗收標準\n" + text)),
+                ("ticket_form.check_title", lambda: ticket_form.check_title(text)),
+                ("ticket_form.missing_bug_fields", lambda: ticket_form.missing_bug_fields(text)),
+                ("ticket_form.check_ticket", lambda: ticket_form.check_ticket(text, text, kind="bug")),
+                ("ticket_form.check_ticket_sections", lambda: ticket_form.check_ticket(text, sectioned, kind="bug")),
+                ("ticket_form.check_github_issue", lambda: ticket_form.check_github_issue(issue_obj)),
+                ("tickets.title_fields", lambda: ignore_value_error(tickets.title_fields, text)),
+                ("tickets.parse_body", lambda: ignore_value_error(tickets.parse_body, text)),
+                ("tickets.criteria_count", lambda: tickets.criteria_count("### 驗收標準\n" + text)),
+                ("tickets.snapshot_line", lambda: tickets.snapshot_line(snapshot_row)),
+                ("tickets_check.check_issues", lambda: tickets_check.check_issues("manibari/rivendell", [issue_obj])),
+                ("issue_check.title_matches_riv", lambda: issue_check.title_matches(text, "ticket_form.RIVENDELL_TITLE_RE")),
+                ("issue_check.title_matches_erp", lambda: issue_check.title_matches(text, erp_profile["title_pattern"])),
+                ("issue_check.gaps_erp", lambda: list(issue_check.gaps(issue_obj, erp_profile))),
+                ("issue_check.gaps_riv", lambda: list(issue_check.gaps(issue_obj, riv_profile))),
+                ("ready_check.find_ticket_issue", lambda: ready_check.find_ticket_issue("RIV-1", [issue_obj])),
+                (
+                    "ready_check.evaluate",
+                    lambda: ready_check.evaluate("RIV-1", "manibari/rivendell", ready_profile, [ready_issue], "feature"),
+                ),
+                ("ready_check.has_criteria", lambda: ready_check.has_criteria("### 驗收標準\n" + text)),
+                ("ready_check.has_flow_answer", lambda: ready_check.has_flow_answer(text, "資料流")),
+                ("ready_check.missing_flow_answers", lambda: ready_check.missing_flow_answers(text)),
+            ]
+
+        for payload_name, text in payloads.items():
+            for reader_name, action in call_readers(text):
+                started = time.perf_counter()
+                action()
+                elapsed = time.perf_counter() - started
+                self.assertLessEqual(
+                    elapsed,
+                    1.0,
+                    msg=f"{reader_name} took {elapsed:.3f}s on {payload_name}",
+                )
 
 
 if __name__ == "__main__":

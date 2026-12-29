@@ -168,16 +168,15 @@ MAX_CRITERIA = 7
 DEFAULT_MODULE = "-"
 RIVENDELL_HEADER_KEYS: tuple[str, str, str] = ("zh", "module", "version")
 RIVENDELL_TITLE_RE = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+(?=: )|\[[^\]]+\](?= )):? (.+)$")
-RIVENDELL_BODY_RE = re.compile(r"zh: *([^\n]*)\nmodule: *([^\n]+)\nversion: *([^\n]+)(?:\n\n(.*))?", re.S)
 RIVENDELL_HEADER_LINE_RE = re.compile(r"^(?:zh|module|version):")
 RIVENDELL_HEADER_ERROR = "格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行"
 
-FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
-HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
-LEGACY_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.*)$")
+FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+HEADING_PREFIX_RE = re.compile(r"^(#{1,6})([ \t]+)")
+LEGACY_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+")
 LEGACY_TASK_BOX_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
 TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+(\S.*)$")
-TASK_BOX_ANY_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\](?:[ \t]+.*)?$")
+TASK_BOX_ANY_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\](?:[ \t]|$)")
 LIST_MARK_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?")
 TITLE_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+(?=$|\s)")
 TITLE_AREA_RE = re.compile(r"^\[[^\]]+\](?=$|\s)")
@@ -202,13 +201,53 @@ def empty_form() -> str:
     return "\n\n".join(f"### {spec.label}\n" + "\n".join(SAMPLE_PROMPTS[spec.key]) for spec in SECTIONS) + "\n"
 
 
-def _match_rivendell_header(normalized: str) -> re.Match[str] | None:
-    return RIVENDELL_BODY_RE.fullmatch(normalized.rstrip("\n"))
+def _parse_rivendell_header(normalized: str) -> tuple[str, str, str, str | None] | None:
+    trimmed = normalized.rstrip("\n")
+    lines = trimmed.split("\n", 3)
+    if len(lines) < 3:
+        return None
+    zh_line, module_line, version_line = lines[0], lines[1], lines[2]
+    if not (
+        zh_line.startswith("zh:")
+        and module_line.startswith("module:")
+        and version_line.startswith("version:")
+    ):
+        return None
+    zh = zh_line[3:].lstrip(" ")
+    module_raw = module_line[7:]
+    version_raw = version_line[8:]
+    if not module_raw or not version_raw:
+        return None
+    module = module_raw.lstrip(" ") or " "
+    version = version_raw.lstrip(" ") or " "
+    if len(lines) == 3:
+        return zh, module, version, None
+    if not lines[3].startswith("\n"):
+        return None
+    return zh, module, version, lines[3][1:]
+
+
+def parse_heading(line: str) -> tuple[int, str] | None:
+    if "\n" in line:
+        if line.endswith("\n") and "\n" not in line[:-1]:
+            line = line[:-1]
+        else:
+            return None
+    match = HEADING_PREFIX_RE.match(line)
+    if not match:
+        return None
+    level = len(match.group(1))
+    rest = line[match.end() :]
+    if not rest:
+        return (level, "") if len(match.group(2)) >= 2 else None
+    trimmed = rest.rstrip(" \t").rstrip("#")
+    title = trimmed.rstrip(" \t") if trimmed else rest[:1]
+    return level, title.strip()
 
 
 def looks_like_rivendell_header(text: str | None) -> bool:
     for _, line in iter_non_code_lines(text or ""):
-        if HEADING_RE.match(line):
+        if parse_heading(line) is not None:
             return False
         if RIVENDELL_HEADER_LINE_RE.match(line):
             return True
@@ -228,9 +267,9 @@ def parse_rivendell_body(
     text: str | None, *, labels: Iterable[str] = (), default_zh: str = ""
 ) -> tuple[str, str, str, str | None]:
     normalized = normalize_newlines(text)
-    match = _match_rivendell_header(normalized)
-    if match:
-        return match.groups()
+    header = _parse_rivendell_header(normalized)
+    if header is not None:
+        return header
     if looks_like_rivendell_header(normalized):
         raise ValueError(RIVENDELL_HEADER_ERROR)
     if not has_form_sections(normalized):
@@ -244,8 +283,8 @@ def parse_rivendell_body(
 
 def strip_rivendell_header(text: str | None) -> str:
     normalized = normalize_newlines(text)
-    match = _match_rivendell_header(normalized)
-    return (match.group(4) or "") if match else normalized
+    header = _parse_rivendell_header(normalized)
+    return (header[3] or "") if header is not None else normalized
 
 
 def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
@@ -254,7 +293,7 @@ def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
         fence_match = FENCE_RE.match(line)
         if not fence_char:
             if fence_match:
-                marker, rest = fence_match.group(1), fence_match.group(2)
+                marker, rest = fence_match.group(1), line[fence_match.end() :]
                 if not (marker[0] == "`" and "`" in rest):
                     fence_char, fence_len = marker[0], len(marker)
                     yield line_no, line, True
@@ -263,7 +302,7 @@ def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
         else:
             yield line_no, line, True
             if fence_match:
-                marker, rest = fence_match.group(1), fence_match.group(2)
+                marker, rest = fence_match.group(1), line[fence_match.end() :]
                 if marker[0] == fence_char and len(marker) >= fence_len and not rest.strip():
                     fence_char, fence_len = "", 0
 
@@ -276,9 +315,9 @@ def iter_non_code_lines(text: str) -> Iterator[tuple[int, str]]:
 
 def iter_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Iterator[tuple[int, int, str]]:
     for line_no, line in iter_non_code_lines(text):
-        match = HEADING_RE.match(line)
-        if match and min_level <= len(match.group(1)) <= max_level:
-            yield line_no, len(match.group(1)), match.group(2).strip()
+        heading = parse_heading(line)
+        if heading is not None and min_level <= heading[0] <= max_level:
+            yield line_no, heading[0], heading[1]
 
 
 def match_section_spec(heading_title: str) -> SectionSpec | None:
@@ -307,8 +346,8 @@ def parse_sections(text: str) -> list[ParsedSection]:
             cur_spec, cur_lines = None, []
 
     for line_no, line, in_code in _iter_lines_with_code_flag(text):
-        if not in_code and (match := HEADING_RE.match(line)):
-            level, title = len(match.group(1)), match.group(2).strip()
+        if not in_code and (heading := parse_heading(line)) is not None:
+            level, title = heading
             spec = match_section_spec(title) if 2 <= level <= 3 else None
             if spec is not None:
                 flush()
@@ -365,9 +404,9 @@ def missing_flow_answers(text: str) -> list[str]:
 
 
 def has_non_goal(text: str) -> bool:
-    line_re = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?不做[：:][ \t]*(.*)$")
+    line_re = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?不做[：:][ \t]*")
     return any(
-        (match := line_re.match(line)) and not is_placeholder_value(match.group(1))
+        (match := line_re.match(line)) and not is_placeholder_value(line[match.end() :])
         for _, line in iter_non_code_lines(text)
     )
 
@@ -375,8 +414,8 @@ def has_non_goal(text: str) -> bool:
 def _iter_section_lines(text: str, heading_prefix: str) -> Iterator[str]:
     section_level: int | None = None
     for _, line in iter_non_code_lines(text):
-        if match := HEADING_RE.match(line):
-            level, title = len(match.group(1)), match.group(2).strip()
+        if (heading := parse_heading(line)) is not None:
+            level, title = heading
             if section_level is None:
                 section_level = level if title.startswith(heading_prefix) else None
             elif level <= section_level:
@@ -392,7 +431,7 @@ def has_criteria(text: str, heading: str = "驗收標準") -> bool:
         heading_match = LEGACY_HEADING_RE.match(line)
         if heading_match:
             level = len(heading_match.group(1))
-            title = heading_match.group(2).strip()
+            title = line[heading_match.end() :].strip()
             if section_level is None:
                 if title.startswith(heading):
                     section_level = level
@@ -429,11 +468,11 @@ def resolve_bug_kind(*, issue_type: str | None = None, labels: Iterable[str] = (
 
 
 def _has_bug_field(lines: list[str], key: str) -> bool:
-    key_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?{re.escape(key)}[^\n：:]{{0,6}}(?:\*\*)?[：:][ \t]*(.*)$")
+    key_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?{re.escape(key)}[^\n：:]{{0,6}}(?:\*\*)?[：:][ \t]*")
     subhead_re = re.compile(rf"^[ \t]*#{{4,6}}[ \t]+{re.escape(key)}")
     for idx, line in enumerate(lines):
         if match := key_re.match(line):
-            if not is_placeholder_value(match.group(1)):
+            if not is_placeholder_value(line[match.end() :]):
                 return True
             if idx + 1 < len(lines) and not is_placeholder_value(lines[idx + 1]):
                 next_line = lines[idx + 1].lstrip("-*+ \t")
@@ -441,7 +480,7 @@ def _has_bug_field(lines: list[str], key: str) -> bool:
                     return True
         if subhead_re.match(line):
             for follow in lines[idx + 1 :]:
-                if HEADING_RE.match(follow):
+                if parse_heading(follow) is not None:
                     break
                 if follow.strip() and not is_placeholder_value(follow):
                     return True
@@ -500,9 +539,9 @@ def check_ticket(
     """Validate ticket title and markdown body against the unified form."""
     findings = list(check_title(title))
     normalized = normalize_newlines(text)
-    header_match = _match_rivendell_header(normalized)
-    if header_match:
-        body_text = header_match.group(4) or ""
+    header = _parse_rivendell_header(normalized)
+    if header is not None:
+        body_text = header[3] or ""
     else:
         if looks_like_rivendell_header(normalized):
             findings.append(Finding("header-format", "標頭", RIVENDELL_HEADER_ERROR))
