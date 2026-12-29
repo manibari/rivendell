@@ -2,6 +2,8 @@
 
 import os
 import sqlite3
+import time
+from contextlib import closing
 from pathlib import Path
 
 DB_PATH = Path(os.environ.get("RIVENDELL_LEGACY_DB_PATH", str(Path(__file__).parent.parent / "data" / "rivendell.db")))
@@ -11,13 +13,28 @@ def get_conn() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    # Concurrent first opens can race while SQLite switches to WAL.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            break
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                conn.close()
+                raise
+            time.sleep(0.02)
     return conn
 
 
 def init_db() -> None:
-    conn = get_conn()
+    with closing(get_conn()) as conn, conn:
+        _init_schema(conn)
+
+
+def _init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript("""
+        BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS token_usage (
             date TEXT PRIMARY KEY,
             sessions INTEGER,
@@ -58,6 +75,20 @@ def init_db() -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS terminal_links (
+            digest BLOB PRIMARY KEY,
+            jti TEXT NOT NULL, user_id INTEGER NOT NULL, version INTEGER NOT NULL,
+            parent_exp INTEGER NOT NULL, project TEXT NOT NULL, talk_key TEXT NOT NULL,
+            talk_id TEXT NOT NULL, expires REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS dashboard_ended_logins (
+            jti TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            ended_at TEXT NOT NULL
+        );
+
         -- Liveness probes. Structural checks (symlinks, frontmatter) stayed
         -- green through a month-old build, an unreadable agent_runs table and
         -- a swallowed registry error, because none of them assert that a thing
@@ -71,12 +102,9 @@ def init_db() -> None:
             detail TEXT
         );
     """)
-    conn.commit()
-
-    # Migrate: add new columns to existing agent_runs table
+    if "login_version" not in {row[1] for row in conn.execute("PRAGMA table_info(dashboard_users)")}:
+        conn.execute("ALTER TABLE dashboard_users ADD COLUMN login_version INTEGER NOT NULL DEFAULT 1")
     _migrate_agent_runs(conn)
-
-    conn.close()
 
 
 def _migrate_agent_runs(conn: sqlite3.Connection) -> None:
@@ -97,7 +125,6 @@ def _migrate_agent_runs(conn: sqlite3.Connection) -> None:
     for col, col_type in new_columns.items():
         if col not in existing:
             conn.execute(f"ALTER TABLE agent_runs ADD COLUMN {col} {col_type}")
-    conn.commit()
 
 
 class StoreUnreadable(RuntimeError):

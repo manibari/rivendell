@@ -123,8 +123,8 @@ function ProjectPage({ project, part, number }: Params) {
       {message && <p role="alert">{message}，更新失敗，顯示上次讀取的資料</p>}
       {warnings(board).map(text => <p key={text}>{text}</p>)}
     </header>
-    {number ? detail ? <CardView card={detail} base={base} /> : <p>{board.closed === null ? "讀不到結案的票" : "找不到這張票"}</p>
-      : part ? current ? <PartView board={board} part={current} cards={cards} base={base} /> : <p>找不到這個部分</p>
+    {number ? detail ? <CardView project={project} card={detail} base={base} /> : <p>{board.closed === null ? "讀不到結案的票" : "找不到這張票"}</p>
+      : part ? current ? <PartView project={project} board={board} part={current} cards={cards} base={base} /> : <p>找不到這個部分</p>
       : <Overview board={board} cards={cards} base={base} />}
   </div>;
 }

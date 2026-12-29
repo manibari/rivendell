@@ -9,8 +9,9 @@ import subprocess
 import sys
 
 if __package__:
-    from . import tickets
+    from . import release_safety, tickets
 else:
+    import release_safety
     import tickets
 
 
@@ -112,6 +113,7 @@ def main():
     args = parser.parse_args()
     try:
         version, section, block, old, new, selected = prepare(args)
+        release_safety.require_pass(ROOT, git)
         if args.dry_run:
             print(version, section, block, sep="\n\n")
             return 0

@@ -41,6 +41,21 @@ jobs:
       - name: Run backend tests
         working-directory: apps/dashboard-api
         run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Install zsh for console tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh
+      - name: Run console tests
+        # The live test needs real tmux sockets under macOS /private/tmp.
+        run: |
+          tests=()
+          for file in platform/console/*_test.py; do
+            if [[ "$file" != platform/console/drafter_live_test.py ]]; then
+              tests+=("$(basename "$file" .py)")
+            fi
+          done
+          test "${#tests[@]}" -gt 0
+          PYTHONPATH=platform/console python -m unittest "${tests[@]}"
       - name: Run backend tests that need pytest
         working-directory: apps/dashboard-api
         run: PYTHONPATH=../dashboard-legacy python -m pytest -q tests/test_e2e_overrides.py tests/test_project_name.py tests/test_quota_attribution.py

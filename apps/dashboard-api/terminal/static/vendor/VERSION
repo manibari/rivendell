@@ -1,0 +1,5 @@
+xterm.js and xterm.css
+Source: console-trial/vendor, local snapshot dated 2026-12-27.
+Build identity: SHA256SUMS.
+Claude verified both files against the npm registry on 2026-12-29.
+Both are byte-identical to @xterm/xterm 6.0.0.

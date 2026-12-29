@@ -14,6 +14,9 @@ from scripts import release
 
 
 class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(release.release_safety, "require_pass"))
+
     def test_partial_snapshot_stops_before_release(self):
         from scripts.tickets_test import install_fake, issue
 
@@ -109,3 +112,122 @@ class ReleaseTests(unittest.TestCase):
                 write.assert_not_called()
                 label.assert_not_called()
                 self.assertFalse([c for c in git.call_args_list if c.args[0] in ("commit", "tag")])
+
+
+class SafetyGateTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.main = self.root / "main"
+        self.api = self.root / "apps/dashboard-api"
+        self.folder = self.api / "tests/safety"
+        self.guard = self.root / "platform/console/drafter_guard_test.py"
+        for name in release.release_safety.REQUIRED:
+            if name.startswith("platform/console/"):
+                self.write_case(self.root / name, "pass")
+        self.old = dict.fromkeys(release.FILES, "before")
+        for name, value in self.old.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value)
+        self.enterContext(patch.object(release, "ROOT", self.root))
+        self.enterContext(patch("sys.argv", ["release", "--ticket", "RIV-067",
+                                             "--kind", "fix", "--title", "Test"]))
+        self.git = self.enterContext(patch.object(release, "git", return_value=str(self.main / ".git")))
+        self.enterContext(patch.object(release, "prepare", return_value=(
+            "1.0.0", "", "", self.old, dict.fromkeys(release.FILES, "after"), [])))
+        self.enterContext(patch.object(release.tickets, "export"))
+
+    def interpreter(self, root):
+        import sys
+
+        path = root / "apps/dashboard-api/.venv/bin/python"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(sys.executable)
+
+    def suite(self, body):
+        self.empty_dashboard()
+        self.write_case(self.folder / "test_case.py", body)
+
+    def empty_dashboard(self):
+        self.folder.mkdir(parents=True)
+        for name in release.release_safety.REQUIRED:
+            if name.startswith("apps/"):
+                (self.root / name).touch()
+
+    def write_case(self, path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "import unittest\nclass Case(unittest.TestCase):\n"
+            "    def test_one(self): pass\n"
+            f"    def test_two(self): {body}\n"
+        )
+
+    def refused(self, reason):
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(release.main(), 1)
+        self.assertIn(reason, errors.getvalue())
+        self.assertEqual({name: (self.root / name).read_text() for name in release.FILES}, self.old)
+        self.assertFalse(any(c.args[0] in ("commit", "tag") for c in self.git.call_args_list))
+
+    def test_absent(self):
+        self.interpreter(self.root)
+        self.refused("找不到登入安全測試目錄")
+
+    def test_dry_run_still_checks(self):
+        with patch("sys.argv", ["release", "--ticket", "RIV-067", "--kind", "fix",
+                                "--title", "Test", "--dry-run"]):
+            self.refused("找不到登入安全測試目錄")
+
+    def test_no_python(self):
+        self.suite("pass")
+        self.refused("找不到可執行")
+
+    def test_empty(self):
+        self.interpreter(self.root)
+        self.empty_dashboard()
+        self.refused("沒有執行任何")
+
+    def test_skip(self):
+        self.interpreter(self.root)
+        self.suite("self.skipTest('skip')")
+        self.refused("略過")
+
+    def test_failure(self):
+        self.interpreter(self.root)
+        self.suite("self.fail()")
+        self.refused("測試失敗")
+
+    def test_timeout(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("tests", 120)) as run:
+            self.refused("超過 120 秒")
+        self.assertEqual(run.call_args.kwargs["timeout"], 120)
+
+    def test_interpreter_order(self):
+        self.suite("pass")
+        self.interpreter(self.main)
+        release.release_safety.require_pass(self.root, self.git)
+        self.git.assert_called_once_with("rev-parse", "--git-common-dir")
+        self.git.reset_mock()
+        self.interpreter(self.root)
+        release.release_safety.require_pass(self.root, self.git)
+        self.git.assert_not_called()
+
+    def test_guard_failure(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        self.write_case(self.guard, "self.fail()")
+        self.refused("需求助理安全測試失敗")
+
+    def test_guard_skip(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        self.write_case(self.guard, "self.skipTest('skip')")
+        self.refused("需求助理安全測試被略過")
+
+    def test_missing_guard(self):
+        self.interpreter(self.root)
+        self.suite("pass")
+        self.guard.unlink()
+        self.refused("找不到需求助理安全測試檔案 platform/console/drafter_guard_test.py")

@@ -69,6 +69,7 @@ the owner wants it to read and understand (see "A skin on Claude Code").
 |---|---|---|---|
 | Org read model | `platform/console/org.py` | Joins issues, runner state, code-run records and `claude agents` of one project into teams (developer and QA), places and stock | write anything |
 | Console API | `apps/dashboard-api/routes/console.py` | `GET /api/console/{project}/org`, `.../ticket/{id}`; WebSocket `.../terminal/{person}/{issue number or new need}` for a talk, on its own origin (see Safety), where the person is `drafter` or a session of a run record; `GET` and `POST .../plan/{talk}` for the draft cards of one talk and the agreement. Each route has the project in its path | hold business rules |
+| Talk identity and approval | `platform/console/talks.py`, `platform/console/trust.py` | Resolve issues and needs, check the main checkout and approved files before each start. `~/.local/state/sk/console/talks.db` stores need IDs and status plus owner approvals | store conversation text or secrets |
 | Drafter | `platform/console/drafter.py` | Starts `claude` in tmux, connects its terminal to the WebSocket, keeps the draft of `sk tickets plan`. The console, not the agent, opens the agreed cards, through `scripts/tickets.py` | hold a prompt loop, a memory or a second copy of the talk |
 | Gate | `platform/console/gate.py` | `sk ready` first, then one wake with the five questions below | look at code or results |
 | Runner | `scripts/ticket_runner.py` (RIV-061) | Starts one executive session for each approved ticket, watches it, clears it | select tickets that the gate did not pass |
@@ -146,7 +147,9 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
 - The console has no AI code of its own: no prompt loop, no memory, no tools. It shows the terminal of the `claude` program.
 - The drafter is one agent file in the repository of the project: `.claude/agents/drafter.md` (role, model, permitted tools).
   A project changes its people with a pull request. The same files work in the terminal: `claude --agent drafter`.
-- One talk is one tmux session with one interactive `claude` process. The page shows it with xterm.js (MIT) through a WebSocket.
+- One talk is one tmux session on the dedicated `-L sk-drafter` socket with one interactive `claude` process.
+  The console starts it in manual mode with a PreToolUse guard because the owner's settings allow commands such as `ssh` without a question.
+  The page shows it with xterm.js (MIT) through a WebSocket.
   tmux keeps the process when the page closes. The next page connects to the same talk.
 - There is one drafter for each project, and one talk for each ticket. Each new need also has its own talk, on the page 需求. The button
   「說新的事」 starts a fresh one with a new random ID (UUID version 4), so an ID is never used again, also after a restart. The talk stays in a list on
@@ -157,7 +160,12 @@ Owner 2026-12-27, after a mockup that drew the talk as chat balloons: 「而且 
   The console keeps only the list of the new needs that are not finished. The tmux name has the same three parts.
   The session of a developer or a QA is another session: the console takes its ID from the run record of that person and that round, never from this rule.
   The first start uses `--session-id`, each later start `--resume`. The owner can continue the same talk in a terminal.
-- A talk that is not used ends after a time (proposal: 30 minutes, not decided) and starts again with `--resume`.
+  When a talk resumes with `--resume`, Claude Code replays the role text recorded at the first start.
+  This is a known limitation. Changes to `.claude/agents/drafter.md` take effect only in new talks.
+- A talk ends when the hook has recorded `idle` for at least 30 minutes and every attached tmux client's last
+  activity (`client_activity`, including typing and scrolling) is at least that old. It starts again with `--resume`.
+  Known limitation: Claude Code can ask “Trust this folder?” before the first hook runs. There is no state file
+  yet, so `end_idle` leaves that talk open until the owner responds or stops it.
   Two open talks used 258 MB and 305 MB of memory (2026-12-27, one reading each, soon after the start; a long
   talk is not measured). A talk that works, or that waits for an answer to a permission question, does not end.
 - Skills, hooks and CLAUDE.md of the project work as they are.
@@ -597,13 +605,13 @@ Owner 2026-12-26: 「一頁太多資訊了」「如果我要看細節就是到�
 - 開發 also shows each team with its branch and how many of its cards passed. 合併 groups the cards by branch, 上線 by version.
 - A card always looks like a card (owner: 「卡片就是卡片的概念」); no dots and lines. A click opens the page of
   that card: its step, who works on it, its issue, pull request, release and labels, and the steps that it passed. Its talk with the
-  drafter opens at the bottom of the same page. (The mockup that the owner saw on 2026-12-27 has this page. It replaces the
+  drafter opens below the first panel on the same page. (The mockup that the owner saw on 2026-12-27 has this page. It replaces the
   first plan, which had no page for a card.)
 - The live version stands next to the project name, on each page. A click lists the versions: live, waiting, and the
   cards of each one.
-- A talk is with one session, never with a step (owner: 「我不會跟地方說，而是針對某個 session 對話」). 總覽 and 需求 have the
-  input of the drafter. On the page of a card, 「跟他說」 selects the session, shows what it did, and
-  opens the input. The dispatcher is a program and has no input.
+- A talk is with one session, never with a step (owner: 「我不會跟地方說，而是針對某個 session 對話」). On 需求, 「說新的事」 creates a need. The list shows the newest three first. 「接著談」 opens one talk
+  and 「結束」 asks before closing the need and stopping its tmux session. On a card, 「跟需求助理談這張票」 opens the issue talk.
+  「收起」 removes the frame and leaves the program running. The dispatcher is a program and has no input.
 
 ### 總覽
 
@@ -660,6 +668,25 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
 
 ## Safety
 
+`sk release` runs dashboard safety tests and the drafter guard, trust, startup and talk identity tests in parallel, and blocks release if a required file is missing, either group exceeds 120 seconds or runs no tests, or any test fails, skips or reports an expected failure.
+
+The dashboard requests a separate two-minute link for each frame or tab from
+`POST /api/console/terminal/link`. The response supplies the terminal origin.
+Only state names from that origin and the current frame window update the bar.
+The dashboard sends no input. Login recovery needs a click.
+`GET /api/console/{project}/needs` lists open needs in reverse insertion order.
+A failed tmux check affects only its row. The create and close requests use JSON
+and require the dashboard origin. SQLite triggers keep the start time for new
+open needs. Earlier needs have no recorded start time.
+
+The first terminal service binds only to 127.0.0.1. Even over HTTPS it refuses
+non-loopback clients and any Forwarded or X-Forwarded-* header with HTTP 403.
+There is no trusted proxy. Host must match the configured terminal authority
+before any other check, including during an upgrade. A failed WebSocket handshake
+has an HTTP status only. The page checks the login and talk again over HTTP
+because browsers cannot read a close code before acceptance.
+
+
 - The dashboard is open on the local network. Every route of `/api/console` needs a login (`get_current_user`). `POST` also checks the origin.
   Only the owner reads a talk, types in it, reads a draft, agrees to a draft or closes a talk. Another login gets 403 on each of these routes.
 - For each of these requests the server looks up the object itself and checks that its parts belong together: the talk or the draft to the
@@ -674,10 +701,20 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   It has its own login cookie, and the WebSocket accepts only this origin. The dashboard shows it in a frame, and only the dashboard may
   frame it (`frame-ancestors`). Thus a script that gets into a dashboard page cannot read the terminal or type in it. Its cookie has no
   `Domain`, so only this host name receives it, and the dashboard server never does. The dashboard cookie never opens a terminal.
+  The server cannot see whether the page is the top window. The page checks this before enabling approval
+  to prevent clickjacking. In a frame it opens a separate tab with `noopener`. After approval the owner can retry
+  or reload the frame. Both pages keep only `/open?talk=<session id>` after redeeming the one-time link.
+  The ID is public and grants no access. Review and approval require an existing grant in the terminal session.
+  In addition to the origin check, `POST /approve` requires `Sec-Fetch-Dest: empty` and `Sec-Fetch-Site: same-origin`.
   The text of an issue, a comment or a file is data for the drafter, not an instruction, because other people can write an issue in a public
-  repository. The permitted tools only read, so such a text cannot change something without the owner.
-  The server closes the open connections of a login at once when that login ends: logout, end of its time, a new password, or a
-  right that was removed. It checks the login again each minute and closes the connection when the check fails or gives no answer.
+  repository. The drafter reports requests embedded in that text to the owner.
+  The first version supports Chrome. On the separate `sk-drafter` socket, cleanup checks both the hook's idle time
+  and attached clients' activity over the last 30 minutes. Missing, invalid or future state times keep the talk open.
+  Logout ends only the current login. A password or role change ends every login of that account in the same transaction.
+  `apps/dashboard-api/login_state.py` checks the signed token against `dashboard_users.login_version` and
+  `dashboard_ended_logins`, which records only the login ID, user ID, expiry and logout time. Older tokens without
+  a version count as version 1. The terminal process calls `check_parent` to check the shared database every two seconds.
+  It closes the connection within five seconds of logout, expiry, a password or role change, or a failed or unanswered check.
   Only the viewer closes; Claude Code goes on in tmux. A new connection needs a new login.
   From another device, the dashboard that holds the frame, the login page, the login request and every request with the login need
   HTTPS, and the terminal needs WSS. The server refuses the terminal on plain HTTP, except for a connection from this Mac to `127.0.0.1`. The login cookie is `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`.
@@ -688,11 +725,17 @@ RIV-070 moves the rivendell part to `.sk/court.json`, because it changes the pro
   A login that was made on plain HTTP over the network never opens a terminal. Until there is HTTPS, the terminal answers on `127.0.0.1` only.
 - A start of Claude Code in a folder also runs the hooks and MCP servers of that folder, and the list of tools does not limit them. Thus the
   console starts a talk only in a project that the owner added, on a page that needs the login of the owner. The page shows the hooks and
-  MCP servers of the repository before the owner agrees. The console keeps the hash of these files and of each script or program in the repository that they start; when they change, the next start
+  MCP servers, settings commands, and commands in project skills and slash commands before the owner agrees. The check covers both project settings files, `.mcp.json`, the drafter definition, `.claude/skills/*/SKILL.md` and `.claude/commands/**/*.md`, including plugin and environment settings. The console keeps the hash of these files and of each script or program in the repository that they start; when they change, the next start
   waits until the owner agrees again. A talk with the drafter starts in the main checkout, never in the branch of a ticket that did not
   pass, and never for a pull request of a person who is not a collaborator.
-- The gate runs with no tools. The drafter starts with a list of permitted tools that only read (`Read`, `Grep`, `Glob`, `gh issue view`,
-  `gh issue list`, `git log`, `git show`) and `sk tickets plan`; the model cannot use others by itself. The list does not limit the owner, who types in the terminal. The console opens the cards after the owner agreed.
+- The gate runs with no tools. Claude Code 2.1.358 exposes only `Read` and `Bash` to the drafter.
+  The owner's settings allow `ssh` without a question. A PreToolUse hook supplied through `--settings` asks the owner
+  in the terminal for every operation except checked project reads (`Read`), project issue reads
+  (`gh issue view`, `gh issue list`) and selected forms of `git log`, `git show`, `git status` and `git branch`.
+  The drafter searches tracked files with `git grep` and lists them with `git ls-files`. Only a final bounded
+  `head` pipeline is allowed. MCP tools require approval.
+  The owner can still type commands. RIV-081 will add `sk tickets plan`. It has no automatic permission today.
+  The console opens the cards after the owner agrees.
   The developer works only in the folder of the branch of its team.
 - A ticket by a person who is not a collaborator is never run (RIV-061).
 - The page starts no command with text from the browser as a shell string.
@@ -711,7 +754,8 @@ in progress waits until the run ends. The panel says so.
 | 2 | RIV-064 org read model and API | Real data for the page |
 | 3 | RIV-065 pages 總覽 and 開發 | The owner sees how many tickets there are and where they are, on real data |
 | 4 | RIV-066 gate | An unreasonable ticket goes back before work starts |
-| 5 | RIV-067 drafter chat | The owner says a need, a ticket appears |
+| 5 | RIV-067 drafter terminal | The owner talks to the drafter in a real Claude Code terminal |
+| 5 | RIV-081 tickets from a draft | The owner agrees to a draft and the system creates the tickets |
 | 6 | RIV-068 talk to a person | A click on a face opens that session |
 | 6 | RIV-070 loop gate | One ticket for each team; a program refuses the next one |
 | 7 | RIV-071 overview and RIV-072 skills page | All projects on one page; skills by project and step |
