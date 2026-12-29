@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 import re
 
 
@@ -16,6 +17,118 @@ class SectionSpec:
 
 class FormRejected(Exception):
     pass
+
+
+class IssueShapeError(ValueError):
+    """GitHub issue payload does not match the expected shape."""
+
+
+ISSUE_STATES: frozenset[str] = frozenset({"open", "closed"})
+ISSUE_STATE_REASONS: frozenset[str] = frozenset({"", "completed", "not_planned", "reopened", "duplicate"})
+
+
+def _is_positive_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _is_nonempty_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_iso_datetime(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def check_github_issue(
+    issue: object,
+    *,
+    required_fields: Iterable[str] = (),
+    skip_pull_requests: bool = False,
+) -> dict | None:
+    """Validate one GitHub issue dict before any filter or rule reads it."""
+    if not isinstance(issue, dict):
+        raise IssueShapeError("票單項目不是物件")
+    if skip_pull_requests and "pull_request" in issue:
+        return None
+
+    number = issue.get("number")
+    if "number" not in issue or not _is_positive_int(number):
+        raise IssueShapeError("票單缺少有效的 number 欄位")
+    prefix = f"#{number} "
+
+    if "title" not in issue or not isinstance(issue["title"], str):
+        raise IssueShapeError(f"{prefix}票單缺少有效的 title 欄位")
+
+    if "body" not in issue or (issue["body"] is not None and not isinstance(issue["body"], str)):
+        raise IssueShapeError(f"{prefix}票單的 body 欄位格式不正確")
+
+    state = issue.get("state")
+    if "state" not in issue or not isinstance(state, str) or state.lower() not in ISSUE_STATES:
+        raise IssueShapeError(f"{prefix}票單的 state 欄位不是 open 或 closed")
+
+    labels = issue.get("labels")
+    if "labels" not in issue or not isinstance(labels, list):
+        raise IssueShapeError(f"{prefix}票單的 labels 欄位不是清單")
+    for entry in labels:
+        if not isinstance(entry, dict) or "name" not in entry or not _is_nonempty_str(entry["name"]):
+            raise IssueShapeError(f"{prefix}票單的 labels 項目格式不正確")
+
+    required = set(required_fields)
+
+    if "type" in required and "type" not in issue:
+        raise IssueShapeError(f"{prefix}票單缺少 type 欄位")
+    if "type" in issue:
+        raw_type = issue["type"]
+        if raw_type is not None and (
+            not isinstance(raw_type, dict) or "name" not in raw_type or not _is_nonempty_str(raw_type["name"])
+        ):
+            raise IssueShapeError(f"{prefix}票單的 type 欄位格式不正確")
+
+    if "issue_field_values" in required and "issue_field_values" not in issue:
+        raise IssueShapeError(f"{prefix}票單缺少 issue_field_values 欄位")
+    if "issue_field_values" in issue:
+        raw_fields = issue["issue_field_values"]
+        if not isinstance(raw_fields, list):
+            raise IssueShapeError(f"{prefix}票單的 issue_field_values 欄位不是清單")
+        for entry in raw_fields:
+            if (
+                not isinstance(entry, dict)
+                or "issue_field_name" not in entry
+                or not _is_nonempty_str(entry["issue_field_name"])
+            ):
+                raise IssueShapeError(f"{prefix}票單的 issue_field_values 項目格式不正確")
+            if "single_select_option" in entry and entry["single_select_option"] is not None:
+                option = entry["single_select_option"]
+                if not isinstance(option, dict) or "name" not in option or not _is_nonempty_str(option["name"]):
+                    raise IssueShapeError(f"{prefix}票單的 single_select_option 欄位格式不正確")
+
+    if "stateReason" in required and "stateReason" not in issue:
+        raise IssueShapeError(f"{prefix}票單缺少 stateReason 欄位")
+    if "stateReason" in issue:
+        reason = issue["stateReason"]
+        if reason is not None and (not isinstance(reason, str) or reason.lower() not in ISSUE_STATE_REASONS):
+            raise IssueShapeError(f"{prefix}票單的 stateReason 欄位格式不正確")
+
+    if "closedAt" in required and "closedAt" not in issue:
+        raise IssueShapeError(f"{prefix}票單缺少 closedAt 欄位")
+    if "closedAt" in issue:
+        closed_at = issue["closedAt"]
+        if closed_at is not None and not _is_iso_datetime(closed_at):
+            raise IssueShapeError(f"{prefix}票單的 closedAt 欄位格式不正確")
+
+    if "url" in required and "url" not in issue:
+        raise IssueShapeError(f"{prefix}票單缺少 url 欄位")
+    if "url" in issue and not _is_nonempty_str(issue["url"]):
+        raise IssueShapeError(f"{prefix}票單的 url 欄位格式不正確")
+
+    return issue
+
 
 @dataclass(frozen=True)
 class Finding:

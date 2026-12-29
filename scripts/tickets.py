@@ -92,42 +92,40 @@ def parse_body(text, *, labels=(), default_zh=""):
 
 
 def read_tickets(*, reported=(), created=None):
-    required = set(FIELDS.split(","))
     issues = gh_json(["issue", "list", "--state", "all", "--limit", "1000", "--json", FIELDS])
     if not isinstance(issues, list) or len(issues) >= 1000:
-        raise TicketsUnreadable("票單格式錯誤或可能遭截斷")
+        raise TicketsUnreadable("未判讀：票單格式錯誤或可能遭截斷")
     rows = TicketRows()
     for issue in issues:
-        if not isinstance(issue, dict) or not isinstance(issue.get("title"), str):
-            raise TicketsUnreadable("票單項目格式錯誤")
-        prefix = TITLE_NUMBER.match(issue["title"])
+        try:
+            checked = ticket_form.check_github_issue(
+                issue, required_fields=("stateReason", "closedAt", "url")
+            )
+        except ticket_form.IssueShapeError as exc:
+            raise TicketsUnreadable(f"未判讀：{exc}") from exc
+        assert checked is not None
+        prefix = TITLE_NUMBER.match(checked["title"])
         if prefix:
             rows.max_number = max(rows.max_number, int(prefix.group(1)))
-        if not TITLE.fullmatch(issue["title"]):
+        if not TITLE.fullmatch(checked["title"]):
             continue
-        if (not required <= issue.keys()
-                or not isinstance(issue["labels"], list)
-                or any(not isinstance(item, dict) or not isinstance(item.get("name"), str)
-                       for item in issue["labels"])
-                or issue["body"] is not None and not isinstance(issue["body"], str)):
-            raise TicketsUnreadable("票單欄位格式錯誤")
-        fields = title_fields(issue["title"])
+        fields = title_fields(checked["title"])
         key = fields["id"]
         rows.ids[key] += 1
-        labels = [item["name"] for item in issue["labels"]]
+        labels = [item["name"] for item in checked["labels"]]
         try:
-            zh, module, version, note = parse_body(issue["body"], labels=labels, default_zh=fields["title"])
+            zh, module, version, note = parse_body(checked["body"], labels=labels, default_zh=fields["title"])
         except ValueError as exc:
-            message = f"#{issue['number']} {key}：{exc}"
+            message = f"#{checked['number']} {key}：{exc}"
             rows.skipped[key] = message
             if message not in reported:
                 print(message, file=sys.stderr)
             continue
         status = next((s for s in ("review", "in-progress") if "status:" + s in labels), "open")
-        if issue["state"] == "CLOSED":
-            status = "done" if issue["stateReason"] == "COMPLETED" else "dropped"
-        rows.append(dict(fields, number=issue["number"], url=issue["url"],
-                         closedAt=issue["closedAt"], labels=labels, status=status, zh=zh,
+        if checked["state"].lower() == "closed":
+            status = "done" if (checked["stateReason"] or "").upper() == "COMPLETED" else "dropped"
+        rows.append(dict(fields, number=checked["number"], url=checked["url"],
+                         closedAt=checked["closedAt"], labels=labels, status=status, zh=zh,
                          module=module, version=version, note=note or ""))
     duplicates = {key for key, count in rows.ids.items() if count > 1}
     if duplicates:

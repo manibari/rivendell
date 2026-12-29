@@ -778,6 +778,216 @@ else:
         self.db.write_text(json.dumps(data))
         self.assertIn("RIV-131 ", self.command(*self.new_cmd))
 
+    def test_check_and_tickets_readers_shape_matrix_and_non_list_responses(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from scripts import tickets
+
+        missing = object()
+        matrix_values = (
+            ("missing", missing),
+            ("null", None),
+            ("number", 1),
+            ("text", "text"),
+            ("list", []),
+            ("object", {}),
+            ("true", True),
+            ("empty text", ""),
+            ("unknown text", "unknown"),
+        )
+
+        def run_main(argv, payload):
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch.object(sys, "argv", ["tickets.py", *argv]),
+                patch.object(tickets, "gh_json", return_value=payload),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
+                code = tickets.main()
+            return code, out.getvalue(), err.getvalue()
+
+        def base_check_issue():
+            return {
+                "number": 1,
+                "title": "RIV-001 [BE] 檢查票單格式",
+                "body": VALID_BODY,
+                "state": "open",
+                "labels": [{"name": "module:dev.tickets"}],
+                "type": {"name": "Feature"},
+            }
+
+        def base_read_issue():
+            return issue(11, "RIV-001 TEST: Example")
+
+        for value_name, bad_payload in (
+            ("null", None),
+            ("number", 1),
+            ("text", "text"),
+            ("object", {}),
+            ("true", True),
+            ("empty text", ""),
+            ("unknown text", "unknown"),
+        ):
+            with self.subTest(target="tickets_check_non_list", value=value_name):
+                code, out, err = run_main(["check", "--repo", "owner/demo", "--json"], bad_payload)
+                self.assertEqual(code, 2)
+                self.assertIn("未判讀", err)
+                self.assertEqual(json.loads(out)["status"], "未判讀")
+            with self.subTest(target="tickets_check_non_object_item", value=value_name):
+                code, out, err = run_main(["check", "--repo", "owner/demo", "--json"], [[bad_payload]])
+                self.assertEqual(code, 2)
+                self.assertIn("未判讀", err)
+                self.assertEqual(json.loads(out)["status"], "未判讀")
+            with self.subTest(target="tickets_read_non_list", value=value_name):
+                code, _, err = run_main(["list", "--json"], bad_payload)
+                self.assertEqual(code, 2)
+                self.assertIn("未判讀", err)
+            with self.subTest(target="tickets_read_non_object_item", value=value_name):
+                code, _, err = run_main(["list", "--json"], [bad_payload])
+                self.assertEqual(code, 2)
+                self.assertIn("未判讀", err)
+
+        code, out, err = run_main(["check", "--repo", "owner/demo", "--json"], [[[]]])
+        self.assertEqual(code, 2)
+        self.assertIn("未判讀", err)
+        self.assertEqual(json.loads(out)["status"], "未判讀")
+
+        code, _, err = run_main(["list", "--json"], [[]])
+        self.assertEqual(code, 2)
+        self.assertIn("未判讀", err)
+
+        check_expected_ok = {
+            "number": {"number"},
+            "title": {"text", "empty text", "unknown text"},
+            "body": {"null", "text", "empty text", "unknown text"},
+            "state": set(),
+            "labels": {"list"},
+            "labels[]": set(),
+            "labels[].name": {"text", "unknown text"},
+            "type": {"null"},
+            "type.name": {"text", "unknown text"},
+        }
+        for field_name, allowed in check_expected_ok.items():
+            for value_name, value in matrix_values:
+                if field_name.endswith("[]") and value is missing:
+                    continue
+                with self.subTest(target="tickets_check", field=field_name, value=value_name):
+                    row = base_check_issue()
+                    if field_name == "labels[]":
+                        row["labels"] = [value]
+                    elif field_name == "labels[].name":
+                        row["labels"] = [{} if value is missing else {"name": value}]
+                    elif field_name == "type.name":
+                        row["type"] = {} if value is missing else {"name": value}
+                    elif value is missing:
+                        del row[field_name]
+                    else:
+                        row[field_name] = value
+                    code, out, err = run_main(["check", "--repo", "owner/demo", "--json"], [[row]])
+                    parsed = json.loads(out)
+                    if value_name in allowed:
+                        self.assertIn(code, (0, 1))
+                        self.assertEqual(parsed["status"], "checked")
+                        self.assertEqual(parsed["total"], 1)
+                    else:
+                        self.assertEqual(code, 2)
+                        self.assertIn("未判讀", err)
+                        self.assertEqual(parsed["status"], "未判讀")
+
+        for valid_state, expected_total in (("open", 1), ("OPEN", 1), ("closed", 0), ("CLOSED", 0)):
+            row = base_check_issue()
+            row["state"] = valid_state
+            code, out, _ = run_main(["check", "--repo", "owner/demo", "--json"], [[row]])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["total"], expected_total)
+
+        bad_closed = base_check_issue()
+        bad_closed["state"] = "closed"
+        bad_closed["labels"] = None
+        code, out, err = run_main(["check", "--repo", "owner/demo", "--json"], [[bad_closed]])
+        self.assertEqual(code, 2)
+        self.assertIn("未判讀", err)
+        self.assertEqual(json.loads(out)["status"], "未判讀")
+
+        read_expected_ok = {
+            "number": {"number"},
+            "title": {"text", "empty text", "unknown text"},
+            "body": {"null", "text", "empty text", "unknown text"},
+            "state": set(),
+            "labels": {"list"},
+            "labels[]": set(),
+            "labels[].name": {"text", "unknown text"},
+            "stateReason": {"null", "empty text"},
+            "closedAt": {"null"},
+            "url": {"text", "unknown text"},
+        }
+        for field_name, allowed in read_expected_ok.items():
+            for value_name, value in matrix_values:
+                if field_name.endswith("[]") and value is missing:
+                    continue
+                with self.subTest(target="tickets_read", field=field_name, value=value_name):
+                    row = base_read_issue()
+                    if field_name == "labels[]":
+                        row["labels"] = [value]
+                    elif field_name == "labels[].name":
+                        row["labels"] = [{} if value is missing else {"name": value}]
+                    elif value is missing:
+                        del row[field_name]
+                    else:
+                        row[field_name] = value
+                    code, out, err = run_main(["list", "--json"], [row])
+                    if value_name in allowed:
+                        self.assertEqual(code, 0)
+                        self.assertIsInstance(json.loads(out), list)
+                    else:
+                        self.assertEqual(code, 2)
+                        self.assertIn("未判讀", err)
+
+        for state_text, reason_text, expected_status in (
+            ("open", None, "open"),
+            ("OPEN", "", "open"),
+            ("closed", "COMPLETED", "done"),
+            ("CLOSED", "NOT_PLANNED", "dropped"),
+        ):
+            row = base_read_issue()
+            row.update(state=state_text, stateReason=reason_text, closedAt="2026-12-23T20:00:00Z")
+            code, out, _ = run_main(["list", "--json"], [row])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)[0]["status"], expected_status)
+
+        non_riv_bad_state = issue(12, "Old specification")
+        non_riv_bad_state["state"] = "unknown"
+        code, _, err = run_main(["list", "--json"], [non_riv_bad_state])
+        self.assertEqual(code, 2)
+        self.assertIn("未判讀", err)
+
+        data = json.loads(self.db.read_text())
+        for bad_state in ("unknown", 1):
+            data["open_pages"] = {"owner/state": [[dict(base_check_issue(), state=bad_state)]]}
+            self.db.write_text(json.dumps(data))
+            err = self.command("check", "--repo", "owner/state", code=2)
+            self.assertIn("未判讀", err)
+
+        data["issues"] = [
+            dict(issue(126, "RIV-089 TEST: Null body"), body=None),
+            issue(87, "RIV-086 TEST: Good"),
+        ]
+        self.db.write_text(json.dumps(data))
+        res_list = subprocess.run(
+            [sys.executable, self.cli, "list", "--json"],
+            cwd=self.root,
+            env={**os.environ, "SK_GH_BIN": str(self.binary)},
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(res_list.returncode, 0, res_list.stderr)
+        self.assertIn("#126 RIV-089", res_list.stderr)
+        self.assertEqual([item["id"] for item in json.loads(res_list.stdout)], ["RIV-086"])
+        export_err = self.command("export", code=1)
+        self.assertIn("#126 RIV-089", export_err)
+
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":
         fake_gh()

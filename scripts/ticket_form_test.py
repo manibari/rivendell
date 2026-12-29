@@ -350,6 +350,126 @@ class TicketFormTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         tickets.title_fields(title)
 
+    def test_check_github_issue_shape_matrix(self) -> None:
+        missing = object()
+        matrix_values = (
+            ("missing", missing),
+            ("null", None),
+            ("number", 1),
+            ("text", "text"),
+            ("list", []),
+            ("object", {}),
+            ("true", True),
+            ("empty text", ""),
+            ("unknown text", "unknown"),
+        )
+        all_required = ("type", "issue_field_values", "stateReason", "closedAt", "url")
+
+        def base_issue() -> dict:
+            return {
+                "number": 1,
+                "title": "RIV-001 [BE] 檢查票單格式",
+                "body": build_body(),
+                "state": "open",
+                "labels": [{"name": "module:dev.tickets"}],
+                "type": {"name": "Feature"},
+                "issue_field_values": [
+                    {
+                        "issue_field_name": "Priority",
+                        "single_select_option": {"name": "Medium"},
+                    }
+                ],
+                "stateReason": None,
+                "closedAt": None,
+                "url": "https://example.invalid/issues/1",
+            }
+
+        for state_text in ("open", "OPEN", "Open", "closed", "CLOSED", "Closed"):
+            row = base_issue()
+            row["state"] = state_text
+            self.assertIs(ticket_form.check_github_issue(row, required_fields=all_required), row)
+
+        for reason_text in (None, "", "COMPLETED", "completed", "NOT_PLANNED", "REOPENED", "DUPLICATE"):
+            row = base_issue()
+            row["stateReason"] = reason_text
+            self.assertIs(ticket_form.check_github_issue(row, required_fields=all_required), row)
+
+        row_with_closed_at = base_issue()
+        row_with_closed_at["closedAt"] = "2026-12-23T20:00:00Z"
+        self.assertIs(ticket_form.check_github_issue(row_with_closed_at, required_fields=all_required), row_with_closed_at)
+
+        self.assertIsNone(ticket_form.check_github_issue({"pull_request": {}}, skip_pull_requests=True))
+        for non_object in (None, 1, "text", [], True, "", "unknown"):
+            with self.assertRaises(ticket_form.IssueShapeError):
+                ticket_form.check_github_issue(non_object, required_fields=all_required, skip_pull_requests=True)
+
+        expected_ok: dict[str, set[str]] = {
+            "number": {"number"},
+            "title": {"text", "empty text", "unknown text"},
+            "body": {"null", "text", "empty text", "unknown text"},
+            "state": set(),
+            "labels": {"list"},
+            "labels[]": set(),
+            "labels[].name": {"text", "unknown text"},
+            "type": {"null"},
+            "type.name": {"text", "unknown text"},
+            "issue_field_values": {"list"},
+            "issue_field_values[]": set(),
+            "issue_field_values[].issue_field_name": {"text", "unknown text"},
+            "issue_field_values[].single_select_option": {"missing", "null"},
+            "issue_field_values[].single_select_option.name": {"text", "unknown text"},
+            "stateReason": {"null", "empty text"},
+            "closedAt": {"null"},
+            "url": {"text", "unknown text"},
+        }
+
+        def mutate(field_name: str, value: object) -> dict:
+            row = base_issue()
+            if field_name in ("number", "title", "body", "state", "labels", "type", "issue_field_values", "stateReason", "closedAt", "url"):
+                if value is missing:
+                    del row[field_name]
+                else:
+                    row[field_name] = value
+            elif field_name == "labels[]":
+                row["labels"] = [value]
+            elif field_name == "labels[].name":
+                row["labels"] = [{} if value is missing else {"name": value}]
+            elif field_name == "type.name":
+                row["type"] = {} if value is missing else {"name": value}
+            elif field_name == "issue_field_values[]":
+                row["issue_field_values"] = [value]
+            elif field_name == "issue_field_values[].issue_field_name":
+                entry = {"single_select_option": {"name": "Medium"}}
+                if value is not missing:
+                    entry["issue_field_name"] = value
+                row["issue_field_values"] = [entry]
+            elif field_name == "issue_field_values[].single_select_option":
+                entry = {"issue_field_name": "Priority"}
+                if value is not missing:
+                    entry["single_select_option"] = value
+                row["issue_field_values"] = [entry]
+            elif field_name == "issue_field_values[].single_select_option.name":
+                option = {} if value is missing else {"name": value}
+                row["issue_field_values"] = [{"issue_field_name": "Priority", "single_select_option": option}]
+            else:
+                raise AssertionError(f"Unexpected field: {field_name}")
+            return row
+
+        for field_name, allowed_values in expected_ok.items():
+            for value_name, value in matrix_values:
+                if field_name.endswith("[]") and value is missing:
+                    continue
+                with self.subTest(field=field_name, value=value_name):
+                    candidate = mutate(field_name, value)
+                    if value_name in allowed_values:
+                        self.assertIs(
+                            ticket_form.check_github_issue(candidate, required_fields=all_required),
+                            candidate,
+                        )
+                    else:
+                        with self.assertRaises(ticket_form.IssueShapeError):
+                            ticket_form.check_github_issue(candidate, required_fields=all_required)
+
 
 if __name__ == "__main__":
     unittest.main()

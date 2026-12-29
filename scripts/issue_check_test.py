@@ -342,3 +342,115 @@ class CheckTests(unittest.TestCase):
         check_result = self.check({RIV: [untidy]}, "--repo", RIV, "--json", code=1, profile=None)
         check_report = json.loads(check_result.stdout)[RIV]
         self.assertEqual(check_report["rows"], [dict(number=77, state="OPEN", gaps=["title"])])
+
+    def test_issue_check_shape_matrix_and_non_list_responses(self):
+        missing = object()
+        matrix_values = (
+            ("missing", missing),
+            ("null", None),
+            ("number", 1),
+            ("text", "text"),
+            ("list", []),
+            ("object", {}),
+            ("true", True),
+            ("empty text", ""),
+            ("unknown text", "unknown"),
+        )
+        real = json.loads((Path(tickets.__file__).parents[1] / "data/issue-check.json").read_text(encoding="utf-8"))
+        profile_path = self.root / "matrix-profiles.json"
+        profile_path.write_text(json.dumps({**real, ERP: BOTH}), encoding="utf-8")
+
+        def run_issue_check(payload):
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch.dict(os.environ, {"SK_ISSUE_PROFILES": str(profile_path)}),
+                patch.object(tickets, "gh_json", return_value=payload),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
+                code = issue_check.main(["--repo", ERP, "--json"])
+            return code, out.getvalue(), err.getvalue()
+
+        for value_name, bad_payload in (
+            ("null", None),
+            ("number", 1),
+            ("text", "text"),
+            ("object", {}),
+            ("true", True),
+            ("empty text", ""),
+            ("unknown text", "unknown"),
+        ):
+            with self.subTest(target="non_list", value=value_name):
+                code, _, err = run_issue_check(bad_payload)
+                self.assertEqual(code, 2)
+                self.assertIn("未判讀", err)
+            with self.subTest(target="non_object_item", value=value_name):
+                code, _, err = run_issue_check([bad_payload])
+                self.assertEqual(code, 2)
+                self.assertIn("未判讀", err)
+
+        code, _, err = run_issue_check([[]])
+        self.assertEqual(code, 2)
+        self.assertIn("未判讀", err)
+
+        expected_ok = {
+            "number": {"number"},
+            "title": {"text", "empty text", "unknown text"},
+            "body": {"null", "text", "empty text", "unknown text"},
+            "state": set(),
+            "labels": {"list"},
+            "labels[]": set(),
+            "labels[].name": {"text", "unknown text"},
+            "type": {"null"},
+            "type.name": {"text", "unknown text"},
+            "issue_field_values": {"list"},
+            "issue_field_values[]": set(),
+            "issue_field_values[].issue_field_name": {"text", "unknown text"},
+            "issue_field_values[].single_select_option": {"missing", "null"},
+            "issue_field_values[].single_select_option.name": {"text", "unknown text"},
+        }
+        for field_name, allowed in expected_ok.items():
+            for value_name, value in matrix_values:
+                if field_name.endswith("[]") and value is missing:
+                    continue
+                with self.subTest(field=field_name, value=value_name):
+                    row = erp(1)
+                    if field_name == "labels[]":
+                        row["labels"] = [value]
+                    elif field_name == "labels[].name":
+                        row["labels"] = [{} if value is missing else {"name": value}]
+                    elif field_name == "type.name":
+                        row["type"] = {} if value is missing else {"name": value}
+                    elif field_name == "issue_field_values[]":
+                        row["issue_field_values"] = [value]
+                    elif field_name == "issue_field_values[].issue_field_name":
+                        entry = {"single_select_option": {"name": "Medium"}}
+                        if value is not missing:
+                            entry["issue_field_name"] = value
+                        row["issue_field_values"] = [entry]
+                    elif field_name == "issue_field_values[].single_select_option":
+                        entry = {"issue_field_name": "Priority"}
+                        if value is not missing:
+                            entry["single_select_option"] = value
+                        row["issue_field_values"] = [entry]
+                    elif field_name == "issue_field_values[].single_select_option.name":
+                        option = {} if value is missing else {"name": value}
+                        row["issue_field_values"] = [{"issue_field_name": "Priority", "single_select_option": option}]
+                    elif value is missing:
+                        del row[field_name]
+                    else:
+                        row[field_name] = value
+                    code, out, err = run_issue_check([row])
+                    if value_name in allowed:
+                        self.assertIn(code, (0, 1))
+                        parsed = json.loads(out)[ERP]
+                        self.assertEqual(parsed["issues"], 1)
+                    else:
+                        self.assertEqual(code, 2)
+                        self.assertIn("未判讀", err)
+
+        for valid_state in ("open", "OPEN", "closed", "CLOSED"):
+            row = erp(1, state=valid_state)
+            code, out, _ = run_issue_check([row])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)[ERP]["issues"], 1)

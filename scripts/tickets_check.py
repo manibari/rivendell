@@ -84,20 +84,15 @@ def fetch_all_open_issues(repo_path: str, tickets) -> list[dict]:
     issues: list[dict] = []
     for page in pages:
         for item in page:
-            if not isinstance(item, dict):
-                raise tickets.TicketsUnreadable("票單項目格式不完整")
-            if "pull_request" in item:
+            try:
+                checked = ticket_form.check_github_issue(
+                    item, required_fields=("type",), skip_pull_requests=True
+                )
+            except ticket_form.IssueShapeError as exc:
+                raise tickets.TicketsUnreadable(str(exc)) from exc
+            if checked is None or checked["state"].lower() != "open":
                 continue
-            if (item.get("state") or "open").lower() != "open":
-                continue
-            if (
-                not isinstance(item.get("number"), int)
-                or not isinstance(item.get("title"), str)
-                or (item.get("body") is not None and not isinstance(item.get("body"), str))
-                or (item.get("labels") is not None and not isinstance(item.get("labels"), list))
-            ):
-                raise tickets.TicketsUnreadable("票單欄位不完整")
-            issues.append(item)
+            issues.append(checked)
     return issues
 
 
@@ -108,16 +103,12 @@ def check_issues(repo_label: str, issues: list[dict]) -> dict:
     rows: list[dict] = []
 
     for issue in issues:
-        labels = [
-            entry["name"]
-            for entry in (issue.get("labels") or [])
-            if isinstance(entry, dict) and isinstance(entry.get("name"), str)
-        ]
-        raw_type = issue.get("type")
-        issue_type = raw_type.get("name") if isinstance(raw_type, dict) else None
+        labels = [entry["name"] for entry in issue["labels"]]
+        raw_type = issue["type"]
+        issue_type = raw_type["name"] if raw_type is not None else None
         findings = ticket_form.check_ticket(
             issue["title"],
-            issue.get("body") or "",
+            issue["body"] or "",
             labels=labels,
             issue_type=issue_type,
         )

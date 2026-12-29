@@ -19,7 +19,7 @@ PROFILES = Path(__file__).resolve().parents[1] / "data/issue-check.json"
 
 def label_gaps(issue, profile):
     labels = defaultdict(set)
-    for item in issue.get("labels") or []:
+    for item in issue["labels"]:
         key, sep, value = item["name"].partition(profile["sep"])
         if sep and value.strip():
             labels[key].add(value)
@@ -39,8 +39,18 @@ def label_gaps(issue, profile):
         if labels[key]:
             yield "label-extra:" + key
 
-    fields = {item["issue_field_name"]: (item.get("single_select_option") or {}).get("name")
-              for item in issue.get("issue_field_values") or []}
+    fields = (
+        {
+            item["issue_field_name"]: (
+                item["single_select_option"]["name"]
+                if item.get("single_select_option") is not None
+                else None
+            )
+            for item in issue["issue_field_values"]
+        }
+        if profile["field_map"]
+        else {}
+    )
     for rule in profile["field_map"]:
         field = rule["field"]
         values = labels[rule["label_key"]]
@@ -68,19 +78,17 @@ def gaps(issue, profile):
         areas = match[1].split("+")
         if areas != [area for area in order if area in areas]:
             yield "area-order"
-    if profile["types"] is not None and (issue.get("type") or {}).get("name") not in profile["types"]:
-        yield "type"
+    if profile["types"] is not None:
+        raw_type = issue["type"]
+        if (raw_type["name"] if raw_type is not None else None) not in profile["types"]:
+            yield "type"
     yield from label_gaps(issue, profile)
 
-    body = issue.get("body") or ""
+    body = issue["body"] or ""
     if profile.get("body_pattern") == "ticket_form.parse_rivendell_body":
-        issue_labels = [
-            item["name"]
-            for item in (issue.get("labels") or [])
-            if isinstance(item, dict) and isinstance(item.get("name"), str)
-        ]
+        issue_labels = [item["name"] for item in issue["labels"]]
         try:
-            ticket_form.parse_rivendell_body(issue.get("body"), labels=issue_labels)
+            ticket_form.parse_rivendell_body(issue["body"], labels=issue_labels)
         except ValueError:
             yield "body:format"
     for section in ticket_form.missing_section_headings(body, profile["body_sections"]):
@@ -91,20 +99,34 @@ def inspect_repo(repo, profile, tickets):
     path = f"repos/{repo}/issues?state=all&per_page=100"
     items = tickets.gh_json(["api", path, "--paginate"])
     if not isinstance(items, list):
-        raise tickets.TicketsUnreadable("invalid issue list")
+        raise tickets.TicketsUnreadable("未判讀：GitHub 未回傳票單清單")
+    required_fields = tuple(
+        field
+        for field, needed in (
+            ("type", profile["types"] is not None),
+            ("issue_field_values", bool(profile.get("field_map"))),
+        )
+        if needed
+    )
     count = 0
     kinds = Counter()
     rows = []
     titles = {}
     for issue in items:
-        if "pull_request" in issue:
+        try:
+            checked = ticket_form.check_github_issue(
+                issue, required_fields=required_fields, skip_pull_requests=True
+            )
+        except ticket_form.IssueShapeError as exc:
+            raise tickets.TicketsUnreadable(f"未判讀：{exc}") from exc
+        if checked is None:
             continue
         count += 1
-        codes = list(gaps(issue, profile))
+        codes = list(gaps(checked, profile))
         if codes:
             kinds.update(codes)
-            titles[issue["number"]] = issue["title"][:60]
-            rows.append(dict(number=issue["number"], state=issue["state"], gaps=codes))
+            titles[checked["number"]] = checked["title"][:60]
+            rows.append(dict(number=checked["number"], state=checked["state"], gaps=codes))
     return dict(issues=count, with_gap=len(rows), kinds=dict(kinds.most_common()), rows=rows), titles
 
 
