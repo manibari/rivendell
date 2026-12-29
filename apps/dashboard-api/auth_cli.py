@@ -8,11 +8,13 @@ import os
 import secrets
 import sqlite3
 import tempfile
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from jose import JWTError, jwt
+from jose import jwt
 
+import login_state
 from auth import ALGORITHM, create_token, get_secret, hash_password
 from lib.db import get_conn, init_db
 
@@ -30,12 +32,14 @@ def script_token_valid(path: Path, user_id: int) -> bool:
         prefix = "Authorization: Bearer "
         if not line.startswith(prefix):
             return False
-        payload = jwt.decode(line[len(prefix):], get_secret(), algorithms=[ALGORITHM])
-        return (payload.get("sub") == str(user_id)
-                and payload.get("role") == "viewer"
-                and datetime.fromtimestamp(payload["exp"], timezone.utc)
+        state = login_state.check(line[len(prefix):])
+        if state.unavailable:
+            raise sqlite3.OperationalError
+        return (state.user is not None and state.user["id"] == user_id
+                and state.user["role"] == "viewer"
+                and datetime.fromtimestamp(state.exp, timezone.utc)
                 >= datetime.now(timezone.utc) + timedelta(days=30))
-    except (OSError, UnicodeError, JWTError, ValueError, KeyError, TypeError, OverflowError):
+    except (OSError, ValueError, OverflowError):
         return False
 
 
@@ -54,7 +58,7 @@ def write_script_header(path: Path, token: str) -> None:
 
 def script_token(conn: sqlite3.Connection, force: bool) -> int:
     row = conn.execute(
-        "SELECT id, role FROM dashboard_users WHERE email = ?", (SCRIPT_EMAIL,)
+        "SELECT id, role, login_version FROM dashboard_users WHERE email = ?", (SCRIPT_EMAIL,)
     ).fetchone()
     if row is None:
         password_hash = hash_password(secrets.token_urlsafe(32))
@@ -73,7 +77,8 @@ def script_token(conn: sqlite3.Connection, force: bool) -> int:
     if not force and script_token_valid(path, user_id):
         print(f"未變更 {path}")
         return 0
-    token = create_token({"id": user_id, "role": "viewer"}, days=SCRIPT_TOKEN_DAYS)
+    user = dict(row) if row else {"id": user_id, "role": "viewer", "login_version": 1}
+    token = create_token(user, days=SCRIPT_TOKEN_DAYS)
     write_script_header(path, token)
     expiry = datetime.fromtimestamp(
         jwt.decode(token, get_secret(), algorithms=[ALGORITHM])["exp"], timezone.utc
@@ -100,43 +105,72 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("--role", choices=("owner", "viewer"), default="owner")
     passwd = commands.add_parser("passwd", help="變更密碼")
     passwd.add_argument("email")
+    role = commands.add_parser("role", help="變更帳號角色")
+    role.add_argument("email")
+    role.add_argument("role", choices=("owner", "viewer"))
+    commands.add_parser("logout-all", help="登出帳號的所有裝置").add_argument("email")
     script = commands.add_parser("script-token", help="建立本機腳本用的唯讀憑證")
     script.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
 
-    init_db()
-    conn = get_conn()
     try:
-        if args.command == "script-token":
-            return script_token(conn, args.force)
-        if args.command == "passwd":
-            if conn.execute("SELECT 1 FROM dashboard_users WHERE email = ?", (args.email,)).fetchone() is None:
-                print("找不到帳號")
-                return 1
-        elif conn.execute("SELECT 1 FROM dashboard_users WHERE email = ?", (args.email,)).fetchone():
-            print("帳號已存在")
-            return 1
-        try:
-            password_hash = hash_password(read_password())
-        except ValueError as exc:
-            print(exc)
-            return 1
-        if args.command == "add":
-            conn.execute(
-                "INSERT INTO dashboard_users (email, password_hash, role) VALUES (?, ?, ?)",
-                (args.email, password_hash, args.role),
-            )
-        else:
-            conn.execute("UPDATE dashboard_users SET password_hash = ? WHERE email = ?",
-                         (password_hash, args.email))
-        conn.commit()
-        print("帳號已更新")
-        return 0
-    except sqlite3.IntegrityError:
+        init_db()
+        with closing(get_conn()) as conn:
+            if args.command == "script-token":
+                return script_token(conn, args.force)
+            password_hash = None
+            if args.command in ("add", "passwd"):
+                exists = conn.execute("SELECT 1 FROM dashboard_users WHERE email = ?", (args.email,)).fetchone()
+                if args.command == "add" and exists:
+                    print("帳號已存在")
+                    return 1
+                if args.command == "passwd" and not exists:
+                    print("找不到帳號")
+                    return 1
+                try:
+                    password = read_password()
+                except ValueError as exc:
+                    print(exc)
+                    return 1
+                password_hash = hash_password(password)
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                update_account(conn, args, password_hash)
+    except (sqlite3.Error, OSError, ValueError):
         print("無法更新帳號")
         return 1
-    finally:
-        conn.close()
+    except AccountError as exc:
+        print(exc)
+        return 1
+    print("帳號已更新")
+    return 0
+
+
+class AccountError(Exception):
+    pass
+
+
+def update_account(conn, args, password_hash):
+    if args.command == "add":
+        conn.execute(
+            "INSERT INTO dashboard_users (email, password_hash, role) VALUES (?, ?, ?)",
+            (args.email, password_hash, args.role),
+        )
+        return
+    user = conn.execute("SELECT id, role FROM dashboard_users WHERE email = ?", (args.email,)).fetchone()
+    if not user:
+        raise AccountError("找不到帳號")
+    if args.command == "role":
+        if user["role"] == args.role:
+            return
+        if args.role == "viewer" and not conn.execute(
+            "SELECT 1 FROM dashboard_users WHERE role = 'owner' AND id != ?", (user["id"],)
+        ).fetchone():
+            raise AccountError("最後一位擁有者不能改為檢視者")
+        conn.execute("UPDATE dashboard_users SET role = ? WHERE id = ?", (args.role, user["id"]))
+    elif args.command == "passwd":
+        conn.execute("UPDATE dashboard_users SET password_hash = ? WHERE id = ?", (password_hash, user["id"]))
+    login_state.end_all_logins(user["id"], conn=conn)
 
 
 if __name__ == "__main__":

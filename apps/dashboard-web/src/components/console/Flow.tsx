@@ -1,8 +1,9 @@
 import { ClosedTickets } from "./ClosedTickets";
 import Link from "next/link";
-import { useEffect } from "react";
+import { Talk, WrongHost } from "./Talk";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight } from "lucide-react";
-import { Board, Card, gates, versions, Part, parts, states } from "@/lib/console";
+import { consoleRequest, DashboardRequired, localTime, Need, Board, Card, gates, versions, Part, parts, states } from "@/lib/console";
 import { CardList, moreStyle, Ticket, useFollowing } from "./Tickets";
 
 type Props = { board: Board; base: string; cards: Card[] };
@@ -110,12 +111,13 @@ function Column({ board, number, cards, base }: Props & { number: number }) {
   </section>;
 }
 
-export function PartView({ board, part, cards, base }: Props & { part: Part }) {
+export function PartView({ board, part, cards, base, project }: Props & { part: Part; project: string }) {
   useEffect(() => {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, []);
   const waiting = cards.filter(c => c.state19 === "等你");
   return <>
+    {part.slug === "need" && <Needs project={project} />}
     {part.slug === "need" && !!waiting.length && <section>
       <h2 className="mb-2 text-lg font-semibold">等你處理</h2>
       <CardList cards={waiting} base={base} showGate />
@@ -125,4 +127,111 @@ export function PartView({ board, part, cards, base }: Props & { part: Part }) {
         cards={cards.filter(c => c.gate === number)} />)}
     </div>
   </>;
+}
+
+const action = "min-h-11 rounded-xl px-3 font-semibold text-accent hover:bg-accent-bg disabled:opacity-60";
+
+function Needs({ project }: { project: string }) {
+  const path = encodeURIComponent(project) + "/needs";
+  const [needs, setNeeds] = useState<Need[]>([]);
+  const [active, setActive] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState("");
+  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const request = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const seq = ++request.current;
+    try {
+      const rows = await consoleRequest<Need[]>(path);
+      if (!Array.isArray(rows)) throw new Error("讀不到需求");
+      if (seq === request.current) {
+        setNeeds(rows);
+        setFailed(false);
+      }
+    } catch {
+      if (seq === request.current) setFailed(true);
+    }
+  }, [path]);
+
+  useEffect(() => {
+    const initial = window.setTimeout(refresh, 0);
+    const poll = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(poll);
+    };
+  }, [refresh]);
+
+  function open(id: string, button: HTMLButtonElement) {
+    opener.current = button;
+    setConfirm("");
+    setActive(id);
+  }
+
+  async function change(id?: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (id) {
+        const result = await consoleRequest<{ stopped: boolean }>(path + "/" + id + "/close", {});
+        if (!result.stopped) setError("需求已結束，但無法確認 Claude Code 是否已停止");
+        if (active === id) setActive("");
+        setNeeds(rows => rows.filter(row => row.id !== id));
+        setConfirm("");
+      } else {
+        const result = await consoleRequest<{ id: string }>(path, {});
+        open(result.id, createButton.current!);
+      }
+    } catch (e) {
+      if (e instanceof DashboardRequired) setWrong(e.origin);
+      else setError(id ? "無法確認需求是否已結束" : "無法確認需求是否已建立");
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
+  }
+
+  const selected = needs.find(row => row.id === active);
+  return <section aria-label="需求對話" className="min-w-0 space-y-2">
+    <button ref={createButton} disabled={busy} onClick={event => {
+      if (event.detail < 2) void change();
+    }} className="min-h-11 rounded-xl bg-accent px-4 font-semibold text-white disabled:opacity-60">說新的事</button>
+    {wrong && <WrongHost origin={wrong} />}
+    {error && <p role="alert">{error}</p>}
+    {active && <Talk key={active} project={project} target={{ need: active }} onChange={refresh}
+      title={"需求助理" + (selected?.started_at ? " · " + localTime(selected.started_at) : "")}
+      onClose={() => {
+        setActive("");
+        (opener.current?.isConnected ? opener.current : createButton.current)?.focus();
+        void refresh();
+      }} />}
+    {failed && <p role="alert">讀不到需求清單<button className={action} onClick={refresh}>再試一次</button></p>}
+    <ul className="divide-y divide-border">
+      {(expanded ? needs : needs.slice(0, 3)).map(row =>
+        <li key={row.id} className="flex flex-wrap items-center gap-x-2 py-1">
+          <span className="mr-auto tabular-nums">
+            {row.started_at ? <time dateTime={row.started_at}>{localTime(row.started_at)}</time> : "開始時間不詳"}
+            <span className="ml-3">{row.status}</span>
+          </span>
+          {confirm === row.id ? <>
+            <span>要結束這段需求對話並停止程式嗎？</span>
+            <button disabled={busy} className={action} onClick={() => setConfirm("")}>取消</button>
+            <button disabled={busy} className={action} onClick={() => change(row.id)}>確認結束</button>
+          </> : <>
+            <button disabled={busy} className={action} aria-expanded={active === row.id}
+              onClick={event => open(row.id, event.currentTarget)}>接著談</button>
+            <button disabled={busy} className={action} onClick={() => setConfirm(row.id)}>結束</button>
+          </>}
+        </li>)}
+    </ul>
+    {needs.length > 3 && <button className={action} aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "收起清單" : `顯示全部 ${needs.length} 筆需求`}</button>}
+  </section>;
 }

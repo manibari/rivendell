@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>需求助理</title>
+<script src="/static/page.js"></script>
+<link rel="stylesheet" href="/static/vendor/xterm.css">
+<link rel="stylesheet" href="/static/page.css">
+<script defer src="/static/vendor/xterm.js"></script>
+<script defer src="/static/screen.js"></script>
+</head>
+<body>
+<header>
+  <strong>需求助理</strong>
+  <span id="notice" role="status"></span>
+  <button id="retry" hidden>再試一次</button>
+  <button id="copy" hidden>複製選取文字</button>
+  <button id="logout" hidden>登出</button>
+</header>
+<main>
+  <form hidden>
+    <h1>登入終端機</h1>
+    <label>電子郵件<input type="email" name="email" autocomplete="username" required></label>
+    <label>密碼<input type="password" name="password" autocomplete="current-password" required></label>
+    <button>登入</button>
+  </form>
+  <section hidden>
+    <h1>先確認這個專案會自動執行的程式</h1>
+    <p>打開對話時，下面這些會在這台 Mac 上自動執行。以後它們有改動，會再問一次。</p>
+    <p id="framed" hidden>為避免誤點，請在新分頁確認專案啟動設定。同意後回到這裡，按「再試一次」。
+      <a target="_blank" rel="noopener" title="在新視窗查看並同意專案啟動設定">在新分頁確認</a>
+    </p>
+    <pre></pre>
+    <button id="approve" hidden>我看過了，同意</button>
+  </section>
+  <div id="screen" hidden></div>
+</main>
+</body>
+</html>

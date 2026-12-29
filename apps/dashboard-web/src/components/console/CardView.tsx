@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { Talk } from "./Talk";
 import Link from "next/link";
 import { Detail, duration, gates, localTime, parts, resultText } from "@/lib/console";
 import { Badge } from "./Flow";
@@ -59,7 +61,9 @@ function History({ card }: { card: Detail }) {
 
 const facts = "grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[15px] [&_dt]:font-semibold [&_dt]:text-accent";
 
-export function CardView({ card, base }: { card: Detail; base: string }) {
+export function CardView({ card, base, project }: { card: Detail; base: string; project: string }) {
+  const [talk, setTalk] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const { ids, toggle, error } = useFollowing(base);
   const version = card.history.findLast(row => row.gate === 15)?.note;
   const following = ids.includes(card.number);
@@ -102,9 +106,13 @@ export function CardView({ card, base }: { card: Detail; base: string }) {
           </dl>
         </>}
         <a href={card.url} className={pill + " mt-4 border border-accent/30"}>到 GitHub 看這張票</a>
+        <button ref={trigger} className="mt-3 block min-h-11 rounded-xl bg-accent px-4 font-semibold text-white"
+          aria-expanded={talk} onClick={() => setTalk(true)}>跟需求助理談這張票</button>
       </section>
       <Progress card={card} />
     </div>
+    {talk && <Talk project={project} target={{ issue: card.number }} title={card.id + " · 需求助理"}
+      onClose={() => { setTalk(false); trigger.current?.focus(); }} />}
     <History card={card} />
   </article>;
 }

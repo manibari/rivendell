@@ -530,6 +530,8 @@ function SidebarNav({ onRouteChange, area }: { onRouteChange: () => void; area: 
 export default function Sidebar() {
   const pathname = usePathname();
   const [email, setEmail] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const lastArea = useSyncExternalStore(subscribeStoredArea, readStoredArea, defaultArea);
   const routeArea: Area | null = pathname === "/ops" || pathname.startsWith("/ops/")
@@ -556,8 +558,22 @@ export default function Sidebar() {
   }, [pathname]);
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    window.location.assign("/login");
+    const fallback = "登出失敗，請再試一次";
+    setLoggingOut(true);
+    setLogoutError("");
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (response.ok) {
+        window.location.assign("/login");
+        return;
+      }
+      const body = await response.json();
+      setLogoutError(typeof body?.detail === "string" && body.detail.trim() ? body.detail : fallback);
+    } catch {
+      setLogoutError(fallback);
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   useEffect(() => {
@@ -655,10 +671,15 @@ export default function Sidebar() {
           {area === "ops" && <RunningAgentsPanel />}
           <div className="border-t border-border px-4 py-4">
             <p className="truncate text-xs text-muted" title={email}>{email}</p>
-            <button type="button" onClick={logout}
-              className="mt-2 flex items-center gap-2 text-xs text-muted hover:text-text">
+            <button type="button" onClick={logout} disabled={loggingOut}
+              className="mt-2 flex items-center gap-2 text-xs text-muted hover:text-text disabled:opacity-50">
               <LogOut size={14} aria-hidden="true" />登出
             </button>
+            {logoutError && (
+              <p role="alert" className="mt-2 text-xs [overflow-wrap:anywhere] text-[var(--status-err)]">
+                {logoutError}
+              </p>
+            )}
           </div>
         </div>
       </aside>
