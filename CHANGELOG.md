@@ -60,6 +60,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.31.0 — 在網頁裡用真的 Claude Code 跟需求助理談票 — 2026-12-29
+
+- RIV-067 DRAFTER-TERMINAL: the owner talks to the drafter in the real Claude Code in the page (8b2ecb1)
+
 ## 0.30.2 — 票很多時，點卡片馬上換頁 — 2026-12-29
 
 - RIV-091 SLOW-CARD-CLICK: A click on a card opens at once with 900 cards (37387ca)
