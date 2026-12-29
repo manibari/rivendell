@@ -45,6 +45,13 @@ def build_body(overrides: dict[str, str | None] | None = None, *, extra: str = "
     return body
 
 
+def commented_header_cases():
+    for index in range(5):
+        lines = build_body(header=True).split("\n")
+        lines[index] += "<!--作者註解-->"
+        yield index + 1, "\n".join(lines), "\n".join(lines[4:])
+
+
 BROKEN_PREAMBLE_KINDS: frozenset[str] = frozenset({
     "wrong_order_module_first",
     "wrong_order_version_first",
@@ -63,7 +70,7 @@ BROKEN_PREAMBLE_KINDS: frozenset[str] = frozenset({
 })
 
 
-def generate_agreement_bodies(seed: int = 76006, count: int = 600) -> list[tuple[str, str]]:
+def generate_agreement_bodies(seed: int = 76006, count: int = 800) -> list[tuple[str, str]]:
     rng = random.Random(seed)
     preambles: list[tuple[str, str]] = [
         ("none", ""),
@@ -562,8 +569,16 @@ class TicketFormTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "zh、module、version"):
                     ticket_form.parse_rivendell_body(body, labels=["module:dev.tickets"], default_zh="舊票")
 
+    def test_comments_around_old_header(self) -> None:
+        for line, body, note in commented_header_cases():
+            with self.subTest(line=line):
+                self.assertEqual(ticket_form.check_ticket(VALID_TITLE, body, issue_type="Feature"), [])
+                self.assertTrue(ticket_form.looks_like_rivendell_header(body))
+                self.assertEqual(ticket_form.strip_rivendell_header(body), note)
+                self.assertEqual(ticket_form.parse_rivendell_body(body), ("票單格式檢查", "dev.tickets", "-", note))
+
     def test_check_ticket_and_parse_rivendell_body_agree_on_seeded_bodies(self) -> None:
-        bodies = generate_agreement_bodies(seed=76006, count=600)
+        bodies = generate_agreement_bodies(seed=76006, count=800)
         self.assertGreaterEqual(len(bodies), 500)
 
         mismatches: list[str] = []
@@ -853,6 +868,7 @@ class LinearParsingTests(unittest.TestCase):
             "version_spaces": "zh:\nmodule:a\nversion:" + " " * (hostile_len - 21),
             "bug_headings": "#### 預期\n" * (hostile_len // 8),
             "bug_labels": "預期：\n" * (hostile_len // 4),
+            "alternating_comments": "<!----> " * (hostile_len // 8),
             "html_comment_opens": "<!--" * (hostile_len // 4),
             "fences": "```\n" * (hostile_len // 4),
         }

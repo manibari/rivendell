@@ -988,6 +988,24 @@ else:
         export_err = self.command("export", code=1)
         self.assertIn("#126 RIV-089", export_err)
 
+    def test_export_comments_around_old_header(self):
+        from scripts import ticket_form, ticket_form_test
+
+        data = json.loads(self.db.read_text())
+        data["issues"] = []
+        for line, body, note in ticket_form_test.commented_header_cases():
+            title = f"RIV-{100 + line} [BE] 測試表頭註解"
+            self.assertEqual(ticket_form.check_ticket(title, body, issue_type="Feature"), [])
+            self.assertEqual(ticket_form.parse_rivendell_body(body)[3], note)
+            data["issues"].append(dict(issue(100 + line, title), body=body))
+        self.db.write_text(json.dumps(data))
+        self.command("export")
+        exported = self.todos.read_text()
+        for line, _, note in ticket_form_test.commented_header_cases():
+            with self.subTest(line=line):
+                row = next(row for row in exported.splitlines() if f"**RIV-{100 + line} " in row)
+                self.assertIn("module: dev.tickets; version: -; " + "; ".join(filter(None, note.splitlines())), row)
+
     def test_export_agrees_with_check_ticket_on_web_form_and_seeded_bodies(self):
         from scripts import ticket_form, ticket_form_test
 
@@ -1022,7 +1040,7 @@ else:
                 self.assertIn("#91 RIV-091", err)
                 self.assertIn("zh、module、version", err)
 
-        seeded = ticket_form_test.generate_agreement_bodies(seed=76006, count=600)
+        seeded = ticket_form_test.generate_agreement_bodies(seed=76006, count=800)
         accepted_issues = []
         expected_ids = []
         for offset, (_, body) in enumerate(seeded):

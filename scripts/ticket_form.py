@@ -205,30 +205,37 @@ def empty_form() -> str:
     return "\n\n".join(f"### {spec.label}\n" + "\n".join(SAMPLE_PROMPTS[spec.key]) for spec in SECTIONS) + "\n"
 
 
-def _parse_rivendell_header(normalized: str) -> tuple[str, str, str, str | None] | None:
-    trimmed = normalized.rstrip("\n")
-    lines = trimmed.split("\n", 3)
-    if len(lines) < 3:
-        return None
-    zh_line, module_line, version_line = lines[0], lines[1], lines[2]
-    if not (
-        zh_line.startswith("zh:")
-        and module_line.startswith("module:")
-        and version_line.startswith("version:")
-    ):
-        return None
-    zh = zh_line[3:].lstrip(" ")
-    module_raw = module_line[7:]
-    version_raw = version_line[8:]
-    if not module_raw or not version_raw:
-        return None
-    module = module_raw.lstrip(" ") or " "
-    version = version_raw.lstrip(" ") or " "
-    if len(lines) == 3:
-        return zh, module, version, None
-    if not lines[3].startswith("\n"):
-        return None
-    return zh, module, version, lines[3][1:]
+@dataclass(frozen=True)
+class _TicketParts:
+    header: tuple[str, str, str] | None
+    body: str
+    malformed: bool = False
+    in_comment: bool = False
+
+
+def _split_rivendell_body(text: str | None) -> _TicketParts:
+    normalized = normalize_newlines(text)
+    lines = normalized.rstrip("\n").split("\n", 4)
+    # Read visible header fields but keep the author's note intact.
+    visible = []
+    in_comment = False
+    for line in lines[:4]:
+        value, in_comment = _visible_line(line, in_comment)
+        visible.append(value)
+    if len(visible) >= 3:
+        zh, module, version = visible[:3]
+        if (zh.startswith("zh:") and module.startswith("module:") and module[7:]
+                and version.startswith("version:") and version[8:]
+                and (len(visible) == 3 or not visible[3])):
+            header = (zh[3:].lstrip(" "), module[7:].lstrip(" ") or " ", version[8:].lstrip(" ") or " ")
+            return _TicketParts(header, lines[4] if len(lines) == 5 else "", in_comment=in_comment)
+
+    for _, line in iter_non_code_lines(normalized):
+        if parse_heading(line) is not None:
+            break
+        if RIVENDELL_HEADER_LINE_RE.match(line):
+            return _TicketParts(None, normalized, malformed=True)
+    return _TicketParts(None, normalized)
 
 
 def parse_heading(line: str) -> tuple[int, str] | None:
@@ -250,12 +257,8 @@ def parse_heading(line: str) -> tuple[int, str] | None:
 
 
 def looks_like_rivendell_header(text: str | None) -> bool:
-    for _, line in iter_non_code_lines(text or ""):
-        if parse_heading(line) is not None:
-            return False
-        if RIVENDELL_HEADER_LINE_RE.match(line):
-            return True
-    return False
+    parts = _split_rivendell_body(text)
+    return parts.header is not None or parts.malformed
 
 
 def module_from_labels(labels: Iterable[str]) -> str:
@@ -270,11 +273,11 @@ def module_from_labels(labels: Iterable[str]) -> str:
 def parse_rivendell_body(
     text: str | None, *, labels: Iterable[str] = (), default_zh: str = ""
 ) -> tuple[str, str, str, str | None]:
-    normalized = normalize_newlines(text)
-    header = _parse_rivendell_header(normalized)
-    if header is not None:
-        return header
-    if looks_like_rivendell_header(normalized):
+    parts = _split_rivendell_body(text)
+    if parts.header is not None:
+        return (*parts.header, parts.body or None)
+    normalized = parts.body
+    if parts.malformed:
         raise ValueError(RIVENDELL_HEADER_ERROR)
     if not has_form_sections(normalized):
         raise ValueError(RIVENDELL_HEADER_ERROR)
@@ -286,74 +289,77 @@ def parse_rivendell_body(
 
 
 def strip_rivendell_header(text: str | None) -> str:
-    normalized = normalize_newlines(text)
-    header = _parse_rivendell_header(normalized)
-    return (header[3] or "") if header is not None else normalized
+    return _split_rivendell_body(text).body
 
 
-def _iter_lines_with_fence_kind(text: str) -> Iterator[tuple[int, str, str]]:
+def _visible_line(line: str, in_comment: bool) -> tuple[str, bool]:
+    if in_comment:
+        end = line.find("-->")
+        if end < 0:
+            return "", True
+        line = line[end + 3:]
+    if "<!--" not in line:
+        return line, False
+
+    # A backtick run opens inline code only if a matching run follows.
+    # Index the last run of each size to avoid searching the suffix repeatedly.
+    last = {len(m[0]): m.start() for m in re.finditer(r"`+", line)}
+    parts: list[str] = []
+    start = 0
+    inline = 0
+    for token in re.finditer(r"`+|<!--", line):
+        if token.start() < start:
+            continue
+        marker = token[0]
+        if marker.startswith("`"):
+            size = len(marker)
+            if inline == size:
+                inline = 0
+            elif not inline and last[size] > token.start():
+                inline = size
+        elif not inline and marker == "<!--":
+            parts.append(line[start:token.start()])
+            end = line.find("-->", token.end())
+            if end < 0:
+                return "".join(parts), True
+            start = end + 3
+    parts.append(line[start:])
+    return "".join(parts), False
+
+
+def _iter_lines_with_code_flag(
+    text: str, *, distinguish_fences: bool = False
+) -> Iterator[tuple[int, str, bool | str]]:
+    """Yield source line numbers and visible text. Field readers skip fence markers."""
+    fence_flag = "fence" if distinguish_fences else True
+    code_flag = "code" if distinguish_fences else True
+    text_flag = "text" if distinguish_fences else False
     fence_char, fence_len = "", 0
+    in_comment = False
     for line_no, line in enumerate(normalize_newlines(text).splitlines(), 1):
-        fence_match = FENCE_RE.match(line)
-        if not fence_char:
-            if fence_match:
-                marker, rest = fence_match.group(1), line[fence_match.end() :]
-                if not (marker[0] == "`" and "`" in rest):
-                    fence_char, fence_len = marker[0], len(marker)
-                    yield line_no, line, "fence"
-                    continue
-            yield line_no, line, "text"
+        if fence_char:
+            match = FENCE_RE.match(line)
+            if (match and match[1][0] == fence_char and len(match[1]) >= fence_len
+                    and not line[match.end():].strip()):
+                fence_char, fence_len = "", 0
+                yield line_no, line, fence_flag
+            else:
+                yield line_no, line, code_flag
+            continue
+
+        line, in_comment = _visible_line(line, in_comment)
+        match = FENCE_RE.match(line)
+        if match and not (match[1][0] == "`" and "`" in line[match.end():]):
+            in_comment = False
+            fence_char, fence_len = match[1][0], len(match[1])
+            yield line_no, line, fence_flag
         else:
-            if fence_match:
-                marker, rest = fence_match.group(1), line[fence_match.end() :]
-                if marker[0] == fence_char and len(marker) >= fence_len and not rest.strip():
-                    fence_char, fence_len = "", 0
-                    yield line_no, line, "fence"
-                    continue
-            yield line_no, line, "code"
-
-
-def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
-    for line_no, line, kind in _iter_lines_with_fence_kind(text):
-        yield line_no, line, kind != "text"
-
-
-def _strip_closed_html_comments(text: str) -> str:
-    if "<!--" not in text:
-        return text
-    out: list[str] = []
-    cursor = 0
-    while True:
-        start = text.find("<!--", cursor)
-        if start == -1:
-            out.append(text[cursor:])
-            break
-        end = text.find("-->", start + 4)
-        if end == -1:
-            out.append(text[cursor:])
-            break
-        out.append(text[cursor:start])
-        newlines = text.count("\n", start, end + 3)
-        if newlines:
-            out.append("\n" * newlines)
-        cursor = end + 3
-    return "".join(out)
+            yield line_no, line, text_flag
 
 
 def _iter_section_tokens(text: str) -> Iterator[tuple[str, str]]:
-    text_buf: list[str] = []
-    for _, line, kind in _iter_lines_with_fence_kind(text):
-        if kind == "text":
-            text_buf.append(line)
-            continue
-        if text_buf:
-            for cleaned in _strip_closed_html_comments("\n".join(text_buf)).split("\n"):
-                yield "text", cleaned
-            text_buf.clear()
+    for _, line, kind in _iter_lines_with_code_flag(text, distinguish_fences=True):
         yield kind, line
-    if text_buf:
-        for cleaned in _strip_closed_html_comments("\n".join(text_buf)).split("\n"):
-            yield "text", cleaned
 
 
 def iter_non_code_lines(text: str) -> Iterator[tuple[int, str]]:
@@ -412,7 +418,7 @@ def parse_sections(text: str) -> list[ParsedSection]:
 
 
 def is_placeholder_value(value: str) -> bool:
-    raw = _strip_closed_html_comments(value).strip()
+    raw = "\n".join(line for _, line, _ in _iter_lines_with_code_flag(value)).strip()
     if not raw or raw in ALL_SAMPLE_LINES:
         return True
     cleaned = LIST_MARK_RE.sub("", raw).strip().strip("（）()「」『』[]*` ").lower()
@@ -456,6 +462,7 @@ def _match_flow_answer(lines: Iterable[str], key: str) -> bool:
     return False
 
 
+# ChimesERP ready_check relies on has_flow_answer and has_criteria reading raw lines, including comments and fences.
 def has_flow_answer(text: str, key: str) -> bool:
     return _match_flow_answer(normalize_newlines(text).splitlines(), key)
 
@@ -613,14 +620,11 @@ def check_ticket(
 ) -> list[Finding]:
     """Validate ticket title and markdown body against the unified form."""
     findings = list(check_title(title))
-    normalized = normalize_newlines(text)
-    header = _parse_rivendell_header(normalized)
-    if header is not None:
-        body_text = header[3] or ""
-    else:
-        if looks_like_rivendell_header(normalized):
-            findings.append(Finding("header-format", "標頭", RIVENDELL_HEADER_ERROR))
-        body_text = normalized
+    parts = _split_rivendell_body(text)
+    if parts.malformed:
+        findings.append(Finding("header-format", "標頭", RIVENDELL_HEADER_ERROR))
+    # Carry an open header comment into the section scanner only.
+    body_text = ("<!--" if parts.in_comment else "") + parts.body
     struct_findings, valid = _check_section_structure(parse_sections(body_text))
     findings.extend(struct_findings)
 
