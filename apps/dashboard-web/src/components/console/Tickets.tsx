@@ -26,13 +26,14 @@ export function useFollowing(base: string) {
   return { ids, toggle, error };
 }
 
-export const Ticket = memo(function Ticket({ card, base, showGate, defer }: {
-  card: Card | Closed; base: string; showGate?: boolean; defer?: boolean;
+// Keep content-visibility off on cards: in long lists it delays click navigation by seconds.
+export const Ticket = memo(function Ticket({ card, base, showGate }: {
+  card: Card | Closed; base: string; showGate?: boolean;
 }) {
   const active = "state19" in card && card.state19 === "處理中";
   const owner = "state19" in card && card.state19 === "等你";
   return <Link prefetch={false} href={base + "/card/" + card.number}
-    className={`grid min-w-0 content-start gap-0.5 rounded-[10px] border border-l-[5px] bg-surface px-3 py-2.5 shadow-sm hover:ring-2 hover:ring-accent ${defer ? "[content-visibility:auto] [contain-intrinsic-size:auto_110px]" : ""} ${owner ? "border-status-warn" : active ? "border-accent/40 border-l-accent" : "border-accent/35 border-l-accent-soft"}`}>
+    className={`grid min-w-0 content-start gap-0.5 rounded-[10px] border border-l-[5px] bg-surface px-3 py-2.5 shadow-sm hover:ring-2 hover:ring-accent ${owner ? "border-status-warn" : active ? "border-accent/40 border-l-accent" : "border-accent/35 border-l-accent-soft"}`}>
     {"closed_at" in card ? <>
       <span className="flex flex-wrap items-center justify-between gap-1 text-[13px]">
         <b className="text-accent">{card.id}</b>
@@ -72,12 +73,12 @@ export function CardList({ cards, base, showGate }: { cards: (Card | Closed)[]; 
   const [limit, setLimit] = useState(6);
   useEffect(() => {
     if (limit <= 6 || limit >= cards.length) return;
-    const frame = requestAnimationFrame(() => setLimit(n => n + 36));
+    const frame = requestAnimationFrame(() => setLimit(n => n + 150));
     return () => cancelAnimationFrame(frame);
   }, [limit, cards.length]);
   return <div className="grid min-w-0 gap-2">
-    {cards.slice(0, limit).map((card, index) => <Ticket key={card.number} card={card}
-      base={base} showGate={showGate} defer={cards.length > 42 && index >= 6} />)}
+    {cards.slice(0, limit).map(card => <Ticket key={card.number} card={card}
+      base={base} showGate={showGate} />)}
     {limit === 6 && cards.length > limit && <button className={moreStyle} onClick={() => setLimit(42)}>
       還有 {cards.length - limit} 張
     </button>}
