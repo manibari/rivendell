@@ -202,9 +202,17 @@ def empty_form() -> str:
     return "\n\n".join(f"### {spec.label}\n" + "\n".join(SAMPLE_PROMPTS[spec.key]) for spec in SECTIONS) + "\n"
 
 
+def _match_rivendell_header(normalized: str) -> re.Match[str] | None:
+    return RIVENDELL_BODY_RE.fullmatch(normalized.rstrip("\n"))
+
+
 def looks_like_rivendell_header(text: str | None) -> bool:
-    lines = normalize_newlines(text).splitlines()[:5]
-    return any(RIVENDELL_HEADER_LINE_RE.match(line) for line in lines)
+    for _, line in iter_non_code_lines(text or ""):
+        if HEADING_RE.match(line):
+            return False
+        if RIVENDELL_HEADER_LINE_RE.match(line):
+            return True
+    return False
 
 
 def module_from_labels(labels: Iterable[str]) -> str:
@@ -220,24 +228,23 @@ def parse_rivendell_body(
     text: str | None, *, labels: Iterable[str] = (), default_zh: str = ""
 ) -> tuple[str, str, str, str | None]:
     normalized = normalize_newlines(text)
-    match = RIVENDELL_BODY_RE.fullmatch(normalized.rstrip("\n"))
+    match = _match_rivendell_header(normalized)
     if match:
         return match.groups()
     if looks_like_rivendell_header(normalized):
         raise ValueError(RIVENDELL_HEADER_ERROR)
-    raw_body = normalized.strip()
-    if not has_form_sections(raw_body):
+    if not has_form_sections(normalized):
         raise ValueError(RIVENDELL_HEADER_ERROR)
-    struct_findings, _ = _check_section_structure(parse_sections(raw_body))
+    struct_findings, _ = _check_section_structure(parse_sections(normalized))
     errors = [item for item in struct_findings if item.severity == "error"]
     if errors:
         raise ValueError("；".join(item.message for item in errors))
-    return default_zh, module_from_labels(labels), "-", raw_body
+    return default_zh, module_from_labels(labels), "-", normalized.strip()
 
 
 def strip_rivendell_header(text: str | None) -> str:
     normalized = normalize_newlines(text)
-    match = RIVENDELL_BODY_RE.fullmatch(normalized.rstrip("\n"))
+    match = _match_rivendell_header(normalized)
     return (match.group(4) or "") if match else normalized
 
 
@@ -492,7 +499,15 @@ def check_ticket(
 ) -> list[Finding]:
     """Validate ticket title and markdown body against the unified form."""
     findings = list(check_title(title))
-    struct_findings, valid = _check_section_structure(parse_sections(strip_rivendell_header(text)))
+    normalized = normalize_newlines(text)
+    header_match = _match_rivendell_header(normalized)
+    if header_match:
+        body_text = header_match.group(4) or ""
+    else:
+        if looks_like_rivendell_header(normalized):
+            findings.append(Finding("header-format", "標頭", RIVENDELL_HEADER_ERROR))
+        body_text = normalized
+    struct_findings, valid = _check_section_structure(parse_sections(body_text))
     findings.extend(struct_findings)
 
     if "規格說明" in valid:

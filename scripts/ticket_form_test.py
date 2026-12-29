@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import re
 import unittest
 
@@ -40,6 +41,120 @@ def build_body(overrides: dict[str, str | None] | None = None, *, extra: str = "
     if header:
         return f"zh: 票單格式檢查\nmodule: dev.tickets\nversion: -\n\n{body}"
     return body
+
+
+BROKEN_PREAMBLE_KINDS: frozenset[str] = frozenset({
+    "wrong_order_module_first",
+    "wrong_order_version_first",
+    "missing_zh",
+    "missing_module",
+    "missing_version",
+    "no_blank_line",
+    "spaces_blank_line",
+    "empty_line_before_header",
+    "many_empty_lines_before_header",
+    "text_before_header",
+    "quote_before_header",
+    "rule_before_header",
+    "fenced_heading_before_header",
+    "tilde_fenced_heading_before_header",
+})
+
+
+def generate_agreement_bodies(seed: int = 76006, count: int = 600) -> list[tuple[str, str]]:
+    rng = random.Random(seed)
+    preambles: list[tuple[str, str]] = [
+        ("none", ""),
+        ("none", ""),
+        ("none", ""),
+        ("valid_header", "zh: 票單格式檢查\nmodule: dev.tickets\nversion: -\n\n"),
+        ("valid_header_version", "zh: 票單格式檢查\nmodule: dev.tickets\nversion: 2.0.0\n\n"),
+        ("wrong_order_module_first", "module: dev.tickets\nzh: 票單格式檢查\nversion: 2\n\n"),
+        ("wrong_order_version_first", "version: 2\nzh: 票單格式檢查\nmodule: dev.tickets\n\n"),
+        ("missing_zh", "module: dev.tickets\nversion: 2\n\n"),
+        ("missing_module", "zh: 票單格式檢查\nversion: 2\n\n"),
+        ("missing_version", "zh: 票單格式檢查\nmodule: dev.tickets\n\n"),
+        ("no_blank_line", "zh: 票單格式檢查\nmodule: dev.tickets\nversion: 2\n"),
+        ("spaces_blank_line", "zh: 票單格式檢查\nmodule: dev.tickets\nversion: 2\n   \n"),
+        ("empty_line_before_header", "\nzh: 票單格式檢查\nmodule: dev.tickets\nversion: 2\n\n"),
+        ("many_empty_lines_before_header", "\n\n\n\n\n\nversion: 2\n\n"),
+        ("text_before_header", "前置說明\nzh: 票單格式檢查\nmodule: dev.tickets\nversion: 2\n\n"),
+        ("quote_before_header", "> quote\nmodule: x\n\n"),
+        ("rule_before_header", "---\nzh: x\n\n"),
+        ("fenced_heading_before_header", "```markdown\n### 目的分類\n```\nversion: 2\n\n"),
+        ("tilde_fenced_heading_before_header", "~~~\n# text\n~~~\nmodule: x\n\n"),
+        ("fenced_header_before_sections", "```yaml\nzh: x\nmodule: x\nversion: 2\n```\n\n"),
+        ("h1_before_header_line", "# text\nzh: x\nmodule: x\nversion: 2\n\n"),
+        ("indented_heading_before_sections", "  ### 目的分類\n縮排文字\n\n"),
+        ("plain_preamble", "> quote\n---\n| col | val |\n| --- | --- |\n| version | 2 |\n\n"),
+        ("leading_spaces_line", "   \n"),
+    ]
+    extra_snippets: tuple[str, ...] = (
+        "zh: x",
+        "module: x",
+        "version: 2",
+        "version: 2.0 is visible to users",
+        "# text",
+        "#### subheading",
+        "> quote",
+        "```markdown\n### 目的分類\n# fenced heading\n```",
+        "~~~\n### 規格說明\n~~~",
+        "```yaml\nzh: x\nmodule: x\nversion: 2\n```",
+        "| key | value |\n| --- | --- |\n| version | 2 |",
+        "---",
+        "",
+    )
+    section_keys = ("目的分類", "背景與目的", "規格說明", "驗收標準")
+    trailing_endings = ("", "\n", "\n\n", "   ", "   \n", "\n   ")
+    generated: list[tuple[str, str]] = []
+
+    for index in range(count):
+        preamble_kind, preamble_text = rng.choice(preambles)
+        heading_prefix = rng.choice(("###", "##"))
+        sections_data = dict(VALID_SECTIONS)
+        if rng.random() < 0.35:
+            sections_data["相依性"] = rng.choice(("_No response_", "需要先完成票單驗證。"))
+
+        active_keys = list(section_keys) + (["相依性"] if "相依性" in sections_data else [])
+        inject_count = rng.randint(1, 4)
+        for _ in range(inject_count):
+            target_key = rng.choice(active_keys)
+            snippet = rng.choice(extra_snippets)
+            position = rng.choice(("start", "middle", "end"))
+            lines = sections_data[target_key].split("\n")
+            if position == "start":
+                lines.insert(0, snippet)
+            elif position == "end":
+                lines.append(snippet)
+            else:
+                lines.insert(len(lines) // 2, snippet)
+            sections_data[target_key] = "\n".join(lines)
+
+        blocks: list[str] = []
+        for spec in ticket_form.SECTIONS:
+            if spec.key not in sections_data:
+                continue
+            blocks.append(f"{heading_prefix} {spec.label}\n{sections_data[spec.key]}")
+        body = preamble_text + "\n\n".join(blocks)
+
+        if rng.random() < 0.4:
+            body_lines = body.split("\n")
+            mutated: list[str] = []
+            for line_index, line in enumerate(body_lines):
+                if preamble_kind.startswith("valid_header") and line_index == 3:
+                    mutated.append(line)
+                elif rng.random() < 0.35:
+                    mutated.append(line + rng.choice((" ", "   ")))
+                else:
+                    mutated.append(line)
+            body = "\n".join(mutated)
+
+        body += rng.choice(trailing_endings)
+        if rng.random() < 0.4:
+            body = body.replace("\n", "\r\n")
+
+        generated.append((f"case_{index}_{preamble_kind}", body))
+    return generated
 
 
 class TicketFormTests(unittest.TestCase):
@@ -296,6 +411,83 @@ class TicketFormTests(unittest.TestCase):
                 with self.subTest(case=case_name, suffix=suffix_name):
                     with self.assertRaisesRegex(ValueError, "zh、module、version"):
                         ticket_form.parse_rivendell_body(prefix + suffix, labels=["module:dev.tickets"], default_zh="舊票")
+
+    def test_looks_like_rivendell_header_only_checks_before_first_heading(self) -> None:
+        web_with_version = build_body({"目的分類": "version: 2.0 is visible to users"})
+        self.assertFalse(ticket_form.looks_like_rivendell_header(web_with_version))
+        self.assertEqual(ticket_form.check_ticket(VALID_TITLE, web_with_version, issue_type="Feature"), [])
+        zh, module, version, _ = ticket_form.parse_rivendell_body(
+            web_with_version, labels=["module:dev.tickets"], default_zh="網頁票"
+        )
+        self.assertEqual((zh, module, version), ("網頁票", "dev.tickets", "-"))
+
+        allowed_cases = [
+            ("zh_in_first_section", build_body({"目的分類": "zh: 說明\n給使用者看"})),
+            ("module_in_first_section", build_body({"目的分類": "module: core\n給使用者看"})),
+            ("after_h1_heading", "# text\nversion: 2\n\n" + build_body()),
+            ("fenced_header_before_heading", "```yaml\nzh: x\nmodule: x\nversion: 2\n```\n\n" + build_body()),
+            ("indented_heading_before_sections", "  ### 目的分類\n縮排文字\n\n" + build_body()),
+        ]
+        for case_name, body in allowed_cases:
+            with self.subTest(allowed=case_name):
+                self.assertFalse(ticket_form.looks_like_rivendell_header(body))
+                self.assertFalse(
+                    ticket_form.has_errors(ticket_form.check_ticket(VALID_TITLE, body, issue_type="Feature"))
+                )
+                ticket_form.parse_rivendell_body(body, labels=["module:dev.tickets"], default_zh="網頁票")
+
+        rejected_cases = [
+            ("empty_line_before_wrong_header", "\nmodule: dev.tickets\nzh: 舊票\nversion: 1.2.3\n\n" + build_body()),
+            ("empty_line_before_header", "\nzh: 舊票\nmodule: dev.tickets\nversion: 1.2.3\n\n" + build_body()),
+            ("many_empty_lines_before_header", "\n\n\n\n\n\nversion: 2\n\n" + build_body()),
+            ("text_before_header", "前置說明\nzh: 舊票\nmodule: dev.tickets\nversion: 1.2.3\n\n" + build_body()),
+            ("fenced_heading_before_header", "```markdown\n### 目的分類\n```\nversion: 2\n\n" + build_body()),
+            ("tilde_fenced_heading_before_header", "~~~\n# text\n~~~\nmodule: x\n\n" + build_body()),
+        ]
+        for case_name, body in rejected_cases:
+            with self.subTest(rejected=case_name):
+                self.assertTrue(ticket_form.looks_like_rivendell_header(body))
+                self.assertTrue(
+                    ticket_form.has_errors(ticket_form.check_ticket(VALID_TITLE, body, issue_type="Feature"))
+                )
+                with self.assertRaisesRegex(ValueError, "zh、module、version"):
+                    ticket_form.parse_rivendell_body(body, labels=["module:dev.tickets"], default_zh="舊票")
+
+    def test_check_ticket_and_parse_rivendell_body_agree_on_seeded_bodies(self) -> None:
+        bodies = generate_agreement_bodies(seed=76006, count=600)
+        self.assertGreaterEqual(len(bodies), 500)
+
+        mismatches: list[str] = []
+        accepted_count = 0
+        rejected_count = 0
+
+        for case_label, body in bodies:
+            preamble_kind = case_label.split("_", 2)[2]
+            findings = ticket_form.check_ticket(VALID_TITLE, body, issue_type="Feature")
+            check_ok = not ticket_form.has_errors(findings)
+            try:
+                ticket_form.parse_rivendell_body(body, labels=["module:dev.tickets"], default_zh="測試")
+                parse_ok = True
+                parse_err = ""
+            except ValueError as exc:
+                parse_ok = False
+                parse_err = str(exc)
+
+            if check_ok:
+                accepted_count += 1
+            else:
+                rejected_count += 1
+
+            if check_ok and not parse_ok:
+                mismatches.append(f"{case_label}: check accepted but parse failed ({parse_err})")
+            if preamble_kind in BROKEN_PREAMBLE_KINDS and (check_ok or parse_ok):
+                mismatches.append(
+                    f"{case_label}: broken preamble expected reject (check_ok={check_ok}, parse_ok={parse_ok})"
+                )
+
+        self.assertEqual(mismatches, [], "\n".join(mismatches[:25]))
+        self.assertGreaterEqual(accepted_count, 200)
+        self.assertGreaterEqual(rejected_count, 100)
 
     def test_rivendell_title_re_matches_origin_main_with_same_groups(self) -> None:
         origin_main_title = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+): (.+)$")

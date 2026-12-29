@@ -988,6 +988,67 @@ else:
         export_err = self.command("export", code=1)
         self.assertIn("#126 RIV-089", export_err)
 
+    def test_export_agrees_with_check_ticket_on_web_form_and_seeded_bodies(self):
+        from scripts import ticket_form, ticket_form_test
+
+        web_version_body = ticket_form_test.build_body({"目的分類": "version: 2.0 is visible to users"})
+        self.assertFalse(
+            ticket_form.has_errors(
+                ticket_form.check_ticket(ticket_form_test.VALID_TITLE, web_version_body, issue_type="Feature")
+            )
+        )
+        data = json.loads(self.db.read_text())
+        data["issues"] = [
+            dict(
+                issue(90, "RIV-090 [BE] 顯示版本號給使用者"),
+                body=web_version_body,
+                labels=[dict(name="module:dev.tickets")],
+            )
+        ]
+        self.db.write_text(json.dumps(data))
+        self.command("export")
+        self.assertIn("RIV-090 [BE] 顯示版本號給使用者", self.todos.read_text())
+
+        for case_name, bad_body in (
+            ("text_before_header", "前置說明\nmodule: dev.tickets\nzh: 舊票\nversion: 1.2.3\n\n" + VALID_BODY),
+            ("empty_line_before_header", "\nzh: 舊票\nmodule: dev.tickets\nversion: 1.2.3\n\n" + VALID_BODY),
+            ("fenced_heading_before_header", "```markdown\n### 目的分類\n```\nversion: 2\n\n" + VALID_BODY),
+        ):
+            with self.subTest(case=case_name):
+                broken_data = json.loads(self.db.read_text())
+                broken_data["issues"] = [dict(issue(91, "RIV-091 BROKEN: Header"), body=bad_body)]
+                self.db.write_text(json.dumps(broken_data))
+                err = self.command("export", code=1)
+                self.assertIn("#91 RIV-091", err)
+                self.assertIn("zh、module、version", err)
+
+        seeded = ticket_form_test.generate_agreement_bodies(seed=76006, count=600)
+        accepted_issues = []
+        expected_ids = []
+        for offset, (_, body) in enumerate(seeded):
+            ticket_id = f"RIV-{100 + offset}"
+            title = f"{ticket_id} [BE] 測試一致匯出 {offset}"
+            if not ticket_form.has_errors(ticket_form.check_ticket(title, body, issue_type="Feature")):
+                accepted_issues.append(
+                    dict(
+                        issue(100 + offset, title),
+                        body=body,
+                        labels=[dict(name="module:dev.tickets")],
+                    )
+                )
+                expected_ids.append(ticket_id)
+
+        self.assertGreaterEqual(len(accepted_issues), 200)
+        batch_data = json.loads(self.db.read_text())
+        batch_data["issues"] = accepted_issues
+        self.db.write_text(json.dumps(batch_data))
+        self.command("export")
+        exported_lines = [line for line in self.todos.read_text().splitlines() if line.startswith("- [")]
+        self.assertEqual(len(exported_lines), len(expected_ids))
+        exported_text = "\n".join(exported_lines)
+        for ticket_id in expected_ids:
+            self.assertIn(f"**{ticket_id} ", exported_text)
+
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":
         fake_gh()

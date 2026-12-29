@@ -21,6 +21,7 @@ else:
 FINDING_NAMES: dict[str, str] = {
     "title-missing": "標題空白或換行",
     "title-no-sentence": "標題缺少說明句子",
+    "header-format": "標頭格式錯誤",
     "section-duplicate": "章節重複",
     "section-order": "章節順序不符",
     "section-missing": "缺少必填章節",
