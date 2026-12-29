@@ -104,6 +104,15 @@ def generate_agreement_bodies(seed: int = 76006, count: int = 600) -> list[tuple
         "```yaml\nzh: x\nmodule: x\nversion: 2\n```",
         "| key | value |\n| --- | --- |\n| version | 2 |",
         "---",
+        "#### 預期",
+        "預期：",
+        "<!-- comment -->",
+        "<!--\ncomment\n-->",
+        "<!--",
+        "```\n```",
+        "```\nstep 1\n```",
+        "1. 待補",
+        "1) 待補",
         "",
     )
     section_keys = ("目的分類", "背景與目的", "規格說明", "驗收標準")
@@ -344,6 +353,104 @@ class TicketFormTests(unittest.TestCase):
             ticket_form.check_ticket(VALID_TITLE, build_body({"背景與目的": bug_bg}), issue_type="Bug"),
             [],
         )
+
+    def test_bug_fields_and_section_content_table(self) -> None:
+        styles: tuple[tuple[str, str, bool], ...] = (
+            ("label", "重現步驟：", True),
+            ("list", "- 重現步驟：", True),
+            ("bold", "**重現步驟**：", True),
+            ("bold-inner-colon", "**重現步驟：**", True),
+            ("heading", "#### 重現步驟", False),
+            ("heading-h5", "##### 重現步驟", False),
+            ("heading-h6", "###### 重現步驟", False),
+        )
+        rest_of_fields = "預期：顯示 10 筆\n實際：顯示 0 筆"
+        cases: tuple[tuple[str, str, list[str]], ...] = (
+            ("next-field-heading-missing", "{start}\n#### 預期\n顯示 10 筆\n#### 實際\n顯示 0 筆", ["重現步驟"]),
+            ("next-field-heading-present", "{start}\n開啟列表頁\n#### 預期\n顯示 10 筆\n#### 實際\n顯示 0 筆", []),
+            ("other-heading-missing", "{start}\n#### 備註\n不是步驟\n" + rest_of_fields, ["重現步驟"]),
+            ("other-heading-present", "{start}\n開啟列表頁\n#### 備註\n補充\n" + rest_of_fields, []),
+            ("blank-line-then-steps-present", "{start}\n\n1. Open the page\n" + rest_of_fields, []),
+            ("blank-line-then-next-field-missing", "{start}\n\n" + rest_of_fields, ["重現步驟"]),
+            ("code-fence-steps-present", "{start}\n```\n1. Open the page\n```\n" + rest_of_fields, []),
+            ("empty-code-fence-missing", "{start}\n```\n```\n" + rest_of_fields, ["重現步驟"]),
+            ("blank-code-fence-missing", "{start}\n```\n   \n```\n" + rest_of_fields, ["重現步驟"]),
+            (
+                "fenced-label-heading-does-not-start-field",
+                "{start}\n```markdown\n#### 預期\n預期：假內容\n```\n實際：顯示 0 筆",
+                ["預期"],
+            ),
+            (
+                "fenced-label-heading-does-not-end-field",
+                "{start}\n```markdown\n#### 備註\n預期：假內容\n```\n開啟列表頁\n" + rest_of_fields,
+                [],
+            ),
+            ("numbered-dot-placeholder-missing", "{start}\n1. 待補\n" + rest_of_fields, ["重現步驟"]),
+            ("numbered-paren-placeholder-missing", "{start}\n1) 待補\n" + rest_of_fields, ["重現步驟"]),
+            ("numbered-dot-content-present", "{start}\n1. Open the page\n" + rest_of_fields, []),
+            ("numbered-paren-content-present", "{start}\n1) Open the page\n" + rest_of_fields, []),
+            ("html-comment-single-missing", "{start}\n<!-- 請補重現步驟 -->\n" + rest_of_fields, ["重現步驟"]),
+            ("html-comment-multi-missing", "{start}\n<!--\n1. Open\n2. Click\n-->\n" + rest_of_fields, ["重現步驟"]),
+            ("html-comment-then-content-present", "{start}\n<!-- hint -->\n開啟列表頁\n" + rest_of_fields, []),
+            ("html-comment-inside-fence-present", "{start}\n```html\n<!-- example -->\n```\n" + rest_of_fields, []),
+            ("duplicate-second-has-content", "{start}\n預期：顯示 10 筆\n{start}\n開啟列表頁\n實際：顯示 0 筆", []),
+            ("duplicate-first-has-content", "{start}\n開啟列表頁\n預期：顯示 10 筆\n{start}\n實際：顯示 0 筆", []),
+            ("duplicate-both-empty", "{start}\n預期：顯示 10 筆\n{start}\n實際：顯示 0 筆", ["重現步驟"]),
+        )
+        for style_name, start_token, is_label in styles:
+            for case_name, template, expected_missing in cases:
+                section_text = template.format(start=start_token)
+                with self.subTest(style=style_name, case=case_name):
+                    self.assertEqual(ticket_form.missing_bug_fields(section_text), expected_missing)
+            if is_label:
+                inline_cases: tuple[tuple[str, str, list[str]], ...] = (
+                    ("inline-content", f"{start_token} 開啟列表頁\n{rest_of_fields}", []),
+                    ("inline-numbered-placeholder", f"{start_token} 1. 待補\n{rest_of_fields}", ["重現步驟"]),
+                    ("inline-comment-only", f"{start_token} <!-- hint -->\n{rest_of_fields}", ["重現步驟"]),
+                    ("inline-comment-and-content", f"{start_token} <!-- hint --> 開啟列表頁\n{rest_of_fields}", []),
+                )
+                for case_name, section_text, expected_missing in inline_cases:
+                    with self.subTest(style=style_name, case=case_name):
+                        self.assertEqual(ticket_form.missing_bug_fields(section_text), expected_missing)
+
+        section_cases: tuple[tuple[str, str, bool], ...] = (
+            ("fence-with-content", "```text\n只有程式碼區塊的說明\n```", False),
+            ("tilde-fence-with-content", "~~~\n只有波浪程式碼區塊\n~~~", False),
+            ("empty-fence", "```text\n```", True),
+            ("blank-fence", "```\n   \n```", True),
+            ("single-line-comment", "<!-- only comment -->", True),
+            ("multi-line-comment", "<!--\nline 1\nline 2\n-->", True),
+            ("comment-plus-content", "<!-- hint -->\n有實質內容", False),
+            ("comment-in-fence", "```html\n<!-- example -->\n```", False),
+            ("numbered-dot-placeholder", "1. 待補", True),
+            ("numbered-paren-placeholder", "1) 待補", True),
+            ("numbered-dot-content", "1. 讓流程更快", False),
+            ("numbered-paren-content", "1) 讓流程更快", False),
+        )
+        for case_name, content, expected_empty in section_cases:
+            with self.subTest(section_case=case_name):
+                self.assertEqual(ticket_form.is_placeholder_section(content), expected_empty)
+                findings = ticket_form.check_ticket(VALID_TITLE, build_body({"目的分類": content}), issue_type="Feature")
+                empty_codes = [item.code for item in findings if item.code == "section-empty"]
+                self.assertEqual(bool(empty_codes), expected_empty)
+
+        value_cases: tuple[tuple[str, bool], ...] = (
+            ("1. 待補", True),
+            ("1) 待補", True),
+            ("2. ", True),
+            ("2)", True),
+            ("1. Open the page", False),
+            ("1) Open the page", False),
+            ("1.5", False),
+            ("<!-- comment -->", True),
+            ("<!--\ncomment\n-->", True),
+            ("1. <!-- comment -->", True),
+            ("<!-- comment --> 待補", True),
+            ("<!-- comment --> Open the page", False),
+        )
+        for value, expected_placeholder in value_cases:
+            with self.subTest(value=value):
+                self.assertEqual(ticket_form.is_placeholder_value(value), expected_placeholder)
 
     def test_github_issue_template_matches_ticket_form(self) -> None:
         config_data = yaml.safe_load((ROOT / ".github/ISSUE_TEMPLATE/config.yml").read_text(encoding="utf-8"))
@@ -744,6 +851,10 @@ class LinearParsingTests(unittest.TestCase):
             "zh_spaces": "zh:" + " " * (hostile_len - 3),
             "module_spaces": "zh:\nmodule:" + " " * (hostile_len - 11),
             "version_spaces": "zh:\nmodule:a\nversion:" + " " * (hostile_len - 21),
+            "bug_headings": "#### 預期\n" * (hostile_len // 8),
+            "bug_labels": "預期：\n" * (hostile_len // 4),
+            "html_comment_opens": "<!--" * (hostile_len // 4),
+            "fences": "```\n" * (hostile_len // 4),
         }
         for name, text in payloads.items():
             self.assertEqual(len(text), hostile_len, msg=name)

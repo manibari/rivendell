@@ -177,7 +177,11 @@ LEGACY_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+")
 LEGACY_TASK_BOX_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
 TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+(\S.*)$")
 TASK_BOX_ANY_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\](?:[ \t]|$)")
-LIST_MARK_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?")
+LIST_MARK_RE = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))?")
+_BUG_FIELD_ALT = "|".join(re.escape(field) for field in BUG_FIELDS)
+BUG_LABEL_RE = re.compile(
+    rf"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*)?({_BUG_FIELD_ALT})[^\n：:*]{{0,6}}(?:\*\*)?[：:](?:\*\*)?[ \t]*"
+)
 TITLE_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+(?=$|\s)")
 TITLE_AREA_RE = re.compile(r"^\[[^\]]+\](?=$|\s)")
 TITLE_SLUG_RE = re.compile(r"^[A-Z0-9-]+:")
@@ -287,7 +291,7 @@ def strip_rivendell_header(text: str | None) -> str:
     return (header[3] or "") if header is not None else normalized
 
 
-def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
+def _iter_lines_with_fence_kind(text: str) -> Iterator[tuple[int, str, str]]:
     fence_char, fence_len = "", 0
     for line_no, line in enumerate(normalize_newlines(text).splitlines(), 1):
         fence_match = FENCE_RE.match(line)
@@ -296,15 +300,60 @@ def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
                 marker, rest = fence_match.group(1), line[fence_match.end() :]
                 if not (marker[0] == "`" and "`" in rest):
                     fence_char, fence_len = marker[0], len(marker)
-                    yield line_no, line, True
+                    yield line_no, line, "fence"
                     continue
-            yield line_no, line, False
+            yield line_no, line, "text"
         else:
-            yield line_no, line, True
             if fence_match:
                 marker, rest = fence_match.group(1), line[fence_match.end() :]
                 if marker[0] == fence_char and len(marker) >= fence_len and not rest.strip():
                     fence_char, fence_len = "", 0
+                    yield line_no, line, "fence"
+                    continue
+            yield line_no, line, "code"
+
+
+def _iter_lines_with_code_flag(text: str) -> Iterator[tuple[int, str, bool]]:
+    for line_no, line, kind in _iter_lines_with_fence_kind(text):
+        yield line_no, line, kind != "text"
+
+
+def _strip_closed_html_comments(text: str) -> str:
+    if "<!--" not in text:
+        return text
+    out: list[str] = []
+    cursor = 0
+    while True:
+        start = text.find("<!--", cursor)
+        if start == -1:
+            out.append(text[cursor:])
+            break
+        end = text.find("-->", start + 4)
+        if end == -1:
+            out.append(text[cursor:])
+            break
+        out.append(text[cursor:start])
+        newlines = text.count("\n", start, end + 3)
+        if newlines:
+            out.append("\n" * newlines)
+        cursor = end + 3
+    return "".join(out)
+
+
+def _iter_section_tokens(text: str) -> Iterator[tuple[str, str]]:
+    text_buf: list[str] = []
+    for _, line, kind in _iter_lines_with_fence_kind(text):
+        if kind == "text":
+            text_buf.append(line)
+            continue
+        if text_buf:
+            for cleaned in _strip_closed_html_comments("\n".join(text_buf)).split("\n"):
+                yield "text", cleaned
+            text_buf.clear()
+        yield kind, line
+    if text_buf:
+        for cleaned in _strip_closed_html_comments("\n".join(text_buf)).split("\n"):
+            yield "text", cleaned
 
 
 def iter_non_code_lines(text: str) -> Iterator[tuple[int, str]]:
@@ -363,23 +412,35 @@ def parse_sections(text: str) -> list[ParsedSection]:
 
 
 def is_placeholder_value(value: str) -> bool:
-    raw = value.strip()
+    raw = _strip_closed_html_comments(value).strip()
     if not raw or raw in ALL_SAMPLE_LINES:
         return True
     cleaned = LIST_MARK_RE.sub("", raw).strip().strip("（）()「」『』[]*` ").lower()
     return not cleaned or cleaned in PLACEHOLDER_TOKENS
 
 
-def is_placeholder_section(text: str) -> bool:
-    for _, line in iter_non_code_lines(text):
-        stripped = line.strip()
-        if not stripped or stripped in ALL_SAMPLE_LINES or is_placeholder_value(stripped):
-            continue
-        box_match = TASK_BOX_TEXT_RE.match(stripped)
-        if box_match and is_placeholder_value(box_match.group(1)):
-            continue
+def _text_line_has_content(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or stripped in ALL_SAMPLE_LINES or is_placeholder_value(stripped):
+        return False
+    box_match = TASK_BOX_TEXT_RE.match(stripped)
+    if box_match and is_placeholder_value(box_match.group(1)):
         return False
     return True
+
+
+def _tokens_have_content(tokens: Iterable[tuple[str, str]]) -> bool:
+    for kind, line in tokens:
+        if kind == "code":
+            if line.strip():
+                return True
+        elif kind == "text" and _text_line_has_content(line):
+            return True
+    return False
+
+
+def is_placeholder_section(text: str) -> bool:
+    return not _tokens_have_content(_iter_section_tokens(text))
 
 
 def _match_flow_answer(lines: Iterable[str], key: str) -> bool:
@@ -406,8 +467,8 @@ def missing_flow_answers(text: str) -> list[str]:
 def has_non_goal(text: str) -> bool:
     line_re = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?不做[：:][ \t]*")
     return any(
-        (match := line_re.match(line)) and not is_placeholder_value(line[match.end() :])
-        for _, line in iter_non_code_lines(text)
+        kind == "text" and (match := line_re.match(line)) and not is_placeholder_value(line[match.end() :])
+        for kind, line in _iter_section_tokens(text)
     )
 
 
@@ -467,29 +528,43 @@ def resolve_bug_kind(*, issue_type: str | None = None, labels: Iterable[str] = (
     return "unknown"
 
 
-def _has_bug_field(lines: list[str], key: str) -> bool:
-    key_re = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?{re.escape(key)}[^\n：:]{{0,6}}(?:\*\*)?[：:][ \t]*")
-    subhead_re = re.compile(rf"^[ \t]*#{{4,6}}[ \t]+{re.escape(key)}")
-    for idx, line in enumerate(lines):
-        if match := key_re.match(line):
-            if not is_placeholder_value(line[match.end() :]):
-                return True
-            if idx + 1 < len(lines) and not is_placeholder_value(lines[idx + 1]):
-                next_line = lines[idx + 1].lstrip("-*+ \t")
-                if not any(next_line.startswith(other) for other in BUG_FIELDS):
-                    return True
-        if subhead_re.match(line):
-            for follow in lines[idx + 1 :]:
-                if parse_heading(follow) is not None:
-                    break
-                if follow.strip() and not is_placeholder_value(follow):
-                    return True
-    return False
+def _parse_bug_fields(section_text: str) -> dict[str, list[list[tuple[str, str]]]]:
+    fields: dict[str, list[list[tuple[str, str]]]] = {key: [] for key in BUG_FIELDS}
+    current_tokens: list[tuple[str, str]] | None = None
+    for kind, line in _iter_section_tokens(section_text):
+        if kind != "text":
+            if current_tokens is not None and kind == "code":
+                current_tokens.append((kind, line))
+            continue
+        heading = parse_heading(line)
+        if heading is not None:
+            level, title = heading
+            heading_text = title.strip("* \t")
+            field_key = next((key for key in BUG_FIELDS if heading_text.startswith(key)), None) if 4 <= level <= 6 else None
+            if field_key is not None:
+                current_tokens = []
+                fields[field_key].append(current_tokens)
+            else:
+                current_tokens = None
+            continue
+        label_match = BUG_LABEL_RE.match(line)
+        if label_match is not None:
+            field_key = label_match.group(1)
+            current_tokens = [("text", line[label_match.end() :])]
+            fields[field_key].append(current_tokens)
+            continue
+        if current_tokens is not None:
+            current_tokens.append((kind, line))
+    return fields
 
 
 def missing_bug_fields(section_text: str) -> list[str]:
-    lines = [line for _, line in iter_non_code_lines(section_text)]
-    return [field for field in BUG_FIELDS if not _has_bug_field(lines, field)]
+    fields = _parse_bug_fields(section_text)
+    return [
+        field
+        for field in BUG_FIELDS
+        if not any(_tokens_have_content(occurrence) for occurrence in fields[field])
+    ]
 
 
 def _check_section_structure(parsed: list[ParsedSection]) -> tuple[list[Finding], dict[str, ParsedSection]]:
@@ -551,7 +626,7 @@ def check_ticket(
 
     if "規格說明" in valid:
         spec_text = valid["規格說明"].text
-        spec_lines = [line for _, line in iter_non_code_lines(spec_text)]
+        spec_lines = [line for kind, line in _iter_section_tokens(spec_text) if kind == "text"]
         if not _match_flow_answer(spec_lines, "資料流"):
             findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請補上「資料流：碰到（說明）」或「資料流：沒碰」。"))
         if not _match_flow_answer(spec_lines, "權限"):
@@ -562,8 +637,8 @@ def check_ticket(
     if "驗收標準" in valid:
         boxes = [
             match.group(1).strip()
-            for _, line in iter_non_code_lines(valid["驗收標準"].text)
-            if (match := TASK_BOX_TEXT_RE.match(line)) and not is_placeholder_value(match.group(1))
+            for kind, line in _iter_section_tokens(valid["驗收標準"].text)
+            if kind == "text" and (match := TASK_BOX_TEXT_RE.match(line)) and not is_placeholder_value(match.group(1))
         ]
         if not boxes:
             findings.append(Finding("no-criteria", "驗收標準 (AC)", "「驗收標準 (AC)」缺少有文字的核取方塊，請補上至少 1 項「- [ ] ...」。"))
