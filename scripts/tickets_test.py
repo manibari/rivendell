@@ -448,6 +448,42 @@ else:
 
         self.assertIn("is closed", self.command("mark-released", "RIV-002", "1.0.1", "def5678", code=1))
 
+    def test_check_released_validates_against_ledger_text_without_writing(self):
+        from scripts import tickets as tickets_mod
+
+        before_db = self.db.read_text(encoding="utf-8")
+        self.assertFalse(self.ledger.exists())
+        closed_row = {"id": "RIV-001", "status": "done", "version": "-"}
+        with self.assertRaisesRegex(ValueError, "is closed"):
+            tickets_mod.check_released(closed_row, "1.0.0", "")
+
+        fresh_row = {"id": "RIV-001", "status": "open", "version": "-"}
+        self.assertTrue(tickets_mod.check_released(fresh_row, "1.0.0", ""))
+
+        already_row = {"id": "RIV-001", "status": "review", "version": "1.0.0"}
+        self.assertFalse(tickets_mod.check_released(already_row, "1.0.0", ""))
+
+        returned_row = {"id": "RIV-001", "status": "in-progress", "version": "1.0.0"}
+        with self.assertRaisesRegex(ValueError, "needs a newer one"):
+            tickets_mod.check_released(returned_row, "1.0.0", "")
+        self.assertTrue(tickets_mod.check_released(returned_row, "1.0.1", ""))
+
+        review_row = {"id": "RIV-001", "status": "review", "version": "1.0.0"}
+        other_ticket_ledger = (
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-002"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        with self.assertRaisesRegex(ValueError, "already has version 1.0.0"):
+            tickets_mod.check_released(review_row, "1.0.1", other_ticket_ledger)
+
+        valid_ledger = (
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        self.assertTrue(tickets_mod.check_released(review_row, "1.0.1", valid_ledger))
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+        self.assertFalse(self.ledger.exists())
+
     def test_unreadable(self):
         for args in [("list",), ("show", "RIV-001"), NEW, ("set-status", "RIV-001", "open"),
                      ("export",), ("sync-accepted",)]:

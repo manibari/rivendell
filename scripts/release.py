@@ -194,38 +194,48 @@ def read_git_blob(rev, path, ticket):
         ) from None
 
 
-def parse_origin_deliveries(text, origin_version, ticket):
+def parse_delivery_blocks(text, label_zh, label_en, scope):
     open_fences = len(re.findall(r"(?m)^```json\b", text))
     blocks = list(tickets.BLOCK.finditer(text))
     if open_fences != len(blocks):
         raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：JSON 區塊未完整封閉 / "
-            f"Cannot parse origin/main docs/development/deliveries.md: malformed JSON fence"
+            f"{scope} 無法解析 {label_zh}：JSON 區塊未完整封閉 / "
+            f"Cannot parse {label_en}: malformed JSON fence"
         )
-    if not blocks and tuple(map(int, origin_version.split("."))) > (0, 3, 0):
-        raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：缺少交付紀錄 / "
-            f"Cannot parse origin/main docs/development/deliveries.md: no delivery records"
-        )
-    records = []
+    parsed = []
     for match in blocks:
         try:
             record = json.loads(match[1])
         except json.JSONDecodeError as exc:
             raise ValueError(
-                f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：{exc} / "
-                f"Cannot parse origin/main docs/development/deliveries.md: {exc}"
+                f"{scope} 無法解析 {label_zh}：{exc} / "
+                f"Cannot parse {label_en}: {exc}"
             ) from None
         if (not isinstance(record, dict)
                 or not isinstance(record.get("version"), str)
                 or not isinstance(record.get("work_ids"), list)
                 or not all(isinstance(item, str) for item in record["work_ids"])):
             raise ValueError(
-                f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：紀錄格式錯誤 / "
-                f"Cannot parse origin/main docs/development/deliveries.md: invalid record format"
+                f"{scope} 無法解析 {label_zh}：紀錄格式錯誤 / "
+                f"Cannot parse {label_en}: invalid record format"
             )
-        records.append(record)
-    return records
+        parsed.append((match, record))
+    return parsed
+
+
+def parse_origin_deliveries(text, origin_version, ticket):
+    parsed = parse_delivery_blocks(
+        text,
+        "origin/main 的 docs/development/deliveries.md",
+        "origin/main docs/development/deliveries.md",
+        ticket,
+    )
+    if not parsed and tuple(map(int, origin_version.split("."))) > (0, 3, 0):
+        raise ValueError(
+            f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：缺少交付紀錄 / "
+            f"Cannot parse origin/main docs/development/deliveries.md: no delivery records"
+        )
+    return [record for _, record in parsed]
 
 
 def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD"):
@@ -342,25 +352,56 @@ def mark_changelog_not_shipped(changelog, old_version, new_version):
     return changelog[:match.end()] + new_body + tail
 
 
-def mark_delivery_not_shipped(deliveries, old_version):
-    found = False
-
-    def mark(match):
-        nonlocal found
-        try:
-            record = json.loads(match[1])
-        except json.JSONDecodeError:
-            return match[0]
-        if not isinstance(record, dict) or record.get("version") != old_version:
-            return match[0]
-        found = True
-        record["not_shipped"] = True
-        return "```json\n" + json.dumps(record, ensure_ascii=False, indent=2) + "\n```"
-
-    updated = tickets.BLOCK.sub(mark, deliveries)
-    if not found:
-        raise ValueError(f"交付紀錄找不到舊版本 {old_version} / deliveries.md missing old version {old_version}")
-    return updated
+def mark_delivery_not_shipped(deliveries, old_version, superseded_tickets, release_tickets=None):
+    if release_tickets is None:
+        release_tickets = superseded_tickets
+    scope = ", ".join(superseded_tickets)
+    parsed = parse_delivery_blocks(
+        deliveries,
+        "docs/development/deliveries.md",
+        "docs/development/deliveries.md",
+        scope,
+    )
+    matches = [(match, record) for match, record in parsed if record["version"] == old_version]
+    if not matches:
+        raise ValueError(
+            f"交付紀錄找不到舊版本 {old_version}（票號：{scope}） / "
+            f"deliveries.md missing old version {old_version} for {scope}"
+        )
+    if len(matches) > 1:
+        involved = ", ".join(dict.fromkeys([
+            *superseded_tickets,
+            *(ticket_id for _, record in matches for ticket_id in record["work_ids"]),
+        ]))
+        raise ValueError(
+            f"交付紀錄有 {len(matches)} 筆舊版本 {old_version}（票號：{involved}），拒絕重標 / "
+            f"deliveries.md has {len(matches)} records for old version {old_version} ({involved})"
+        )
+    target_match, target_record = matches[0]
+    work_ids = target_record["work_ids"]
+    missing = [ticket_id for ticket_id in superseded_tickets if ticket_id not in work_ids]
+    if missing:
+        missing_text = ", ".join(missing)
+        recorded_text = ", ".join(dict.fromkeys(work_ids)) or "無"
+        raise ValueError(
+            f"交付紀錄的舊版本 {old_version} 未包含被取代票號 {missing_text}（紀錄內為：{recorded_text}） / "
+            f"deliveries.md record for {old_version} is missing superseded tickets {missing_text} "
+            f"(has {recorded_text})"
+        )
+    release_set = set(release_tickets)
+    extra = list(dict.fromkeys(ticket_id for ticket_id in work_ids if ticket_id not in release_set))
+    if extra:
+        extra_text = ", ".join(extra)
+        release_text = ", ".join(release_tickets)
+        raise ValueError(
+            f"交付紀錄的舊版本 {old_version} 包含未在本次發布中的票號 {extra_text}（本次發布：{release_text}），"
+            f"否則該票號會保留未上線版本 / "
+            f"deliveries.md record for {old_version} also names tickets not in this release: "
+            f"{extra_text} (release has {release_text})"
+        )
+    target_record["not_shipped"] = True
+    replacement = "```json\n" + json.dumps(target_record, ensure_ascii=False, indent=2) + "\n```"
+    return deliveries[:target_match.start()] + replacement + deliveries[target_match.end():]
 
 
 def prepare(args):
@@ -387,6 +428,7 @@ def prepare(args):
     bullets = []
     fetched = False
     superseded_versions = set()
+    superseded_tickets = []
     for row in selected:
         ticket = row["id"]
         if row["status"] not in tickets.ACTIVE:
@@ -397,6 +439,7 @@ def prepare(args):
             verify_supersede(ticket, row["version"], fetched, review.commit)
             fetched = True
             superseded_versions.add(row["version"])
+            superseded_tickets.append(ticket)
         short_hash = ticket_hash(row["note"], ticket)
         bullets.append("- " + tickets.heading(row) + (f" ({short_hash})" if short_hash else ""))
     if len(superseded_versions) > 1:
@@ -440,8 +483,12 @@ def prepare(args):
     block = "```json\n" + json.dumps(delivery, ensure_ascii=False, indent=2) + "\n```"
     deliveries_base = old["docs/development/deliveries.md"]
     if superseded_version:
-        deliveries_base = mark_delivery_not_shipped(deliveries_base, superseded_version)
+        deliveries_base = mark_delivery_not_shipped(
+            deliveries_base, superseded_version, superseded_tickets, args.ticket,
+        )
     deliveries = deliveries_base.rstrip() + "\n\n" + block + "\n"
+    for row in selected:
+        tickets.check_released(row, version, deliveries)
     new = {"VERSION": version + "\n", "CHANGELOG.md": changelog,
            "docs/development/deliveries.md": deliveries}
     if any(new[name] == old[name] for name in FILES):

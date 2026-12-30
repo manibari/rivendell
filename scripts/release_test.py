@@ -268,6 +268,11 @@ if os.environ.get("FAKE_GH_FAIL") == "all":
     sys.exit(1)
 if os.environ.get("FAKE_GH_FAIL") == "pr_list" and args[:2] == ["pr", "list"]:
     sys.exit(1)
+if os.environ.get("FAKE_GH_FAIL") == "issue_write" and args[:1] == ["api"] and "--method" in args:
+    sys.exit(1)
+if os.environ.get("FAKE_GH_FAIL_ISSUE") and args[:1] == ["api"] and "--method" in args:
+    if f"/{os.environ['FAKE_GH_FAIL_ISSUE']}" in args[3]:
+        sys.exit(1)
 if os.environ.get("FAKE_GH_BAD_JSON") == "pr_list" and args[:2] == ["pr", "list"]:
     print(json.dumps({"not": "a list"}))
     sys.exit(0)
@@ -916,3 +921,289 @@ class ReleaseReviewOrderTests(unittest.TestCase):
                 self.assertIn(f"released in 0.32.0 ({release_short})", db["comments"][0])
                 self.assertNotIn(extra_short, db["comments"][0])
                 self.assertIn("version: 0.32.0", db["issues"][0]["body"])
+
+    def review_comment_for(self, reviewer, created_at, ticket_id=None, verdict="pass"):
+        comment = self.review_comment(reviewer, created_at, verdict=verdict)
+        if ticket_id:
+            first, _, rest = comment["body"].partition("\n")
+            comment["body"] = f"{first}\nTicket: {ticket_id}\n{rest}"
+        return comment
+
+    def commit_deliveries(self, content, ticket_ids=("RIV-092",), timestamp="2026-12-29T06:00:00Z"):
+        prefix = " ".join(ticket_ids)
+        sha = self.commit_file(
+            "docs/development/deliveries.md",
+            content,
+            f"{prefix} update ledger\n\nWritten by: claude (m)",
+        )
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = sha
+        data["pr_commits"].append(self.pr_commit_entry(sha, timestamp))
+        if len(ticket_ids) > 1:
+            for tid in ticket_ids:
+                data["pr_comments"].append(self.review_comment_for("codex", "2026-12-29T07:00:00Z", ticket_id=tid))
+        else:
+            data["pr_comments"].append(self.review_comment("codex", "2026-12-29T07:00:00Z"))
+        self.save_db(data)
+        return sha
+
+    def setup_two_ticket_pr(self, *, second_issue_version="-", second_issue_status=None):
+        from scripts.tickets_test import issue
+
+        second = issue(139, "RIV-093 EXTRA: Second ticket")
+        if second_issue_version != "-":
+            second["body"] = second["body"].replace("version: -", f"version: {second_issue_version}")
+        if second_issue_status:
+            second["labels"].append({"name": f"status:{second_issue_status}"})
+        sha = self.commit_file(
+            "scripts/feature.py",
+            "value = 3\n",
+            "RIV-092 RIV-093 shared work\n\nWritten by: claude (m)",
+        )
+        data = self.load_db()
+        data["issues"].append(second)
+        data["prs"][0]["body"] = (
+            "Ticket: RIV-092, refs #137.\n"
+            "Ticket: RIV-093, refs #139.\n\n"
+            "## Who wrote it\nclaude (m)\n"
+        )
+        data["prs"][0]["headRefOid"] = sha
+        data["pr_commits"] = [self.pr_commit_entry(sha, "2026-12-29T01:30:00Z")]
+        data["pr_comments"] = [
+            self.review_comment_for("codex", "2026-12-29T02:00:00Z", ticket_id="RIV-092"),
+            self.review_comment_for("codex", "2026-12-29T02:01:00Z", ticket_id="RIV-093"),
+        ]
+        self.save_db(data)
+        return sha
+
+    def test_supersede_refuses_when_old_delivery_names_another_ticket_only(self):
+        self.prepare_supersede_candidate()
+        deliveries = (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+        self.assertIn('"RIV-092"', deliveries)
+        self.commit_deliveries(deliveries.replace('"RIV-092"', '"RIV-099"'))
+        self.safety.reset_mock()
+
+        self.assert_refused(
+            1, ["RIV-092", "RIV-099", "0.32.0"],
+            "--kind", "fix", "--title", "Other ticket only",
+        )
+        self.safety.assert_not_called()
+
+    def test_supersede_refuses_when_old_delivery_names_extra_ticket_not_in_release(self):
+        self.prepare_supersede_candidate()
+        deliveries = (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+        self.commit_deliveries(deliveries.replace('"RIV-092"', '"RIV-092", "RIV-093"'))
+        self.safety.reset_mock()
+
+        self.assert_refused(
+            1, ["RIV-093", "RIV-092", "0.32.0"],
+            "--kind", "fix", "--title", "Partial supersede",
+        )
+        self.safety.assert_not_called()
+
+    def test_supersede_passes_when_both_tickets_are_in_release_and_released_accepts_both(self):
+        self.setup_two_ticket_pr()
+        with patch("builtins.print"):
+            code, stderr = self.run_release("--ticket", "RIV-093")
+        self.assertEqual(code, 0, stderr)
+
+        fix_sha = self.commit_file(
+            "scripts/feature.py",
+            "value = 4\n",
+            "RIV-092 RIV-093 follow-up\n\nWritten by: claude (m)",
+        )
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = fix_sha
+        data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].extend([
+            self.review_comment_for("codex", "2026-12-29T05:00:00Z", ticket_id="RIV-092"),
+            self.review_comment_for("codex", "2026-12-29T05:01:00Z", ticket_id="RIV-093"),
+        ])
+        self.save_db(data)
+
+        with patch("builtins.print"):
+            code, stderr = self.run_release(
+                "--ticket", "RIV-093", "--kind", "fix", "--title", "Supersede both",
+            )
+        self.assertEqual(code, 0, stderr)
+
+        records = [
+            json.loads(match[1])
+            for match in release.tickets.BLOCK.finditer(
+                (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+            )
+        ]
+        old_record = next(rec for rec in records if rec["version"] == "0.32.0")
+        new_record = next(rec for rec in records if rec["version"] == "0.32.1")
+        self.assertIs(old_record.get("not_shipped"), True)
+        self.assertEqual(old_record["work_ids"], ["RIV-092", "RIV-093"])
+        self.assertEqual(new_record["work_ids"], ["RIV-092", "RIV-093"])
+        self.assertEqual(new_record["release"].get("supersedes"), "0.32.0")
+
+        rows = release.tickets.read_tickets()
+        commit = self.run_git(self.root, "rev-parse", "--short", "v0.32.1^{commit}")
+        for ticket_id in ("RIV-092", "RIV-093"):
+            row = release.tickets.lookup(rows, ticket_id)
+            self.assertEqual((row["version"], row["status"]), ("0.32.1", "review"))
+            release.tickets.released(row, "0.32.1", commit)
+
+    def test_supersede_refuses_when_two_records_have_old_version(self):
+        for duplicate_work_ids, expected_names in (
+            (["RIV-092"], ["RIV-092", "0.32.0"]),
+            (["RIV-099"], ["RIV-092", "RIV-099", "0.32.0"]),
+        ):
+            with self.subTest(duplicate_work_ids=duplicate_work_ids):
+                self.setUp()
+                self.prepare_supersede_candidate()
+                deliveries = (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+                extra_block = (
+                    '\n```json\n'
+                    + json.dumps({
+                        "version": "0.32.0",
+                        "delivered_on": "2026-12-29",
+                        "verified_on": None,
+                        "work_ids": duplicate_work_ids,
+                    })
+                    + '\n```\n'
+                )
+                self.commit_deliveries(deliveries + extra_block)
+                self.safety.reset_mock()
+
+                self.assert_refused(
+                    1, expected_names,
+                    "--kind", "fix", "--title", "Two old records",
+                )
+                self.safety.assert_not_called()
+
+    def test_supersede_refuses_when_local_ledger_has_broken_json_block(self):
+        broken_blocks = (
+            ("invalid_json", "\n```json\n{broken json\n```\n"),
+            ("unclosed_fence", '\n```json\n{"version": "0.30.0", "work_ids": ["RIV-001"]}\n'),
+            ("non_dict_record", '\n```json\n["not", "a", "record"]\n```\n'),
+        )
+        for name, broken in broken_blocks:
+            with self.subTest(name=name):
+                self.setUp()
+                self.prepare_supersede_candidate()
+                deliveries = (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+                self.commit_deliveries(deliveries + broken)
+                self.safety.reset_mock()
+
+                self.assert_refused(
+                    1, ["RIV-092", "docs/development/deliveries.md"],
+                    "--kind", "fix", "--title", "Broken local ledger",
+                )
+                self.safety.assert_not_called()
+
+    def test_property_every_passing_prepare_is_accepted_by_released_including_recovery(self):
+        from types import SimpleNamespace
+
+        cases = (
+            "first_feature",
+            "returned_ticket",
+            "single_supersede",
+            "double_supersede",
+            "supersede_plus_new",
+            "supersede_plus_returned",
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                self.setUp()
+                if case == "first_feature":
+                    ticket_ids = ["RIV-092"]
+                    kind = "feature"
+                    extra = ()
+                elif case == "returned_ticket":
+                    data = self.load_db()
+                    data["issues"][0]["body"] = data["issues"][0]["body"].replace("version: -", "version: 0.31.0")
+                    data["issues"][0]["labels"].append({"name": "status:in-progress"})
+                    self.save_db(data)
+                    ticket_ids = ["RIV-092"]
+                    kind = "fix"
+                    extra = ("--kind", "fix", "--title", "Returned fix")
+                elif case == "single_supersede":
+                    self.prepare_supersede_candidate()
+                    ticket_ids = ["RIV-092"]
+                    kind = "fix"
+                    extra = ("--kind", "fix", "--title", "Single supersede")
+                elif case == "double_supersede":
+                    self.setup_two_ticket_pr()
+                    with patch("builtins.print"):
+                        code, stderr = self.run_release("--ticket", "RIV-093")
+                    self.assertEqual(code, 0, stderr)
+                    fix_sha = self.commit_file(
+                        "scripts/feature.py", "value = 5\n",
+                        "RIV-092 RIV-093 fix\n\nWritten by: claude (m)",
+                    )
+                    data = self.load_db()
+                    data["prs"][0]["headRefOid"] = fix_sha
+                    data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+                    data["pr_comments"].extend([
+                        self.review_comment_for("codex", "2026-12-29T05:00:00Z", ticket_id="RIV-092"),
+                        self.review_comment_for("codex", "2026-12-29T05:01:00Z", ticket_id="RIV-093"),
+                    ])
+                    self.save_db(data)
+                    ticket_ids = ["RIV-092", "RIV-093"]
+                    kind = "fix"
+                    extra = ("--ticket", "RIV-093", "--kind", "fix", "--title", "Double supersede")
+                elif case == "supersede_plus_new":
+                    self.prepare_supersede_candidate()
+                    self.setup_two_ticket_pr()
+                    ticket_ids = ["RIV-092", "RIV-093"]
+                    kind = "feature"
+                    extra = ("--ticket", "RIV-093", "--kind", "feature", "--title", "Supersede plus new")
+                elif case == "supersede_plus_returned":
+                    self.setup_two_ticket_pr()
+                    with patch("builtins.print"):
+                        code, stderr = self.run_release("--ticket", "RIV-093")
+                    self.assertEqual(code, 0, stderr)
+                    fix_sha = self.commit_file(
+                        "scripts/feature.py", "value = 6\n",
+                        "RIV-092 RIV-093 returned\n\nWritten by: claude (m)",
+                    )
+                    data = self.load_db()
+                    data["issues"][1]["labels"] = [
+                        label for label in data["issues"][1]["labels"] if label["name"] != "status:review"
+                    ] + [{"name": "status:in-progress"}]
+                    data["prs"][0]["headRefOid"] = fix_sha
+                    data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+                    data["pr_comments"].extend([
+                        self.review_comment_for("codex", "2026-12-29T05:00:00Z", ticket_id="RIV-092"),
+                        self.review_comment_for("codex", "2026-12-29T05:01:00Z", ticket_id="RIV-093"),
+                    ])
+                    self.save_db(data)
+                    ticket_ids = ["RIV-092", "RIV-093"]
+                    kind = "fix"
+                    extra = ("--ticket", "RIV-093", "--kind", "fix", "--title", "Supersede plus returned")
+
+                title = f"Property {case}"
+                args = SimpleNamespace(ticket=ticket_ids, kind=kind, title=title, deployed=None)
+                version, _, _, _, new, _, _ = release.prepare(args)
+
+                # Fail between the tag and the GitHub issue update (partial for 2 tickets, full for 1).
+                fail_env = {"FAKE_GH_FAIL_ISSUE": "139"} if len(ticket_ids) > 1 else {"FAKE_GH_FAIL": "issue_write"}
+                with patch("builtins.print"):
+                    code, stderr = self.run_release(*extra, "--title", title, env=fail_env)
+                self.assertEqual(code, 3, stderr)
+                self.assertIn(f"v{version}", self.run_git(self.root, "tag", "--list").splitlines())
+                self.assertEqual(
+                    (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8"),
+                    new["docs/development/deliveries.md"],
+                )
+
+                short_commit = self.run_git(self.root, "rev-parse", "--short", f"v{version}^{{commit}}")
+                # First recovery run completes every ticket using the written ledger.
+                rows = release.tickets.read_tickets()
+                for ticket_id in ticket_ids:
+                    release.tickets.released(release.tickets.lookup(rows, ticket_id), version, short_commit)
+
+                after_first = release.tickets.read_tickets()
+                for ticket_id in ticket_ids:
+                    row = release.tickets.lookup(after_first, ticket_id)
+                    self.assertEqual((row["version"], row["status"]), (version, "review"))
+                comments_after_first = list(self.load_db()["comments"])
+
+                # Second recovery run is also accepted cleanly without duplicate comments.
+                for ticket_id in ticket_ids:
+                    release.tickets.released(release.tickets.lookup(after_first, ticket_id), version, short_commit)
+                self.assertEqual(self.load_db()["comments"], comments_after_first)

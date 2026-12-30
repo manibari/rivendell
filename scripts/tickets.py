@@ -187,43 +187,55 @@ def older(version, than):
     return [int(part) for part in version.split(".")] < [int(part) for part in than.split(".")]
 
 
-def released(row, version, commit):
-    """Record a release on the issue. Checks come before the first write."""
+def check_released(row, version, ledger_text=""):
+    """Check whether a ticket can be marked released against ledger_text.
+
+    Writes nothing. Returns False when the ticket is already in review at version.
+    """
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
     superseded = False
-    if row["version"] != "-" and row["version"] != version and not releasable(row):
-        ledger = ROOT / "docs/development/deliveries.md"
-        if ledger.exists():
-            records = []
-            for match in BLOCK.finditer(ledger.read_text(encoding="utf-8")):
-                try:
-                    record = json.loads(match[1])
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(record, dict):
-                    records.append(record)
-            old_marked = any(
-                record.get("version") == row["version"]
-                and row["id"] in record.get("work_ids", [])
-                and record.get("not_shipped") is True
-                for record in records
-            )
-            new_supersedes = any(
-                record.get("version") == version
-                and row["id"] in record.get("work_ids", [])
-                and not record.get("not_shipped")
-                and isinstance(record.get("release"), dict)
-                and record["release"].get("supersedes") == row["version"]
-                for record in records
-            )
-            superseded = old_marked and new_supersedes
+    if row["version"] != "-" and row["version"] != version and not releasable(row) and ledger_text:
+        records = []
+        for match in BLOCK.finditer(ledger_text):
+            try:
+                record = json.loads(match[1])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+        old_marked = any(
+            record.get("version") == row["version"]
+            and isinstance(record.get("work_ids"), list)
+            and row["id"] in record["work_ids"]
+            and record.get("not_shipped") is True
+            for record in records
+        )
+        new_supersedes = any(
+            record.get("version") == version
+            and isinstance(record.get("work_ids"), list)
+            and row["id"] in record["work_ids"]
+            and not record.get("not_shipped")
+            and isinstance(record.get("release"), dict)
+            and record["release"].get("supersedes") == row["version"]
+            for record in records
+        )
+        superseded = old_marked and new_supersedes
     if row["version"] != version and not releasable(row) and not superseded:
         raise ValueError(f"{row['id']} already has version {row['version']}")
     if row["version"] == version and row["status"] == "review":
-        return  # a second run after a partial failure: nothing to add
+        return False  # a second run after a partial failure: nothing to add
     if row["version"] != "-" and not older(row["version"], version):
         raise ValueError(f"{row['id']} already has version {row['version']}: a returned ticket needs a newer one")
+    return True
+
+
+def released(row, version, commit):
+    """Record a release on the issue. Checks come before the first write."""
+    ledger = ROOT / "docs/development/deliveries.md"
+    ledger_text = ledger.read_text(encoding="utf-8") if ledger.exists() else ""
+    if not check_released(row, version, ledger_text):
+        return
     path = f"/{row['number']}"
     # The comment comes first. The version and the label go in one write, so a ticket
     # that is in-progress with this version is always one that acceptance returned.
