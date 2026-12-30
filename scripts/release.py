@@ -382,7 +382,85 @@ def mark_changelog_not_shipped(changelog, old_version, new_version):
     return changelog[:match.end()] + new_body + tail
 
 
-def mark_delivery_not_shipped(deliveries, old_version, superseded_tickets, release_tickets=None):
+def _release_commit_hint(version):
+    try:
+        return git("rev-parse", "--short", f"refs/tags/v{version}^{{commit}}")
+    except ValueError:
+        return "<commit>"
+
+
+def check_unrecorded_release(ticket, origin_records, branch_records):
+    matches = []
+    for source_zh, source_en, records in (
+        ("origin/main", "origin/main", origin_records),
+        ("目前分支", "current branch", branch_records),
+    ):
+        for record in records:
+            if ticket in record["work_ids"] and record.get("not_shipped") is not True:
+                matches.append((len(matches), record, source_zh, source_en))
+    if not matches:
+        return
+    _, latest, source_zh, source_en = max(
+        matches,
+        key=lambda item: (
+            (1, tuple(int(part) for part in item[1]["version"].split(".")), item[0])
+            if SEMVER.fullmatch(item[1]["version"])
+            else (0, (), item[0])
+        ),
+    )
+    recorded_version = latest["version"]
+    commit_hint = _release_commit_hint(recorded_version)
+    command = f"python3 scripts/tickets.py mark-released {ticket} {recorded_version} {commit_hint}"
+    raise ValueError(
+        f"{ticket} 在 {source_zh} 的交付紀錄已有未標記未上線的版本 {recorded_version}，"
+        f"代表該次發布更新票單失敗，拒絕再次發布；請先執行：{command} / "
+        f"{ticket} is already named in {source_en} delivery records for version {recorded_version} "
+        f"(not marked not_shipped); the issue update of that release failed; run: {command}"
+    )
+
+
+def read_tagged_delivery_work_ids(old_version, superseded_tickets):
+    scope = ", ".join(superseded_tickets)
+    old_tag = f"v{old_version}"
+    try:
+        old_commit = git("rev-parse", "--verify", f"refs/tags/{old_tag}^{{commit}}")
+    except ValueError:
+        raise ValueError(f"{scope} 找不到舊版本標籤 {old_tag} / Tag {old_tag} not found") from None
+    tagged_text = release_guard.read_git_blob(
+        ROOT,
+        old_commit,
+        "docs/development/deliveries.md",
+        scope,
+        source_zh=f"標籤 {old_tag}",
+        source_en=f"tag {old_tag}",
+    )
+    parsed = parse_delivery_blocks(
+        tagged_text,
+        f"標籤 {old_tag} 的 docs/development/deliveries.md",
+        f"tag {old_tag} docs/development/deliveries.md",
+        scope,
+    )
+    matches = [record for _, record in parsed if record["version"] == old_version]
+    if not matches:
+        raise ValueError(
+            f"標籤 {old_tag} 的交付紀錄找不到舊版本 {old_version}（票號：{scope}） / "
+            f"tag {old_tag} deliveries.md missing old version {old_version} for {scope}"
+        )
+    if len(matches) > 1:
+        involved = ", ".join(dict.fromkeys([
+            *superseded_tickets,
+            *(ticket_id for record in matches for ticket_id in record["work_ids"]),
+        ]))
+        raise ValueError(
+            f"標籤 {old_tag} 的交付紀錄有 {len(matches)} 筆舊版本 {old_version}（票號：{involved}），拒絕重標 / "
+            f"tag {old_tag} deliveries.md has {len(matches)} records for old version {old_version} ({involved})"
+        )
+    return matches[0]["work_ids"]
+
+
+def mark_delivery_not_shipped(
+    deliveries, old_version, superseded_tickets, release_tickets=None, tagged_work_ids=None,
+):
     if release_tickets is None:
         release_tickets = superseded_tickets
     scope = ", ".join(superseded_tickets)
@@ -408,7 +486,20 @@ def mark_delivery_not_shipped(deliveries, old_version, superseded_tickets, relea
             f"deliveries.md has {len(matches)} records for old version {old_version} ({involved})"
         )
     target_match, target_record = matches[0]
-    work_ids = target_record["work_ids"]
+    branch_work_ids = target_record["work_ids"]
+    if tagged_work_ids is not None:
+        if set(branch_work_ids) != set(tagged_work_ids):
+            branch_text = ", ".join(dict.fromkeys(branch_work_ids)) or "無"
+            tagged_text = ", ".join(dict.fromkeys(tagged_work_ids)) or "無"
+            raise ValueError(
+                f"分支交付紀錄的舊版本 {old_version} 票號（{branch_text}）"
+                f"與標籤 v{old_version} 紀錄（{tagged_text}）不符，拒絕取代 / "
+                f"Branch deliveries.md record for {old_version} ({branch_text}) does not match "
+                f"tag v{old_version} record ({tagged_text}); supersede refused"
+            )
+        work_ids = tagged_work_ids
+    else:
+        work_ids = branch_work_ids
     missing = [ticket_id for ticket_id in superseded_tickets if ticket_id not in work_ids]
     if missing:
         missing_text = ", ".join(missing)
@@ -462,6 +553,16 @@ def plan_release(args):
     review = require_branch_reviews(args.ticket)
     origin_main = release_guard.resolve_origin_main(ROOT, scope, fetch=True, git_fn=git)
     origin_state = release_guard.read_origin_main_state(ROOT, origin_main, scope)
+    _, _, origin_records = origin_state
+    branch_records = [
+        record
+        for _, record in parse_delivery_blocks(
+            old["docs/development/deliveries.md"],
+            "docs/development/deliveries.md",
+            "docs/development/deliveries.md",
+            scope,
+        )
+    ]
     bullets = []
     superseded_versions = set()
     superseded_tickets = []
@@ -471,6 +572,8 @@ def plan_release(args):
             raise ValueError(f"{ticket} is closed")
         if row["version"] != "-" and not tickets.older(row["version"], version):
             raise ValueError(f"{ticket} has version {row['version']}, which is not older than {version}")
+        if row["version"] == "-":
+            check_unrecorded_release(ticket, origin_records, branch_records)
         if not tickets.releasable(row):
             verify_supersede(
                 ticket,
@@ -532,8 +635,13 @@ def plan_release(args):
     block = "```json\n" + json.dumps(delivery, ensure_ascii=False, indent=2) + "\n```"
     deliveries_base = old["docs/development/deliveries.md"]
     if superseded_version:
+        tagged_work_ids = read_tagged_delivery_work_ids(superseded_version, superseded_tickets)
         deliveries_base = mark_delivery_not_shipped(
-            deliveries_base, superseded_version, superseded_tickets, args.ticket,
+            deliveries_base,
+            superseded_version,
+            superseded_tickets,
+            args.ticket,
+            tagged_work_ids=tagged_work_ids,
         )
     deliveries = deliveries_base.rstrip() + "\n\n" + block + "\n"
     for row in selected:

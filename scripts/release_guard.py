@@ -104,7 +104,7 @@ def resolve_origin_main(root, ticket, *, fetch=False, git_fn=None):
     runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
     if fetch:
         try:
-            runner("fetch", "origin", "+refs/heads/main:refs/remotes/origin/main")
+            runner("fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
         except ValueError as exc:
             raise ValueError(
                 f"{ticket} 無法同步 origin/main：{exc} / "

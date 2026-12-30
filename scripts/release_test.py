@@ -2889,3 +2889,191 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
                     self.assertEqual(self.load_db()["writes"], before_writes)
                     self.assertEqual(self.load_db()["comments"], before_comments)
                     self.assert_no_temp_files()
+
+    def test_version_dash_with_existing_delivery_refuses_and_returned_ticket_still_allowed(self):
+        with self.subTest(case="branch_record"):
+            data = self.load_db()
+            data["issues"][0]["labels"].append({"name": "status:in-progress"})
+            self.save_db(data)
+            with patch("builtins.print"):
+                code, stderr = self.run_release(env={"FAKE_GH_FAIL": "issue_write"})
+            self.assertEqual(code, 3, stderr)
+            self.assertIn("version: -", self.load_db()["issues"][0]["body"])
+            short_commit = self.run_git(self.root, "rev-parse", "--short", "v0.32.0^{commit}")
+
+            follow_sha = self.commit_file(
+                "scripts/feature.py",
+                "value = 3\n",
+                "RIV-092 follow-up\n\nWritten by: claude (m)",
+            )
+            data = self.load_db()
+            data["prs"][0]["headRefOid"] = follow_sha
+            data["pr_commits"].append(self.pr_commit_entry(follow_sha, "2026-12-29T03:00:00Z"))
+            data["pr_comments"].append(self.review_comment("codex", "2026-12-29T04:00:00Z"))
+            self.save_db(data)
+            self.safety.reset_mock()
+
+            before = self.snapshot()
+            code, stderr = self.run_release("--kind", "fix", "--title", "Retry after failed update")
+            self.assertEqual(code, 1, stderr)
+            self.safety.assert_not_called()
+            self.assertIn("RIV-092", stderr)
+            self.assertIn("0.32.0", stderr)
+            self.assertIn(f"mark-released RIV-092 0.32.0 {short_commit}", stderr)
+            self.assertEqual(self.snapshot(), before)
+
+        with self.subTest(case="origin_main_record"):
+            self.setUp()
+            data = self.load_db()
+            data["issues"][0]["labels"].append({"name": "status:in-progress"})
+            self.save_db(data)
+            self.push_origin_main_without_fetch({
+                "VERSION": "0.31.1\n",
+                "CHANGELOG.md": (
+                    "# Changelog\n\n## Unreleased\n\n"
+                    "## 0.31.1 — Prior — 2026-12-28\n\n- RIV-092 ORDER: Release order\n\n"
+                    "## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n"
+                ),
+                "docs/development/deliveries.md": (
+                    "# Deliveries\n\n"
+                    "```json\n"
+                    "{\"version\": \"0.31.0\", \"delivered_on\": \"2026-12-28\", "
+                    "\"verified_on\": null, \"work_ids\": [\"RIV-067\"]}\n"
+                    "```\n\n"
+                    "```json\n"
+                    "{\"version\": \"0.31.1\", \"delivered_on\": \"2026-12-28\", "
+                    "\"verified_on\": null, \"work_ids\": [\"RIV-092\"]}\n"
+                    "```\n"
+                ),
+            })
+            self.safety.reset_mock()
+
+            before = self.local_state_snapshot()
+            code, stderr = self.run_release()
+            self.assertEqual(code, 1, stderr)
+            self.safety.assert_not_called()
+            self.assertIn("RIV-092", stderr)
+            self.assertIn("0.31.1", stderr)
+            self.assertIn("mark-released RIV-092 0.31.1 <commit>", stderr)
+            self.assertEqual(self.local_state_snapshot(), before)
+
+        with self.subTest(case="returned_ticket_allowed"):
+            self.setUp()
+            prior_deliveries = (
+                "# Deliveries\n\n"
+                "```json\n"
+                "{\"version\": \"0.31.0\", \"delivered_on\": \"2026-12-28\", "
+                "\"verified_on\": null, \"work_ids\": [\"RIV-067\"]}\n"
+                "```\n\n"
+                "```json\n"
+                "{\"version\": \"0.31.1\", \"delivered_on\": \"2026-12-28\", "
+                "\"verified_on\": null, \"work_ids\": [\"RIV-092\"]}\n"
+                "```\n"
+            )
+            self.push_origin_main_without_fetch({
+                "VERSION": "0.31.1\n",
+                "CHANGELOG.md": (
+                    "# Changelog\n\n## Unreleased\n\n"
+                    "## 0.31.1 — Prior — 2026-12-28\n\n- RIV-092 ORDER: Release order\n\n"
+                    "## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n"
+                ),
+                "docs/development/deliveries.md": prior_deliveries,
+            })
+            self.commit_deliveries(prior_deliveries)
+            data = self.load_db()
+            data["issues"][0]["body"] = data["issues"][0]["body"].replace("version: -", "version: 0.31.1")
+            data["issues"][0]["labels"].append({"name": "status:in-progress"})
+            self.save_db(data)
+
+            with patch("builtins.print"):
+                code, stderr = self.run_release()
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+            self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+            updated_issue = self.load_db()["issues"][0]
+            self.assertIn("version: 0.32.0", updated_issue["body"])
+            self.assertIn({"name": "status:review"}, updated_issue["labels"])
+
+    def test_supersede_reads_tagged_old_record_and_refuses_edited_branch_tickets(self):
+        self.setup_two_ticket_pr()
+        with patch("builtins.print"):
+            code, stderr = self.run_release("--ticket", "RIV-093")
+        self.assertEqual(code, 0, stderr)
+
+        self.commit_file(
+            "scripts/feature.py",
+            "value = 5\n",
+            "RIV-092 RIV-093 follow-up\n\nWritten by: claude (m)",
+        )
+        deliveries = (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+        edited = deliveries.replace('"RIV-092",\n    "RIV-093"', '"RIV-092"')
+        self.assertNotEqual(edited, deliveries)
+        self.commit_deliveries(edited, ticket_ids=("RIV-092", "RIV-093"))
+        self.safety.reset_mock()
+
+        # Narrow PR to RIV-092 alone after editing branch deliveries.md to drop RIV-093.
+        data = self.load_db()
+        original_pr_body = data["prs"][0]["body"]
+        data["prs"][0]["body"] = "Ticket: RIV-092, refs #137.\n\n## Who wrote it\nclaude (m)\n"
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T08:00:00Z"))
+        self.save_db(data)
+        before = self.snapshot()
+        code, stderr = self.run_release("--kind", "fix", "--title", "Drop RIV-093")
+        self.assertEqual(code, 1, stderr)
+        self.safety.assert_not_called()
+        for part in ("0.32.0", "v0.32.0", "RIV-092", "RIV-093"):
+            self.assertIn(part, stderr)
+        self.assertEqual(self.snapshot(), before)
+
+        # Even with both tickets selected, edited branch record disagrees with tag v0.32.0.
+        data = self.load_db()
+        data["prs"][0]["body"] = original_pr_body
+        self.save_db(data)
+        before = self.snapshot()
+        code, stderr = self.run_release("--ticket", "RIV-093", "--kind", "fix", "--title", "Still mismatched")
+        self.assertEqual(code, 1, stderr)
+        self.safety.assert_not_called()
+        for part in ("0.32.0", "v0.32.0", "RIV-092", "RIV-093"):
+            self.assertIn(part, stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_fetch_origin_main_uses_no_tags_on_refusal(self):
+        clone = self.temp / "origin-with-tag"
+        self.run_git(self.temp, "clone", "-q", "-b", "main", str(self.origin), str(clone))
+        self.run_git(clone, "config", "user.name", "Test")
+        self.run_git(clone, "config", "user.email", "test@example.org")
+        self.run_git(clone, "config", "commit.gpgSign", "false")
+        (clone / "VERSION").write_text("0.32.0\n", encoding="utf-8")
+        (clone / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## Unreleased\n\n"
+            "## 0.32.0 — Other — 2026-12-29\n\n- RIV-099 OTHER: Other\n\n"
+            "## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n",
+            encoding="utf-8",
+        )
+        (clone / "docs/development/deliveries.md").write_text(
+            "# Deliveries\n\n"
+            "```json\n"
+            "{\"version\": \"0.31.0\", \"delivered_on\": \"2026-12-28\", "
+            "\"verified_on\": null, \"work_ids\": [\"RIV-067\"]}\n"
+            "```\n\n"
+            "```json\n"
+            "{\"version\": \"0.32.0\", \"delivered_on\": \"2026-12-29\", "
+            "\"verified_on\": null, \"work_ids\": [\"RIV-099\"]}\n"
+            "```\n",
+            encoding="utf-8",
+        )
+        self.run_git(clone, "add", "-A")
+        self.run_git(clone, "commit", "-qm", "release: 0.32.0 — Other")
+        self.run_git(clone, "tag", "-a", "v0.32.0", "-m", "0.32.0 — Other")
+        self.run_git(clone, "push", "-q", "origin", "main", "refs/tags/v0.32.0")
+        self.safety.reset_mock()
+
+        before = self.local_state_snapshot()
+        self.assertNotIn("v0.32.0", before[1])
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.safety.assert_not_called()
+        self.assertIn("0.32.0", stderr)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(self.local_state_snapshot(), before)
+        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
