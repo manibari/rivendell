@@ -1,5 +1,6 @@
 """Read issue metadata and report gaps by repository."""
 
+import argparse
 from collections import Counter, defaultdict
 import json
 import os
@@ -7,12 +8,18 @@ from pathlib import Path
 import re
 import sys
 
+if __package__:
+    from . import ticket_form
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ticket_form
+
 PROFILES = Path(__file__).resolve().parents[1] / "data/issue-check.json"
 
 
 def label_gaps(issue, profile):
     labels = defaultdict(set)
-    for item in issue.get("labels") or []:
+    for item in issue["labels"]:
         key, sep, value = item["name"].partition(profile["sep"])
         if sep and value.strip():
             labels[key].add(value)
@@ -32,8 +39,18 @@ def label_gaps(issue, profile):
         if labels[key]:
             yield "label-extra:" + key
 
-    fields = {item["issue_field_name"]: (item.get("single_select_option") or {}).get("name")
-              for item in issue.get("issue_field_values") or []}
+    fields = (
+        {
+            item["issue_field_name"]: (
+                item["single_select_option"]["name"]
+                if item.get("single_select_option") is not None
+                else None
+            )
+            for item in issue["issue_field_values"]
+        }
+        if profile["field_map"]
+        else {}
+    )
     for rule in profile["field_map"]:
         field = rule["field"]
         values = labels[rule["label_key"]]
@@ -45,47 +62,83 @@ def label_gaps(issue, profile):
                 yield "field-differs:" + field
 
 
-def gaps(issue, profile, body_pattern):
+def title_matches(title, pattern):
+    if pattern == "ticket_form.RIVENDELL_TITLE_RE":
+        return ticket_form.RIVENDELL_TITLE_RE.fullmatch(title) is not None
+    return re.match(pattern, title) is not None
+
+
+def _first_bracket_group(title):
+    start = title.find("[")
+    while start != -1:
+        end = title.find("]", start + 1)
+        if end == -1:
+            return None
+        if end > start + 1:
+            return title[start + 1 : end]
+        start = title.find("[", end + 1)
+    return None
+
+
+def gaps(issue, profile):
     title = issue["title"]
-    if not re.match(profile["title_pattern"], title):
+    if not title_matches(title, profile["title_pattern"]):
         yield "title"
     order = profile["area_order"]
-    match = re.search(r"\[([^\]]+)\]", title)
-    if order and match:
-        areas = match[1].split("+")
+    area_text = _first_bracket_group(title)
+    if order and area_text is not None:
+        areas = area_text.split("+")
         if areas != [area for area in order if area in areas]:
             yield "area-order"
-    if profile["types"] is not None and (issue.get("type") or {}).get("name") not in profile["types"]:
-        yield "type"
+    if profile["types"] is not None:
+        raw_type = issue["type"]
+        if (raw_type["name"] if raw_type is not None else None) not in profile["types"]:
+            yield "type"
     yield from label_gaps(issue, profile)
 
-    body = (issue.get("body") or "").replace("\r\n", "\n").rstrip("\n")
-    if profile.get("body_pattern") == "tickets.BODY" and not body_pattern.fullmatch(body):
-        yield "body:format"
-    headings = re.findall(r"^#{2,3}[ \t]+(.*)", body, re.M)
-    for section in profile["body_sections"]:
-        if not any(text.startswith(section) for text in headings):
-            yield "body:" + section
+    body = issue["body"] or ""
+    if profile.get("body_pattern") == "ticket_form.parse_rivendell_body":
+        issue_labels = [item["name"] for item in issue["labels"]]
+        try:
+            ticket_form.parse_rivendell_body(issue["body"], labels=issue_labels)
+        except ValueError:
+            yield "body:format"
+    for section in ticket_form.missing_section_headings(body, profile["body_sections"]):
+        yield "body:" + section
 
 
 def inspect_repo(repo, profile, tickets):
     path = f"repos/{repo}/issues?state=all&per_page=100"
     items = tickets.gh_json(["api", path, "--paginate"])
     if not isinstance(items, list):
-        raise tickets.TicketsUnreadable("invalid issue list")
+        raise tickets.TicketsUnreadable("未判讀：GitHub 未回傳票單清單")
+    required_fields = tuple(
+        field
+        for field, needed in (
+            ("type", profile["types"] is not None),
+            ("issue_field_values", bool(profile.get("field_map"))),
+        )
+        if needed
+    )
     count = 0
     kinds = Counter()
     rows = []
     titles = {}
     for issue in items:
-        if "pull_request" in issue:
+        try:
+            checked = ticket_form.check_github_issue(
+                issue, required_fields=required_fields, skip_pull_requests=True
+            )
+        except ticket_form.IssueShapeError as exc:
+            raise tickets.TicketsUnreadable(f"未判讀：{exc}") from exc
+        if checked is None:
             continue
         count += 1
-        codes = list(gaps(issue, profile, tickets.BODY))
+        codes = list(gaps(checked, profile))
         if codes:
             kinds.update(codes)
-            titles[issue["number"]] = issue["title"][:60]
-            rows.append(dict(number=issue["number"], state=issue["state"], gaps=codes))
+            titles[checked["number"]] = checked["title"][:60]
+            rows.append(dict(number=checked["number"], state=checked["state"], gaps=codes))
     return dict(issues=count, with_gap=len(rows), kinds=dict(kinds.most_common()), rows=rows), titles
 
 
@@ -130,3 +183,30 @@ def run(args, tickets):
     if unreadable:
         return 2
     return int(any(report["with_gap"] for report in reports.values()))
+
+
+def main(argv=None):
+    if __package__:
+        from . import tickets
+    else:
+        import tickets
+
+    parser = argparse.ArgumentParser(description="檢查票單資料 / Check issue metadata")
+    parser.add_argument("--repo")
+    parser.add_argument("--limit", type=int, default=20)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--summary", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    try:
+        return run(args, tickets)
+    except tickets.TicketsUnreadable as exc:
+        print(f"無法讀取票 / Tickets not readable: {exc}", file=sys.stderr)
+        return 2
+    except (ValueError, OSError) as exc:
+        print(f"操作失敗 / Ticket operation failed: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

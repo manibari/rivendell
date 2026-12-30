@@ -64,6 +64,8 @@ Commands:
   check memory-index  Claude MEMORY.md files near the load limit (--fix shortens them)
   check crash         當機後查原因：讀 JetsamEvent 記憶體報告，找出暴增的行程
                       參數: --file PATH, --json, --limit N
+  check issues        檢查各專案票單欄位與章節缺漏（data/issue-check.json）
+                      參數: --repo owner/name, --limit N, --json
 
 Standalone tools (bin/):
   sk-preflight        Verify this machine can run rivendell (run before bootstrap)
@@ -2525,7 +2527,7 @@ if data:
   echo ""
 
   echo -e "${CYAN}[Issue check]${NC}"
-  python3 "$REPO_DIR/scripts/tickets.py" check --summary 2>&1 || true
+  python3 "$REPO_DIR/scripts/issue_check.py" --summary 2>&1 || true
   echo ""
 
   echo -e "${CYAN}[Rule audit]${NC}"
@@ -4785,6 +4787,7 @@ case "${1:-help}" in
       crash)  shift; python3 "$REPO_DIR/platform/monitoring/system/jetsam.py" "$@" ;;
       liveness) shift; cmd_check_liveness "$@" ;;
       worktrees) shift; python3 "$REPO_DIR/scripts/check-worktrees.py" "$@" ;;
+      issues) shift; python3 "$REPO_DIR/scripts/issue_check.py" "$@" ;;
       *)    cmd_check "${1:-}" ;;
     esac
     ;;

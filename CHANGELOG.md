@@ -61,6 +61,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.32.0 — 票的格式統一，開票前由程式檢查 — 2026-12-29
+
+- RIV-076 TICKET-FORM: one form for the tickets of all projects, checked before the issue exists (9aa1021)
+
 ## 0.31.0 — 在網頁裡用真的 Claude Code 跟需求助理談票 — 2026-12-29
 
 - RIV-067 DRAFTER-TERMINAL: the owner talks to the drafter in the real Claude Code in the page (8b2ecb1)

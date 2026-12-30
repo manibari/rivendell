@@ -37,7 +37,7 @@ Only writer of issue state: `scripts/tickets.py`. Only writer of `TODOS.md`: `ti
 
 ## Flow
 
-1. New work: `sk tickets new --slug S --title T --zh Z --module M [--note N]` creates the issue and prints `RIV-NNN` and the URL.
+1. New work: `sk tickets new --slug S --title T --zh Z --module M --body-file <file.md> [--note N]` checks the form, creates the issue, and prints `RIV-NNN` and the URL (`sk tickets form` prints the empty form).
 2. Work starts: `sk tickets set-status RIV-NNN in-progress`.
 3. Merge: `release.py --ticket RIV-NNN ...` sets `status:review`, comments `released in x.y.z (<commit>)`, then runs `export`.
 4. Owner closes the issue on GitHub.

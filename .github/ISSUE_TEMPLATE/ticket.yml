@@ -1,0 +1,57 @@
+name: 開發票單
+description: 依統一票單格式開立功能、錯誤修復或任務票。
+title: "<ID> [<區域>] <一句話說明完成後的改變>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        請依欄位填寫。類型（Feature / Bug / Task）、模組標籤、相依連結（blocked by）與子票（sub-issues）請直接使用 GitHub 欄位，不在內文重複填寫。
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的分類
+      description: 用一句話說明誰從這張票得到什麼。
+      placeholder: 例如：讓開發者在開票前由程式檢查票單格式，避免缺漏進到看板。
+    validations:
+      required: true
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景與目的
+      description: 引用老闆或使用者的原話。若是錯誤修復（Bug），請一併填寫「重現步驟：」、「預期：」、「實際：」。
+      placeholder: |
+        引用原話；若是 Bug，請補上：
+        - 重現步驟：
+        - 預期：
+        - 實際：
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: 規格說明
+      description: 說明要改什麼，並回答三條固定行（資料流與權限須以「碰到」或「沒碰」開頭，並說明不做什麼）。
+      placeholder: |
+        說明要改動的內容。
+        - 資料流：碰到／沒碰（說明）
+        - 權限：碰到／沒碰（說明）
+        - 不做：說明本票明確不做的範圍
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 相依性
+      description: 有相依時才填理由；相依關係本身請用 GitHub 的 blocked by 連結。
+      placeholder: 無相依時可留空。
+    validations:
+      required: false
+  - type: textarea
+    id: ac
+    attributes:
+      label: 驗收標準 (AC)
+      description: 填寫 1 到 7 項核取方塊（- [ ] ...），每項須為人看得到或指令跑得出的結果。超過 7 項建議拆票。
+      placeholder: |
+        - [ ] 具體可驗證的結果
+    validations:
+      required: true

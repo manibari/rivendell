@@ -283,12 +283,23 @@ ticket and closed. The differences from the rules:
     issues (their timelines show it) and wait for its answer.)
   - A default is not a decision. When a tool fills priority Medium for a ticket that
     nobody ranked, say so in the report; the list then looks sorted and is not.
-  - A mechanical check is the gate, not this text: `sk tickets check [--repo owner/name]`
-    counts the gaps by kind, shows the first 20 issues (`--limit N`; `--json` has all of
-    them), and exits 1 when there is a gap. `sk maintain` runs it each night for the
-    repos in `data/issue-check.json`. Run it yourself after each bulk change of issues,
-    with `--repo` for the repo that you changed, and put its first line (issues, issues
-    with a gap) in the report. (RIV-052.)
+  - Open new rivendell tickets with a checked Markdown body file:
+    `sk tickets form` prints the empty form, and
+    `sk tickets new --slug S --title T --zh Z --module M --body-file <file.md>` checks
+    all sections, fixed lines, and check boxes before any GitHub call (`--note` alone is
+    refused with exit code 2). (RIV-076.)
+  - Two mechanical checks share one form module (`scripts/ticket_form.py`):
+    - `sk tickets check [--repo owner/name] [--summary|--json]` reads all open issues
+      (all pages, read-only), checks each one against the unified form, prints read /
+      correct / invalid counts, a finding summary table, and per-ticket findings
+      (`--summary` prints only the first line and table), and exits 2 with `未判讀` when GitHub
+      cannot be read completely. (RIV-076.)
+    - `sk check issues [--repo owner/name]` counts metadata gaps by kind across
+      `data/issue-check.json`, shows the first 20 issues (`--limit N`; `--json` has all
+      of them), and exits 1 when there is a gap. `sk maintain` runs it each night for
+      the repos in `data/issue-check.json`. Run it yourself after each bulk change of
+      issues, with `--repo` for the repo that you changed, and put its first line
+      (issues, issues with a gap) in the report. (RIV-052.)
   - Before a bulk move of tickets to GitHub: agree the form first, put the issue forms
     on the default branch, convert through one function, and run the check on the result
     before the owner looks. (2026-12-23, ChimesERP: about 950 tickets moved in one hour

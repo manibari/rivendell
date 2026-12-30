@@ -391,6 +391,49 @@ class TicketGateTests(unittest.TestCase):
         proc_next = self.run_gate("next", "--json")
         self.assertEqual((proc_next.returncode, [item["ticket"] for item in json.loads(proc_next.stdout)["results"]]), (0, ["RIV-066"]))
 
+    def test_web_form_ticket_passes_form_check_and_broken_header_returns(self) -> None:
+        web_body = (
+            "### 目的分類\n\n讓開發者透過 GitHub 網頁表單開票。\n\n"
+            "### 背景與目的\n\n統一票單格式後網頁開票沒有舊標頭。\n\n"
+            "### 規格說明\n\n門下省與前檢共用同一函式。\n- 資料流：沒碰\n- 權限：沒碰\n- 不做：不改舊票\n\n"
+            "### 相依性\n\n_No response_\n\n"
+            "### 驗收標準 (AC)\n\n- [ ] 門下省放行完整網頁表單票\n"
+        )
+        self.set_gh([make_issue(70, "RIV-070", title_suffix="[BE] 網頁表單票", body=web_body, labels=[])])
+        self.set_claude([claude_ok(valid_items())])
+        proc_ok = self.run_gate("review", "RIV-070", "--json")
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr)
+        self.assertEqual(json.loads(proc_ok.stdout)["verdict"], "passed")
+        self.assertEqual(len(self.claude_calls()), 1)
+
+        broken_cases = [
+            ("missing_zh", "module: tickets\nversion: 1.2.3\n\n### 目的分類\n說明\n"),
+            ("missing_module", "zh: 測試\nversion: 1.2.3\n\n### 目的分類\n說明\n"),
+            ("missing_version", "zh: 測試\nmodule: tickets\n\n### 目的分類\n說明\n"),
+            ("wrong_order", "module: tickets\nzh: 測試\nversion: 1.2.3\n\n### 目的分類\n說明\n"),
+            ("no_blank_line", "zh: 測試\nmodule: tickets\nversion: 1.2.3\n### 目的分類\n說明\n"),
+        ]
+        for idx, (name, bad_body) in enumerate(broken_cases, 71):
+            with self.subTest(case=name):
+                ticket_id = f"RIV-0{idx}"
+                self.set_gh([make_issue(idx, ticket_id, body=bad_body)])
+                self.set_claude([])
+                proc_bad = self.run_gate("review", ticket_id, "--json")
+                self.assertEqual(proc_bad.returncode, 0, proc_bad.stderr)
+                self.assertEqual(json.loads(proc_bad.stdout)["verdict"], "returned")
+                self.assertEqual(self.claude_calls(), [])
+                writes = self.gh_state()["writes"]
+                comment = next(write["body"]["body"] for write in writes if write["endpoint"].endswith(f"/{idx}/comments"))
+                self.assertIn("zh、module、version", comment)
+                self.assertIn("Gate: form check", comment)
+
+        self.set_gh([make_issue(79, "RIV-079", title_suffix="[BE] 缺章節票", body="### 目的分類\n只有一段\n", labels=[])])
+        self.set_claude([])
+        proc_partial = self.run_gate("review", "RIV-079", "--json")
+        self.assertEqual(proc_partial.returncode, 0, proc_partial.stderr)
+        self.assertEqual(json.loads(proc_partial.stdout)["verdict"], "returned")
+        self.assertEqual(self.claude_calls(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from datetime import date, datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -11,11 +12,17 @@ import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from . import ticket_form
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ticket_form
+
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/development/deliveries.md"
-TITLE = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+): (.+)$")
-BODY = re.compile(r"zh: *([^\n]*)\nmodule: *([^\n]+)\nversion: *([^\n]+)(?:\n\n(.*))?", re.S)
+TITLE = ticket_form.RIVENDELL_TITLE_RE
+TITLE_NUMBER = ticket_form.RIVENDELL_NUMBER_RE
 BLOCK = re.compile(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
 MARK = {"open": " ", "in-progress": "~", "review": "r", "done": "x", "dropped": "-"}
 ACTIVE = ("open", "in-progress", "review")
@@ -55,7 +62,7 @@ def write_issue(path="", **fields):
 def title_fields(title):
     match = TITLE.fullmatch(title)
     if not match:
-        raise ValueError("Expected RIV-NNN SLUG: title")
+        raise ValueError(ticket_form.RIVENDELL_TITLE_ERROR)
     return dict(zip(("id", "slug", "title"), match.groups()))
 
 
@@ -68,53 +75,63 @@ class InvalidForm(ValueError):
 
 
 class TicketRows(list):
-    def __init__(self):
+    def __init__(self, total=0):
         super().__init__()
+        self.total = total
+        self.non_tickets = []
         self.skipped = {}
         self.ids = Counter()
+        self.max_number = 0
 
 
-def parse_body(text):
-    body = BODY.fullmatch((text or "").replace("\r\n", "\n").rstrip("\n"))
-    if not body:
-        raise ValueError("格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行")
-    return body.groups()
+def next_ticket_number(rows):
+    highest = max((int(key[4:]) for key in getattr(rows, "ids", ())), default=0)
+    return max(highest, getattr(rows, "max_number", 0)) + 1
+
+
+def parse_body(text, *, labels=(), default_zh=""):
+    return ticket_form.parse_rivendell_body(text, labels=labels, default_zh=default_zh)
 
 
 def read_tickets(*, reported=(), created=None):
-    required = set(FIELDS.split(","))
     issues = gh_json(["issue", "list", "--state", "all", "--limit", "1000", "--json", FIELDS])
     if not isinstance(issues, list) or len(issues) >= 1000:
-        raise TicketsUnreadable("票單格式錯誤或可能遭截斷")
-    rows = TicketRows()
+        raise TicketsUnreadable("未判讀：票單格式錯誤或可能遭截斷")
+    rows = TicketRows(len(issues))
     for issue in issues:
-        if not isinstance(issue, dict) or not isinstance(issue.get("title"), str):
-            raise TicketsUnreadable("票單項目格式錯誤")
-        if not TITLE.fullmatch(issue["title"]):
-            continue
-        if (not required <= issue.keys()
-                or not isinstance(issue["labels"], list)
-                or any(not isinstance(item, dict) or not isinstance(item.get("name"), str)
-                       for item in issue["labels"])
-                or issue["body"] is not None and not isinstance(issue["body"], str)):
-            raise TicketsUnreadable("票單欄位格式錯誤")
-        fields = title_fields(issue["title"])
-        key = fields["id"]
-        rows.ids[key] += 1
         try:
-            zh, module, version, note = parse_body(issue["body"])
+            checked = ticket_form.check_github_issue(
+                issue, required_fields=("stateReason", "closedAt", "url")
+            )
+        except ticket_form.IssueShapeError as exc:
+            raise TicketsUnreadable(f"未判讀：{exc}") from exc
+        assert checked is not None
+        title = checked["title"]
+        if not ticket_form.is_rivendell_candidate(title):
+            rows.non_tickets.append(checked["number"])
+            continue
+        issue_ref = f"#{checked['number']}"
+        prefix = TITLE_NUMBER.match(title.lstrip().upper())
+        key = prefix.group(0) if prefix else issue_ref
+        if prefix:
+            rows.max_number = max(rows.max_number, int(prefix.group(1)))
+            rows.ids[key] += 1
+        labels = [item["name"] for item in checked["labels"]]
+        try:
+            fields = title_fields(title)
+            zh, module, version, note = parse_body(checked["body"], labels=labels, default_zh=fields["title"])
         except ValueError as exc:
-            message = f"#{issue['number']} {key}：{exc}"
+            ref = f"{issue_ref} {key}" if prefix else issue_ref
+            message = f"{ref}：{exc}"
             rows.skipped[key] = message
             if message not in reported:
                 print(message, file=sys.stderr)
             continue
-        labels = [item["name"] for item in issue["labels"]]
         status = next((s for s in ("review", "in-progress") if "status:" + s in labels), "open")
-        if issue["state"] == "CLOSED":
-            status = "done" if issue["stateReason"] == "COMPLETED" else "dropped"
-        rows.append(dict(fields, number=issue["number"], url=issue["url"],
-                         closedAt=issue["closedAt"], labels=labels, status=status, zh=zh,
+        if checked["state"].lower() == "closed":
+            status = "done" if (checked["stateReason"] or "").upper() == "COMPLETED" else "dropped"
+        rows.append(dict(fields, number=checked["number"], url=checked["url"],
+                         closedAt=checked["closedAt"], labels=labels, status=status, zh=zh,
                          module=module, version=version, note=note or ""))
     duplicates = {key for key, count in rows.ids.items() if count > 1}
     if duplicates:
@@ -140,6 +157,8 @@ def lookup(rows, ticket):
 
 
 def heading(row):
+    if row["slug"].startswith("[") and row["slug"].endswith("]"):
+        return "{id} {slug} {title}".format(**row)
     return "{id} {slug}: {title}".format(**row)
 
 
@@ -159,6 +178,23 @@ def labels_for(row):
     if row["status"] in ("in-progress", "review"):
         labels.append("status:" + row["status"])
     return labels
+
+
+def validate_new(row):
+    title, text, labels = heading(row), body(row), labels_for(row)
+    try:
+        fields = title_fields(title)
+        zh, module, version, note = parse_body(text, labels=labels, default_zh=fields["title"])
+        fields.update(zh=zh, module=module, version=version, note=note)
+        if any(row[name] != value for name, value in fields.items()):
+            raise ValueError("讀回的票單內容與輸入不符")
+    except ValueError as exc:
+        print(f"未建立票單：{exc}", file=sys.stderr)
+        raise ticket_form.FormRejected() from exc
+    findings = ticket_form.check_ticket(title, text, labels=labels)
+    if ticket_form.has_errors(findings):
+        print(ticket_form.format_findings(findings), file=sys.stderr)
+        raise ticket_form.FormRejected()
 
 
 def create(row):
@@ -207,7 +243,7 @@ def released(row, version, commit):
 
 
 def snapshot_line(row):
-    note = "; ".join(row["note"].splitlines())
+    note = "; ".join(line for line in row["note"].splitlines() if line.strip())
     return (f"- [{MARK[row['status']]}] **{heading(row)}** — zh: {row['zh']}; "
             f"module: {row['module']}; version: {row['version']}; {note}").rstrip()
 
@@ -215,6 +251,12 @@ def snapshot_line(row):
 def export(rows=None):
     if rows is None:
         rows = read_tickets()
+    if rows.non_tickets:
+        refs = "、".join(f"#{number}" for number in rows.non_tickets)
+        print(f"略過非票單共 {len(rows.non_tickets)} 筆：{refs}", file=sys.stderr)
+    counted = len(rows) + len(rows.skipped) + len(rows.non_tickets)
+    if counted != rows.total:
+        raise TicketsUnreadable(f"匯出筆數不符：共收到 {rows.total} 筆，已分類 {counted} 筆")
     require_complete(rows)
     stamp = datetime.now().astimezone().isoformat()
     lines = [f"# 快照；以 GitHub issues 為準 {stamp}", FORMAT, ""]
@@ -280,16 +322,7 @@ def review_ages(rows):
 
 
 def criteria_count(note):
-    level = count = 0
-    for line in note.splitlines():
-        heading = re.match(r"^\s*(#{1,6})\s+(.+)", line)
-        if heading:
-            depth = len(heading[1])
-            if not level or depth <= level:
-                level = depth if heading[2].startswith("驗收") else 0
-        elif level and re.match(r"^\s*-\s+\[[ xX]\]", line):
-            count += 1
-    return count
+    return ticket_form.count_criteria(note, heading_prefix="驗收")
 
 
 def delivery_writers(row, writer_names):
@@ -355,6 +388,25 @@ def accept(row, args):
 
 
 def run(args):
+    if args.command == "form":
+        print(ticket_form.empty_form(), end="")
+        return
+    if args.command == "new":
+        if __package__:
+            from . import tickets_check
+        else:
+            import tickets_check
+        content = tickets_check.prepare_new_body(args)
+        rows = read_tickets()
+        number = next_ticket_number(rows)
+        key = f"RIV-{number:03}"
+        row = dict(id=key, slug=args.slug, title=args.title, zh=args.zh,
+                   module=args.module, version="-", note=content, status="open")
+        validate_new(row)
+        ensure_labels(labels_for(row))
+        create(row)
+        print(key, lookup(read_tickets(reported=rows.skipped.values(), created=key), key)["url"])
+        return
     rows = read_tickets()
     if args.command == "list":
         if args.require_complete:
@@ -374,18 +426,6 @@ def run(args):
             print(json.dumps(row, ensure_ascii=False))
         else:
             print(heading(row), row["status"], row["url"], body(row), sep="\n")
-    elif args.command == "new":
-        number = max((int(key[4:]) for key in rows.ids), default=0) + 1
-        key = f"RIV-{number:03}"
-        row = dict(title_fields(f"{key} {args.slug}: {args.title}"), zh=args.zh,
-                   module=args.module, version="-", note=args.note, status="open")
-        if (not re.fullmatch("[A-Z0-9-]+", args.slug)
-                or not re.fullmatch(r"[^\r\n;,]+", args.module)
-                or re.search(r"[\r\n]", args.zh + args.title)):
-            raise ValueError("Invalid slug, module or zh")
-        ensure_labels(labels_for(row))
-        create(row)
-        print(key, lookup(read_tickets(reported=rows.skipped.values(), created=key), key)["url"])
     elif args.command == "accept":
         accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
@@ -404,6 +444,17 @@ def run(args):
         sync_accepted(rows)
 
 
+def _silence_broken_pipe():
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, sys.stdout.fileno())
+        finally:
+            os.close(devnull)
+    except (AttributeError, io.UnsupportedOperation, OSError):
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="管理票 / Manage tickets")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -414,9 +465,11 @@ def main():
     for command in (listing, show):
         command.add_argument("--json", action="store_true")
     show.add_argument("ticket")
+    commands.add_parser("form", help="印出空白票單格式 / Print empty ticket form")
     new = commands.add_parser("new")
     for field in ("slug", "title", "zh", "module"):
         new.add_argument("--" + field, required=True)
+    new.add_argument("--body-file", type=Path)
     new.add_argument("--note", default="")
     acceptance = commands.add_parser("accept")
     acceptance.add_argument("ticket")
@@ -430,18 +483,26 @@ def main():
         mark.add_argument(field)
     commands.add_parser("export")
     commands.add_parser("sync-accepted")
-    check = commands.add_parser("check", help="檢查票單資料 / Check issue metadata")
+    check = commands.add_parser("check", help="檢查開啟中票單格式 / Check open issue forms")
     check.add_argument("--repo")
-    check.add_argument("--limit", type=int, default=20)
-    output = check.add_mutually_exclusive_group()
-    output.add_argument("--json", action="store_true")
-    output.add_argument("--summary", action="store_true", help=argparse.SUPPRESS)
+    check_output = check.add_mutually_exclusive_group()
+    check_output.add_argument("--json", action="store_true")
+    check_output.add_argument("--summary", action="store_true", help="只顯示摘要統計表 / Show summary table only")
     try:
         args = parser.parse_args()
         if args.command == "check":
-            import issue_check
-            return issue_check.run(args, sys.modules[__name__])
+            if __package__:
+                from . import tickets_check
+            else:
+                import tickets_check
+            return tickets_check.run(args, sys.modules[__name__])
         run(args)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _silence_broken_pipe()
+        return 0
+    except ticket_form.FormRejected:
+        return 2
     except InvalidForm:
         print("操作停止，請先修正上述票的格式", file=sys.stderr)
         return 1
