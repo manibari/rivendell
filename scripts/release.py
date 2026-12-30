@@ -4,10 +4,13 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 if __package__:
     from . import check_version, release_safety, tickets
@@ -67,14 +70,15 @@ def find_open_pr(ticket_ids):
     return branch, entry["number"]
 
 
-def require_clean_product_files(ticket_ids):
+def require_clean_product_files(ticket_ids, ignore_paths=()):
+    ignored = set(ignore_paths)
     dirty = set()
     for extra in ((), ("--cached",)):
         for path in check_version.git_nul(git, "diff", *extra, "--no-renames", "--name-only"):
-            if check_version.is_product_file(path):
+            if path not in ignored and check_version.is_product_file(path):
                 dirty.add(path)
     for path in check_version.git_nul(git, "ls-files", "--others", "--exclude-standard"):
-        if check_version.is_product_file(path):
+        if path not in ignored and check_version.is_product_file(path):
             dirty.add(path)
     if dirty:
         scope = ", ".join(ticket_ids)
@@ -112,7 +116,65 @@ def require_branch_reviews(ticket_ids):
     return ReviewState(branch=branch, pr_number=pr_number, commit=pr_head)
 
 
-def verify_before_write(ticket_ids, review, old):
+def require_regular_release_files(ticket_ids):
+    scope = ", ".join(ticket_ids)
+    for name in FILES:
+        if (ROOT / name).is_symlink():
+            raise ValueError(
+                f"{scope} 發布檔案 {name} 是符號連結，拒絕發布 / "
+                f"Release file {name} is a symbolic link; release refused"
+            )
+
+
+def unlink_quietly(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def cleanup_temp_files(paths):
+    for path in list(paths):
+        unlink_quietly(path)
+
+
+def write_temp_file(target, text, label):
+    target_stat = os.lstat(target)
+    if stat.S_ISLNK(target_stat.st_mode):
+        raise ValueError(
+            f"發布檔案 {label} 是符號連結，拒絕寫入 / "
+            f"Release file {label} is a symbolic link; write refused"
+        )
+    mode = stat.S_IMODE(target_stat.st_mode)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.release-",
+        suffix=".tmp",
+        dir=target.parent,
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            handle = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(text)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+        if tmp_path.read_text(encoding="utf-8") != text:
+            raise ValueError(
+                f"發布檔案暫存寫入驗證失敗：{label} / "
+                f"Write verification failed: {label}"
+            )
+        return tmp_path
+    except BaseException:
+        unlink_quietly(tmp_path)
+        raise
+
+
+def verify_reviews_before_write(ticket_ids, review):
     scope = ", ".join(ticket_ids)
     if __package__:
         from . import pr_flow, pr_flow_branch
@@ -127,6 +189,10 @@ def verify_before_write(ticket_ids, review, old):
             f"PR #{review.pr_number} head changed to {pr_head[:7]} "
             f"(reviewed {review.commit[:7]})"
         )
+
+
+def verify_local_before_write(ticket_ids, review, old, ignore_paths=()):
+    scope = ", ".join(ticket_ids)
     current_branch = git("branch", "--show-current")
     if current_branch != review.branch:
         raise ValueError(
@@ -141,7 +207,7 @@ def verify_before_write(ticket_ids, review, old):
             f"拒絕發布 / Local HEAD changed from reviewed commit {review.commit[:7]} "
             f"to {current_head[:7]}"
         )
-    require_clean_product_files(ticket_ids)
+    require_clean_product_files(ticket_ids, ignore_paths=ignore_paths)
     staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
         names = ", ".join(staged)
@@ -149,6 +215,7 @@ def verify_before_write(ticket_ids, review, old):
             f"{scope} 發布檔案有尚未提交的暫存變更：{names} / "
             f"Release files have staged changes: {names}"
         )
+    require_regular_release_files(ticket_ids)
     for name in FILES:
         try:
             current_text = (ROOT / name).read_text(encoding="utf-8")
@@ -164,20 +231,41 @@ def verify_before_write(ticket_ids, review, old):
             )
 
 
+def verify_before_write(ticket_ids, review, old):
+    verify_reviews_before_write(ticket_ids, review)
+    verify_local_before_write(ticket_ids, review, old)
+
+
 def restore_written_files(written, old, new):
     kept = []
     for name in FILES:
         path = ROOT / name
+        if path.is_symlink():
+            kept.append(name)
+            continue
         try:
             current_text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             kept.append(name)
             continue
         if name in written and current_text == new[name]:
+            tmp_path = None
             try:
-                path.write_text(old[name], encoding="utf-8")
-            except OSError:
+                tmp_path = write_temp_file(path, old[name], name)
+                if path.is_symlink():
+                    kept.append(name)
+                else:
+                    latest_text = path.read_text(encoding="utf-8")
+                    if latest_text == new[name]:
+                        os.replace(tmp_path, path)
+                        tmp_path = None
+                    elif latest_text != old[name]:
+                        kept.append(name)
+            except (OSError, UnicodeDecodeError, ValueError):
                 kept.append(name)
+            finally:
+                if tmp_path is not None:
+                    unlink_quietly(tmp_path)
         elif current_text != old[name]:
             kept.append(name)
     return kept
@@ -420,6 +508,7 @@ def prepare(args):
     staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
         raise ValueError(f"Release files have staged changes: {', '.join(staged)}")
+    require_regular_release_files(args.ticket)
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
     previous = old["VERSION"].strip()
     if not SEMVER.fullmatch(previous):
@@ -520,23 +609,33 @@ def main():
         if args.dry_run:
             print(version, section, block, sep="\n\n")
             return 0
-        verify_before_write(args.ticket, review, old)
-        written = set()
+        verify_reviews_before_write(args.ticket, review)
+        require_regular_release_files(args.ticket)
+        staged_temps = {}
         try:
             for name in FILES:
-                written.add(name)
-                (ROOT / name).write_text(new[name], encoding="utf-8")
-                if (ROOT / name).read_text(encoding="utf-8") != new[name]:
-                    raise ValueError(f"Write verification failed: {name}")
-        except (OSError, ValueError) as exc:
-            kept = restore_written_files(written, old, new)
-            if kept:
-                names = ", ".join(kept)
-                raise ValueError(
-                    f"{exc}；下列檔案內容已變更或無法復原，未覆寫：{names} / "
-                    f"{exc}; left files untouched because content differed or could not be restored: {names}"
-                ) from None
-            raise
+                staged_temps[name] = write_temp_file(ROOT / name, new[name], name)
+            temp_relpaths = tuple(path.relative_to(ROOT).as_posix() for path in staged_temps.values())
+            verify_local_before_write(args.ticket, review, old, ignore_paths=temp_relpaths)
+            replaced = set()
+            try:
+                for name in FILES:
+                    os.replace(staged_temps[name], ROOT / name)
+                    staged_temps.pop(name, None)
+                    replaced.add(name)
+            except OSError as exc:
+                cleanup_temp_files(staged_temps.values())
+                staged_temps.clear()
+                kept = restore_written_files(replaced, old, new)
+                if kept:
+                    names = ", ".join(kept)
+                    raise ValueError(
+                        f"{exc}；下列檔案內容已變更或無法復原，未覆寫：{names} / "
+                        f"{exc}; left files untouched because content differed or could not be restored: {names}"
+                    ) from None
+                raise
+        finally:
+            cleanup_temp_files(staged_temps.values())
         commit_output = git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
         release_commit = parse_commit_hash(commit_output)
         verify_release_commit(args.ticket, release_commit, review.commit)
