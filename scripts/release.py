@@ -176,7 +176,28 @@ def write_temp_file(target, text, label):
         raise
 
 
-def verify_reviews_before_write(ticket_ids, review, *, timeout=None):
+def _check_selected_body(rows, row, version):
+    raw_bodies = getattr(rows, "raw_bodies", None)
+    if raw_bodies is None and ("zh" not in row or "module" not in row):
+        return
+    raw_body = raw_bodies.get(row.get("number")) if raw_bodies is not None else None
+    tickets.replace_version_line(raw_body, row, version)
+
+
+def verify_tickets_before_write(selected, version):
+    rows = tickets.read_tickets()
+    tickets.require_complete(rows)
+    for row in selected:
+        fresh = tickets.lookup(rows, row["id"])
+        if "number" in row and fresh["number"] != row["number"]:
+            raise ValueError(
+                f"{row['id']} 票號對應的 issue 編號已變更（#{row['number']} -> #{fresh['number']}） / "
+                f"{row['id']} issue number changed (#{row['number']} -> #{fresh['number']})"
+            )
+        _check_selected_body(rows, fresh, version)
+
+
+def verify_reviews_before_write(ticket_ids, review, *, timeout=None, selected=None, version=None):
     scope = ", ".join(ticket_ids)
     limit = REVIEW_TIMEOUT_SECONDS if timeout is None else timeout
     if __package__:
@@ -187,19 +208,21 @@ def verify_reviews_before_write(ticket_ids, review, *, timeout=None):
     try:
         with tickets.gh_deadline(limit):
             pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
+            if pr_head != review.commit:
+                raise ValueError(
+                    f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
+                    f"（已審查為 {review.commit[:7]}），拒絕發布 / "
+                    f"PR #{review.pr_number} head changed to {pr_head[:7]} "
+                    f"(reviewed {review.commit[:7]})"
+                )
+            if selected is not None and version is not None:
+                verify_tickets_before_write(selected, version)
     except tickets.GhTimeoutError:
         seconds_text = f"{limit:g}"
         raise tickets.TicketsUnreadable(
-            f"審查請求逾時（超過 {seconds_text} 秒），已釋放鎖定且未寫入任何檔案 / "
-            f"Review request timed out after {seconds_text}s; lock released and nothing written"
+            f"審查與票單讀取逾時（超過 {seconds_text} 秒），已釋放鎖定且未寫入任何檔案 / "
+            f"Review and ticket read timed out after {seconds_text}s; lock released and nothing written"
         ) from None
-    if pr_head != review.commit:
-        raise ValueError(
-            f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
-            f"（已審查為 {review.commit[:7]}），拒絕發布 / "
-            f"PR #{review.pr_number} head changed to {pr_head[:7]} "
-            f"(reviewed {review.commit[:7]})"
-        )
 
 
 def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_paths=()):
@@ -515,6 +538,7 @@ def prepare(args):
     deliveries = deliveries_base.rstrip() + "\n\n" + block + "\n"
     for row in selected:
         tickets.check_released(row, version, deliveries)
+        _check_selected_body(rows, row, version)
     new = {"VERSION": version + "\n", "CHANGELOG.md": changelog,
            "docs/development/deliveries.md": deliveries}
     if any(new[name] == old[name] for name in FILES):
@@ -537,7 +561,12 @@ def main():
             print(version, section, block, sep="\n\n")
             return 0
         with release_guard.acquire_release_lock(ROOT, args.ticket, git_fn=git):
-            verify_reviews_before_write(args.ticket, review)
+            verify_reviews_before_write(
+                args.ticket,
+                review,
+                selected=selected,
+                version=version,
+            )
             require_regular_release_files(args.ticket)
             staged_temps = {}
             try:

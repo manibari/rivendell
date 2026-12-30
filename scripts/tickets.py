@@ -316,10 +316,30 @@ def _replace_visible_version(content, version):
     return "".join(parts)
 
 
+def _read_ticket_body(text, row, *, context):
+    try:
+        return parse_body(
+            text,
+            labels=row.get("labels", ()),
+            default_zh=row.get("title", ""),
+        )
+    except ValueError as exc:
+        raise ValueError(
+            f"{row.get('id', '票單')} {context}：{exc} / "
+            f"Ticket body could not be parsed ({context}): {exc}"
+        ) from exc
+
+
 def replace_version_line(raw_body, row, version):
+    headerless = False
     if raw_body is None:
         updated = body(dict(row, version=version))
+        orig_zh, orig_module, orig_note = row["zh"], row["module"], row.get("note") or ""
     elif not ticket_form.looks_like_rivendell_header(raw_body):
+        headerless = True
+        orig_zh, orig_module, _, orig_note = _read_ticket_body(
+            raw_body, row, context="更新版本前無法解析內文",
+        )
         line_ending = "\r\n" if "\r\n" in raw_body else "\n"
         prefix = (
             f"zh: {row['zh']}{line_ending}"
@@ -328,29 +348,31 @@ def replace_version_line(raw_body, row, version):
         )
         updated = prefix + raw_body
     else:
+        orig_zh, orig_module, _, orig_note = _read_ticket_body(
+            raw_body, row, context="更新版本前無法解析內文",
+        )
         match = HEADER_LINES_RE.fullmatch(raw_body)
         if not match:
             raise ValueError("標頭行數不足，無法更新版本 / Header has fewer than 3 lines")
         before, content, ending, after = match.groups()
         updated = f"{before}{_replace_visible_version(content, version)}{ending or ''}{after}"
-    try:
-        parsed_zh, parsed_module, parsed_version, parsed_note = ticket_form.parse_rivendell_body(
-            updated,
-            labels=row.get("labels", ()),
-            default_zh=row.get("title", ""),
+    parsed_zh, parsed_module, parsed_version, parsed_note = _read_ticket_body(
+        updated, row, context="更新版本後無法解析內文",
+    )
+    if headerless:
+        _, _, _, parsed_note = _read_ticket_body(
+            parsed_note, row, context="更新版本後無法解析內文",
         )
-    except ValueError as exc:
-        raise ValueError(
-            f"{row.get('id', '票單')} 更新版本後無法解析內文：{exc} / "
-            f"Updated ticket body could not be parsed: {exc}"
-        ) from exc
-    expected_note = row.get("note") or ""
+    expected_note = orig_note or ""
     actual_note = parsed_note or ""
     if (
-        parsed_zh != row["zh"]
+        parsed_zh != orig_zh
+        or parsed_module != orig_module
+        or parsed_zh != row["zh"]
         or parsed_module != row["module"]
         or parsed_version != version
         or actual_note != expected_note
+        or actual_note != (row.get("note") or "")
     ):
         raise ValueError(
             f"{row.get('id', '票單')} 更新版本後讀回的欄位與預期不符 / "
@@ -379,10 +401,8 @@ def _status_labels(row, status):
     return labels
 
 
-def write_ticket_state(row, status, *, release_version=None, release_commit=None):
+def write_ticket_state(row, status, *, release_version=None, release_commit=None, from_acceptance=False):
     """Read the live issue, check it, build labels and body from this read only, then write."""
-    if status != "open":
-        ensure_labels(["status:" + status])
     fresh, raw_body = read_current_ticket(row)
     fields = {}
     if release_version is not None:
@@ -390,19 +410,28 @@ def write_ticket_state(row, status, *, release_version=None, release_commit=None
         if not check_released(fresh, release_version, ledger_text):
             return False
         fields["body"] = replace_version_line(raw_body, fresh, release_version)
-    elif fresh["status"] not in ACTIVE:
-        raise ValueError(f"{fresh['id']} is closed")
+    elif from_acceptance:
+        if fresh["status"] != "review" or fresh["version"].strip() in ("", "-"):
+            raise ValueError("票須開啟、待驗收且有版本 / Expected open review ticket with version")
+    else:
+        if fresh["status"] not in ACTIVE:
+            raise ValueError(f"{fresh['id']} is closed")
+        if fresh["version"].strip() not in ("", "-") and status != fresh["status"]:
+            raise ValueError(
+                "有版本的票，狀態只由驗收和出版本改變 / "
+                f"{fresh['id']} has version {fresh['version']}: only acceptance and a release change its status"
+            )
+    if status != "open":
+        ensure_labels(["status:" + status])
     labels = _status_labels(fresh, status)
     # GitHub has no conditional write for issues, so a very small gap stays between read and write.
     write_issue(f"/{fresh['number']}", labels=labels, **fields)
     return True
 
 
-def set_status(row, status):
+def set_status(row, status, *, from_acceptance=False):
     """Change only the status labels on the current issue."""
-    if row["status"] not in ACTIVE:
-        raise ValueError(f"{row['id']} is closed")
-    write_ticket_state(row, status)
+    write_ticket_state(row, status, from_acceptance=from_acceptance)
 
 
 def releasable(row):
@@ -621,7 +650,7 @@ def accept(row, args):
         print(f"已記錄驗收，{pending} 條未判讀", row["id"])
         return
     if not passed:
-        set_status(row, "in-progress")
+        set_status(row, "in-progress", from_acceptance=True)
         raise ValueError("驗收未通過，已轉回進行中 / Acceptance failed, moved to in-progress")
     write_issue(path, state="closed", state_reason="completed")
     print("驗收通過，已關票 / Accepted and closed", row["id"])
@@ -669,11 +698,7 @@ def run(args):
     elif args.command == "accept":
         accept(lookup(rows, args.ticket), args)
     elif args.command == "set-status":
-        row = lookup(rows, args.ticket)
-        if row["version"] != "-" and args.status != row["status"]:
-            raise ValueError("有版本的票，狀態只由驗收和出版本改變 / "
-                             f"{row['id']} has version {row['version']}: only acceptance and a release change its status")
-        set_status(row, args.status)
+        set_status(lookup(rows, args.ticket), args.status)
     elif args.command == "mark-released":
         require_complete(rows)
         released(lookup(rows, args.ticket), args.version, args.commit)

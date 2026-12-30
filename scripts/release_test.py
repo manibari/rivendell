@@ -291,6 +291,8 @@ if os.environ.get("FAKE_GH_BAD_JSON") == "comments" and args[:1] == ["api"] and 
     sys.exit(0)
 
 if args[:2] == ["issue", "list"]:
+    if data.get("sleep_issue_list"):
+        time.sleep(float(data["sleep_issue_list"]))
     print(json.dumps(data["issues"]))
 elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": name} for name in data["labels"]]))
@@ -2497,3 +2499,138 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
                 self.assert_no_temp_files()
                 with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
                     pass
+
+    def test_headerless_bodies_release_works_twice_and_preserves_body(self):
+        base_form = (
+            "### 目的分類\n"
+            "讓無標頭票單可以出版本\n\n"
+            "### 背景與目的\n"
+            "網頁票單不帶標頭\n\n"
+            "### 規格說明\n"
+            "- 資料流：沒碰\n"
+            "- 權限：沒碰\n"
+            "- 不做：不改寫內文\n\n"
+            "### 驗收標準\n"
+            "- [ ] 驗證連續出兩次版本\n"
+        )
+        variants = (
+            ("leading_blank_lines", "\n\n" + base_form),
+            ("trailing_spaces", base_form.rstrip("\n") + "   \n"),
+            ("crlf", base_form.replace("\n", "\r\n")),
+            ("leading_trailing_crlf", "\r\n\r\n" + base_form.replace("\n", "\r\n").rstrip("\r\n") + "   \r\n"),
+        )
+        for name, raw_body in variants:
+            with self.subTest(variant=name):
+                self.setUp()
+                live = self.load_db()
+                live["issues"][0]["body"] = raw_body
+                live["issues"][0]["labels"] = [{"name": "module:release"}]
+                self.save_db(live)
+
+                with patch("builtins.print"):
+                    code, stderr = self.run_release()
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual(self.run_git(self.root, "tag", "--list", "v0.32.0"), "v0.32.0")
+                after_first = self.load_db()
+                first_body = after_first["issues"][0]["body"]
+                self.assertIn("version: 0.32.0", first_body)
+                self.assertTrue(first_body.endswith(raw_body))
+                self.assertIn({"name": "status:review"}, after_first["issues"][0]["labels"])
+
+                after_first["issues"][0]["labels"] = [{"name": "module:release"}, {"name": "status:in-progress"}]
+                next_sha = self.commit_file(
+                    "scripts/feature.py",
+                    "value = 3\n",
+                    "RIV-092 second pass\n\nWritten by: claude (m)",
+                )
+                after_first["prs"][0]["headRefOid"] = next_sha
+                after_first["pr_commits"].append(self.pr_commit_entry(next_sha, "2026-12-29T03:00:00Z"))
+                after_first["pr_comments"].append(self.review_comment("codex", "2026-12-29T04:00:00Z"))
+                self.save_db(after_first)
+
+                with patch("builtins.print"):
+                    code2, stderr2 = self.run_release()
+                self.assertEqual(code2, 0, stderr2)
+                self.assertEqual(self.run_git(self.root, "tag", "--list", "v0.33.0"), "v0.33.0")
+                after_second = self.load_db()
+                second_body = after_second["issues"][0]["body"]
+                self.assertIn("version: 0.33.0", second_body)
+                self.assertTrue(second_body.endswith(raw_body))
+
+    def test_unupdatable_body_refuses_before_tag_in_prepare_and_during_safety_tests(self):
+        valid_form = (
+            "### 目的分類\n說明\n\n"
+            "### 背景與目的\n原因\n\n"
+            "### 規格說明\n- 資料流：沒碰\n- 權限：沒碰\n- 不做：無\n\n"
+            "### 驗收標準\n- [ ] 驗證\n"
+        )
+        unupdatable_title = "RIV-092 ORDER: Title <!--x-->"
+
+        live = self.load_db()
+        live["issues"][0]["title"] = unupdatable_title
+        live["issues"][0]["body"] = valid_form
+        live["issues"][0]["labels"] = [{"name": "module:release"}]
+        self.save_db(live)
+        before = self.snapshot()
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.safety.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+        self.assert_no_temp_files()
+        self.assertEqual(self.run_git(self.root, "tag", "--list", "v0.32.0"), "")
+        self.assertEqual(self.load_db()["writes"], [])
+
+        mutations = (
+            ("replace_refused", lambda issue: issue.update(
+                title=unupdatable_title, body=valid_form, labels=[{"name": "module:release"}],
+            )),
+            ("malformed_header", lambda issue: issue.update(
+                body="zh: 標題\nmodule: release\n<!--note-->version: -\n\n內文\n",
+            )),
+        )
+        for mode, mutate in mutations:
+            with self.subTest(during_safety=mode):
+                self.setUp()
+                before_files = {name: (self.root / name).read_text(encoding="utf-8") for name in release.FILES}
+                before_head = self.run_git(self.root, "rev-parse", "HEAD")
+
+                def break_body_during_safety(*args, fn=mutate, **kwargs):
+                    data = self.load_db()
+                    fn(data["issues"][0])
+                    self.save_db(data)
+
+                self.safety.side_effect = break_body_during_safety
+                code2, stderr2 = self.run_release()
+                self.assertEqual(code2, 1, stderr2)
+                self.assertEqual(
+                    {name: (self.root / name).read_text(encoding="utf-8") for name in release.FILES},
+                    before_files,
+                )
+                self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), before_head)
+                self.assertEqual(self.run_git(self.root, "tag", "--list", "v0.32.0"), "")
+                self.assert_no_temp_files()
+                self.assertEqual(self.load_db()["writes"], [])
+                self.assertEqual(self.load_db()["comments"], [])
+
+    def test_hanging_issue_read_inside_lock_times_out_and_releases_lock(self):
+        import time
+        from scripts import release_guard
+
+        def enable_issue_hang(*args, **kwargs):
+            live = self.load_db()
+            live["sleep_issue_list"] = 3.0
+            self.save_db(live)
+
+        self.safety.side_effect = enable_issue_hang
+        before = self.snapshot()
+        started = time.monotonic()
+        with patch.object(release, "REVIEW_TIMEOUT_SECONDS", 0.25, create=True):
+            code, stderr = self.run_release()
+        elapsed = time.monotonic() - started
+        self.assertEqual(code, 2, stderr)
+        self.assertIn("逾時", stderr)
+        self.assertLess(elapsed, 2.0, f"hanging issue read took {elapsed:.2f}s")
+        self.assertEqual(self.snapshot(), before)
+        self.assert_no_temp_files()
+        with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
+            pass

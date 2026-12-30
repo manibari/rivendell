@@ -1657,6 +1657,122 @@ else:
                 tickets_mod.released(row, "1.2.3<!--bad-->", "abc1234")
         self.assertEqual(self.db.read_text(encoding="utf-8"), before)
 
+    def test_headerless_bodies_mark_released_twice_and_preserve_text(self):
+        base_form = (
+            "### 目的分類\n"
+            "讓無標頭票單可以順利出版本\n\n"
+            "### 背景與目的\n"
+            "網頁開票不帶三行標頭\n\n"
+            "### 規格說明\n"
+            "- 資料流：沒碰\n"
+            "- 權限：沒碰\n"
+            "- 不做：不改寫原內文\n\n"
+            "### 驗收標準\n"
+            "- [ ] 驗證可重複標記版本\n"
+        )
+        variants = (
+            ("leading_blank_lines", "\n\n" + base_form),
+            ("trailing_spaces", base_form.rstrip("\n") + "   \n"),
+            ("crlf", base_form.replace("\n", "\r\n")),
+            ("leading_trailing_crlf", "\r\n\r\n" + base_form.replace("\n", "\r\n").rstrip("\r\n") + "   \r\n"),
+        )
+        for name, raw_body in variants:
+            with self.subTest(variant=name):
+                self.setUp()
+                self.seed(None)
+                data = json.loads(self.db.read_text(encoding="utf-8"))
+                data["labels"] = ["module:test"]
+                target = next(item for item in data["issues"] if item["title"].startswith("RIV-001"))
+                target["body"] = raw_body
+                target["labels"] = [{"name": "module:test"}]
+                self.db.write_text(json.dumps(data), encoding="utf-8")
+
+                self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+                first_row = json.loads(self.command("show", "RIV-001", "--json"))
+                self.assertEqual((first_row["version"], first_row["status"]), ("1.0.0", "review"))
+                after_first = json.loads(self.db.read_text(encoding="utf-8"))
+                first_target = next(item for item in after_first["issues"] if item["title"].startswith("RIV-001"))
+                first_body = first_target["body"]
+                self.assertTrue(first_body.endswith(raw_body))
+
+                writes_after_first = len(after_first["writes"])
+                self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+                after_repeat = json.loads(self.db.read_text(encoding="utf-8"))
+                self.assertEqual(len(after_repeat["writes"]), writes_after_first)
+                repeat_target = next(item for item in after_repeat["issues"] if item["title"].startswith("RIV-001"))
+                self.assertEqual(repeat_target["body"], first_body)
+
+                repeat_target["labels"] = [{"name": "module:test"}, {"name": "status:in-progress"}]
+                self.db.write_text(json.dumps(after_repeat), encoding="utf-8")
+                self.command("mark-released", "RIV-001", "1.0.1", "def5678")
+                second_row = json.loads(self.command("show", "RIV-001", "--json"))
+                self.assertEqual((second_row["version"], second_row["status"]), ("1.0.1", "review"))
+                after_second = json.loads(self.db.read_text(encoding="utf-8"))
+                second_body = next(item for item in after_second["issues"] if item["title"].startswith("RIV-001"))["body"]
+                self.assertTrue(second_body.endswith(raw_body))
+                self.assertIn("version: 1.0.1", second_body)
+
+    def test_set_status_refuses_when_version_and_review_appear_between_reads(self):
+        import argparse
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        data["labels"] = ["module:test"]
+        self.db.write_text(json.dumps(data), encoding="utf-8")
+
+        real_read = tickets_mod.read_tickets
+        reads = {"count": 0}
+        mutated_snapshot = {}
+
+        def read_with_concurrent_release(*args, **kwargs):
+            rows = real_read(*args, **kwargs)
+            reads["count"] += 1
+            if reads["count"] == 1:
+                live = json.loads(self.db.read_text(encoding="utf-8"))
+                target = next(item for item in live["issues"] if item["title"].startswith("RIV-001"))
+                target["body"] = target["body"].replace("version: -", "version: 1.2.3", 1)
+                target["labels"] = [{"name": "module:test"}, {"name": "status:review"}]
+                self.db.write_text(json.dumps(live), encoding="utf-8")
+                mutated_snapshot["text"] = self.db.read_text(encoding="utf-8")
+            return rows
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root), \
+                patch.object(tickets_mod, "read_tickets", side_effect=read_with_concurrent_release):
+            with self.assertRaisesRegex(ValueError, "only acceptance and a release"):
+                tickets_mod.run(argparse.Namespace(command="set-status", ticket="RIV-001", status="in-progress"))
+
+        self.assertEqual(reads["count"], 2)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), mutated_snapshot["text"])
+        final = json.loads(self.db.read_text(encoding="utf-8"))
+        self.assertEqual(final["writes"], [])
+        self.assertEqual(final["labels"], ["module:test"])
+
+    def test_acceptance_return_works_and_rechecks_last_read(self):
+        from scripts import tickets as tickets_mod
+
+        args = self.acceptance()
+        failed = self.text.replace("pass", "fail")
+        self.form.write_text(failed)
+        self.command(*args, code=1)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        self.assertEqual(data["comments"], [failed])
+        self.assertEqual(data["issues"][-1]["labels"], [{"name": "status:in-progress"}])
+
+        self.setUp()
+        self.acceptance()
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root):
+            stale_row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            live = json.loads(self.db.read_text(encoding="utf-8"))
+            live["issues"][-1]["labels"] = [{"name": "status:in-progress"}]
+            self.db.write_text(json.dumps(live), encoding="utf-8")
+            before = self.db.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Expected open review ticket with version"):
+                tickets_mod.write_ticket_state(stale_row, "in-progress", from_acceptance=True)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before)
+
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":
         fake_gh()
