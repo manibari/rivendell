@@ -16,7 +16,30 @@ from scripts import release
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(release.release_safety, "require_pass"))
-        self.enterContext(patch.object(release, "require_branch_reviews"))
+        self.enterContext(patch.object(
+            release, "require_branch_reviews",
+            return_value=release.ReviewState(branch="feat/test", pr_number=1, commit="base123"),
+        ))
+        self.enterContext(patch.object(release, "fetch_pr_head", return_value="base123"))
+
+    def fake_git(self):
+        committed = {"done": False}
+
+        def run(op, *args):
+            if op == "branch":
+                return "feat/test"
+            if op == "commit":
+                committed["done"] = True
+                return ""
+            if op == "rev-parse":
+                return "abc1234" if committed["done"] else "base123"
+            if op == "rev-list":
+                return "abc1234 base123"
+            if op == "diff-tree":
+                return "\0".join(release.FILES) + "\0"
+            return ""
+
+        return run
 
     def test_partial_snapshot_stops_before_release(self):
         from scripts.tickets_test import install_fake, issue
@@ -56,8 +79,7 @@ class ReleaseTests(unittest.TestCase):
         self.enterContext(patch.object(release.tickets, "export"))
         mark = self.enterContext(patch.object(release.tickets, "released"))
         self.enterContext(patch.object(release.subprocess, "run")).return_value.returncode = 1
-        git = self.enterContext(patch.object(release, "git", side_effect=lambda op, *a:
-                                            "abc1234" if op == "rev-parse" else ""))
+        git = self.enterContext(patch.object(release, "git", side_effect=self.fake_git()))
         self.assertEqual(release.main(), 0)
         self.assertEqual((root / "VERSION").read_text(), "1.3.0\n")
         ledger = (root / release.FILES[2]).read_text()
@@ -66,7 +88,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(delivery["work_ids"], ids)
         self.assertEqual(delivery["version"], "1.3.0")
         self.assertEqual([c for c in git.call_args_list if c.args[0] == "tag"],
-                         [call("tag", "-a", "v1.3.0", "-m", "1.3.0 — Together")])
+                         [call("tag", "-a", "v1.3.0", "-m", "1.3.0 — Together", "abc1234")])
         self.assertEqual(mark.call_args_list, [call(row, "1.3.0", "abc1234") for row in rows])
 
     def released_again(self, status, version="1.2.3"):
@@ -86,8 +108,7 @@ class ReleaseTests(unittest.TestCase):
               patch.object(release.tickets, "write_issue") as write,
               patch.object(release.tickets, "set_status") as label,
               patch.object(release.subprocess, "run") as run,
-              patch.object(release, "git", side_effect=lambda op, *a:
-                           "abc1234" if op == "rev-parse" else "") as git):
+              patch.object(release, "git", side_effect=self.fake_git()) as git):
             run.return_value.returncode = 1
             code = release.main()
         new = [(root / name).read_text() for name in release.FILES]
@@ -135,7 +156,8 @@ class SafetyGateTests(unittest.TestCase):
                                              "--kind", "fix", "--title", "Test"]))
         self.git = self.enterContext(patch.object(release, "git", return_value=str(self.main / ".git")))
         self.enterContext(patch.object(release, "prepare", return_value=(
-            "1.0.0", "", "", self.old, dict.fromkeys(release.FILES, "after"), [])))
+            "1.0.0", "", "", self.old, dict.fromkeys(release.FILES, "after"), [],
+            release.ReviewState("feat/test", 1, "base123"))))
         self.enterContext(patch.object(release.tickets, "export"))
 
     def interpreter(self, root):
@@ -662,3 +684,235 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
         self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def prepare_supersede_candidate(self):
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        fix_sha = self.commit_file("scripts/feature.py", "value = 5\n",
+                                   "RIV-092 follow-up\n\nWritten by: claude (m)")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = fix_sha
+        data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+        return fix_sha
+
+    def push_origin_main_files(self, updates=None, remove=()):
+        clone = self.temp / f"origin-main-{len(list(self.temp.glob('origin-main-*')))}"
+        self.run_git(self.temp, "clone", "-q", "-b", "main", str(self.origin), str(clone))
+        self.run_git(clone, "config", "user.name", "Test")
+        self.run_git(clone, "config", "user.email", "test@example.org")
+        self.run_git(clone, "config", "commit.gpgSign", "false")
+        for rel_path, content in (updates or {}).items():
+            target = clone / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, bytes):
+                target.write_bytes(content)
+            else:
+                target.write_text(content, encoding="utf-8")
+        for rel_path in remove:
+            target = clone / rel_path
+            if target.exists():
+                target.unlink()
+        self.run_git(clone, "add", "-A")
+        self.run_git(clone, "commit", "-qm", "squash merge to main")
+        self.run_git(clone, "push", "-q", "origin", "main")
+        self.run_git(self.root, "fetch", "-q", "origin", "main")
+        ancestry = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "v0.32.0^{commit}", "origin/main"],
+            cwd=self.root, text=True, capture_output=True,
+        )
+        self.assertEqual(ancestry.returncode, 1)
+
+    def test_squash_merge_deliveries_sign_alone_refuses_supersede(self):
+        self.prepare_supersede_candidate()
+        self.push_origin_main_files({
+            "VERSION": "0.33.0\n",
+            "CHANGELOG.md": (
+                "# Changelog\n\n## Unreleased\n\n## 0.33.0 — Later — 2026-12-30\n\n- RIV-099 LATER: Later\n"
+            ),
+            "docs/development/deliveries.md": (
+                '# Deliveries\n\n```json\n{"version": "0.32.0", "delivered_on": "2026-12-29", '
+                '"verified_on": null, "work_ids": ["RIV-092"]}\n```\n'
+            ),
+        })
+        self.assert_refused(
+            1, ["RIV-092", "0.32.0", "origin/main", "docs/development/deliveries.md"],
+            "--kind", "fix", "--title", "Squash deliveries",
+        )
+
+    def test_squash_merge_changelog_sign_alone_refuses_supersede(self):
+        self.prepare_supersede_candidate()
+        self.push_origin_main_files({
+            "VERSION": "0.33.0\n",
+            "CHANGELOG.md": (
+                "# Changelog\n\n## Unreleased\n\n## 0.32.0 — Release order — 2026-12-29\n\n"
+                "- RIV-092 ORDER: Release order\n"
+            ),
+            "docs/development/deliveries.md": (
+                '# Deliveries\n\n```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+                '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n'
+            ),
+        })
+        self.assert_refused(
+            1, ["RIV-092", "0.32.0", "origin/main", "CHANGELOG.md"],
+            "--kind", "fix", "--title", "Squash changelog",
+        )
+
+    def test_squash_merge_version_sign_alone_refuses_supersede(self):
+        self.prepare_supersede_candidate()
+        self.push_origin_main_files({
+            "VERSION": "0.32.0\n",
+            "CHANGELOG.md": (
+                "# Changelog\n\n## Unreleased\n\n## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n"
+            ),
+            "docs/development/deliveries.md": (
+                '# Deliveries\n\n```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+                '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n'
+            ),
+        })
+        self.assert_refused(
+            1, ["RIV-092", "0.32.0", "origin/main", "VERSION"],
+            "--kind", "fix", "--title", "Squash version",
+        )
+
+    def test_origin_main_unreadable_deliveries_refuses_supersede(self):
+        self.prepare_supersede_candidate()
+        self.push_origin_main_files(remove=("docs/development/deliveries.md",))
+        self.assert_refused(
+            1, ["RIV-092", "origin/main", "docs/development/deliveries.md"],
+            "--kind", "fix", "--title", "Missing deliveries",
+        )
+        self.push_origin_main_files({"docs/development/deliveries.md": "```json\n{not valid json\n```\n"})
+        self.assert_refused(
+            1, ["RIV-092", "origin/main", "docs/development/deliveries.md"],
+            "--kind", "fix", "--title", "Corrupt deliveries",
+        )
+
+    def test_commit_during_safety_tests_refuses_with_nothing_written(self):
+        after_safety = {}
+
+        def mutate_head(_root, _git):
+            self.commit_file("scripts/feature.py", "value = 9\n",
+                             "RIV-092 sneak commit\n\nWritten by: claude (m)")
+            after_safety["snapshot"] = self.snapshot()
+
+        self.safety.side_effect = mutate_head
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn(self.commit_sha[:7], stderr)
+        self.assertEqual(self.snapshot(), after_safety["snapshot"])
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.31.0\n")
+        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_product_file_changed_during_safety_tests_refuses_with_nothing_written(self):
+        after_safety = {}
+        target = self.root / "scripts/feature.py"
+
+        def mutate_product(_root, _git):
+            target.write_text("value = 99\n", encoding="utf-8")
+            after_safety["snapshot"] = self.snapshot()
+
+        self.safety.side_effect = mutate_product
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("scripts/feature.py", stderr)
+        self.assertEqual(self.snapshot(), after_safety["snapshot"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "value = 99\n")
+
+    def test_release_file_changed_during_safety_tests_refuses_with_nothing_written(self):
+        for name in release.FILES:
+            with self.subTest(file=name):
+                original = (self.root / name).read_text(encoding="utf-8")
+                after_safety = {}
+
+                def mutate_release(_root, _git, target=name, base=original):
+                    (self.root / target).write_text(base + "\n# changed during safety\n", encoding="utf-8")
+                    after_safety["snapshot"] = self.snapshot()
+
+                self.safety.side_effect = mutate_release
+                code, stderr = self.run_release()
+                self.assertEqual(code, 1, stderr)
+                self.assertIn("RIV-092", stderr)
+                self.assertIn(name, stderr)
+                self.assertEqual(self.snapshot(), after_safety["snapshot"])
+                (self.root / name).write_text(original, encoding="utf-8")
+
+    def test_pr_head_changed_during_safety_tests_refuses_with_nothing_written(self):
+        after_safety = {}
+        new_head = "deadbeef" * 5
+
+        def mutate_pr(_root, _git):
+            data = self.load_db()
+            data["prs"][0]["headRefOid"] = new_head
+            self.save_db(data)
+            after_safety["snapshot"] = self.snapshot()
+
+        self.safety.side_effect = mutate_pr
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn(new_head[:7], stderr)
+        self.assertEqual(self.snapshot(), after_safety["snapshot"])
+
+    def test_commit_between_last_check_and_release_commit_refuses(self):
+        before_tags = self.run_git(self.root, "tag", "--list").splitlines()
+        real_git = release.git
+        injected = {}
+
+        def racing_git(op, *args):
+            if op == "commit" and not injected:
+                injected["sneak"] = self.commit_file("docs/sneak.md", "sneak\n", "sneak commit")
+            return real_git(op, *args)
+
+        with patch.object(release, "git", side_effect=racing_git):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        release_sha = self.run_git(self.root, "rev-parse", "HEAD")
+        self.assertNotEqual(release_sha, injected["sneak"])
+        parents = self.run_git(self.root, "rev-list", "--parents", "-n", "1", release_sha).split()[1:]
+        self.assertEqual(parents, [injected["sneak"]])
+        self.assertIn("RIV-092", stderr)
+        self.assertIn(release_sha, stderr)
+        self.assertIn(self.commit_sha[:7], stderr)
+        self.assertEqual(self.run_git(self.root, "tag", "--list").splitlines(), before_tags)
+        db = self.load_db()
+        self.assertEqual(db["writes"], [])
+        self.assertEqual(db["comments"], [])
+        self.assertEqual((self.root / "TODOS.md").read_text(encoding="utf-8"), "# Snapshot\n")
+
+    def test_second_commit_after_release_commit_before_tag_tags_release_commit(self):
+        for stage in ("after_commit", "before_tag"):
+            with self.subTest(stage=stage):
+                self.setUp()
+                real_git = release.git
+                state = {}
+
+                def racing_git(op, *args):
+                    if stage == "before_tag" and op == "tag" and "extra" not in state:
+                        state["release"] = self.run_git(self.root, "rev-parse", "HEAD")
+                        state["extra"] = self.commit_file("docs/after.md", "after\n", "second commit")
+                    result = real_git(op, *args)
+                    if stage == "after_commit" and op == "commit" and "extra" not in state:
+                        state["release"] = self.run_git(self.root, "rev-parse", "HEAD")
+                        state["extra"] = self.commit_file("docs/after.md", "after\n", "second commit")
+                    return result
+
+                with patch.object(release, "git", side_effect=racing_git), patch("builtins.print"):
+                    code, stderr = self.run_release()
+                self.assertEqual(code, 0, stderr)
+                tagged_sha = self.run_git(self.root, "rev-parse", "v0.32.0^{commit}")
+                self.assertEqual(tagged_sha, state["release"])
+                self.assertNotEqual(tagged_sha, state["extra"])
+                parents = self.run_git(self.root, "rev-list", "--parents", "-n", "1", tagged_sha).split()[1:]
+                self.assertEqual(parents, [self.commit_sha])
+                release_short = self.run_git(self.root, "rev-parse", "--short", tagged_sha)
+                extra_short = self.run_git(self.root, "rev-parse", "--short", state["extra"])
+                db = self.load_db()
+                self.assertEqual(len(db["comments"]), 1)
+                self.assertIn(f"released in 0.32.0 ({release_short})", db["comments"][0])
+                self.assertNotIn(extra_short, db["comments"][0])
+                self.assertIn("version: 0.32.0", db["issues"][0]["body"])

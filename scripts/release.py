@@ -1,6 +1,7 @@
 """Create a ticket-linked release commit and annotated tag."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime
 import json
 from pathlib import Path
@@ -20,6 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ("VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
 SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 TICKET = re.compile(r"RIV-\d{3,}")
+
+
+@dataclass(frozen=True)
+class ReviewState:
+    branch: str
+    pr_number: int
+    commit: str
 
 
 def git(*args):
@@ -56,7 +64,7 @@ def find_open_pr(ticket_ids):
     entry = prs[0]
     if not isinstance(entry, dict) or not isinstance(entry.get("number"), int) or isinstance(entry.get("number"), bool):
         raise tickets.TicketsUnreadable("PR 編號資料格式錯誤 / Invalid PR number response")
-    return entry["number"]
+    return branch, entry["number"]
 
 
 def require_clean_product_files(ticket_ids):
@@ -66,6 +74,10 @@ def require_clean_product_files(ticket_ids):
         for path in output.split("\0"):
             if path and check_version.is_product_file(path):
                 dirty.add(path)
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z")
+    for path in untracked.split("\0"):
+        if path and check_version.is_product_file(path):
+            dirty.add(path)
     if dirty:
         scope = ", ".join(ticket_ids)
         names = ", ".join(sorted(dirty))
@@ -81,8 +93,16 @@ def require_branch_reviews(ticket_ids):
     else:
         import pr_flow
         import pr_flow_branch
-    pr_number = find_open_pr(ticket_ids)
+    branch, pr_number = find_open_pr(ticket_ids)
     pr_head = pr_flow_branch.require_reviews(pr_flow, pr_number, ticket_ids, git_dir=ROOT)
+    current_branch = git("branch", "--show-current")
+    if current_branch != branch:
+        scope = ", ".join(ticket_ids)
+        raise ValueError(
+            f"{scope} 目前分支已變更（原本 {branch}，現在 {current_branch or 'detached HEAD'}），"
+            f"拒絕發布 / Branch changed during review check (expected {branch}, "
+            f"got {current_branch or 'detached HEAD'})"
+        )
     local_head = git("rev-parse", "HEAD")
     if local_head != pr_head:
         scope = ", ".join(ticket_ids)
@@ -91,9 +111,124 @@ def require_branch_reviews(ticket_ids):
             f"請先推送或更新分支 / Local HEAD ({local_head[:7]}) does not match PR #{pr_number} head "
             f"({pr_head[:7]}); push or update the branch first"
         )
+    return ReviewState(branch=branch, pr_number=pr_number, commit=pr_head)
 
 
-def verify_supersede(ticket, old_version, fetched):
+def fetch_pr_head(pr_number, ticket_ids):
+    pr = tickets.gh_json(["pr", "view", str(pr_number), "--json", "state,headRefOid"])
+    if not isinstance(pr, dict) or not isinstance(pr.get("headRefOid"), str) or not pr["headRefOid"]:
+        raise tickets.TicketsUnreadable("PR 最新提交資料格式錯誤 / Invalid PR head response")
+    state = pr.get("state")
+    if state is not None and state != "OPEN":
+        scope = ", ".join(ticket_ids)
+        raise ValueError(
+            f"{scope} PR #{pr_number} 目前不是開啟狀態（{state}），拒絕發布 / "
+            f"PR #{pr_number} is no longer open ({state})"
+        )
+    return pr["headRefOid"]
+
+
+def verify_before_write(ticket_ids, review, old):
+    scope = ", ".join(ticket_ids)
+    current_branch = git("branch", "--show-current")
+    if current_branch != review.branch:
+        raise ValueError(
+            f"{scope} 目前分支已變更（原本 {review.branch}，現在 {current_branch or 'detached HEAD'}），"
+            f"拒絕發布 / Branch changed before write (expected {review.branch}, "
+            f"got {current_branch or 'detached HEAD'})"
+        )
+    current_head = git("rev-parse", "HEAD")
+    if current_head != review.commit:
+        raise ValueError(
+            f"{scope} 本機分支 HEAD 已從已審查提交 {review.commit[:7]} 變更為 {current_head[:7]}，"
+            f"拒絕發布 / Local HEAD changed from reviewed commit {review.commit[:7]} "
+            f"to {current_head[:7]}"
+        )
+    require_clean_product_files(ticket_ids)
+    staged = git("diff", "--cached", "--name-only", "--", *FILES, "TODOS.md")
+    if staged:
+        raise ValueError(
+            f"{scope} 發布檔案有尚未提交的暫存變更：{staged.replace(chr(10), ', ')} / "
+            f"Release files have staged changes: {staged.replace(chr(10), ', ')}"
+        )
+    for name in FILES:
+        try:
+            current_text = (ROOT / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(
+                f"{scope} 發布檔案 {name} 在安全測試後無法讀取：{exc} / "
+                f"Release file {name} could not be read before write: {exc}"
+            ) from None
+        if current_text != old[name]:
+            raise ValueError(
+                f"{scope} 發布檔案 {name} 在安全測試期間被修改，拒絕發布 / "
+                f"Release file {name} changed after prepare; release refused"
+            )
+    pr_head = fetch_pr_head(review.pr_number, ticket_ids)
+    if pr_head != review.commit:
+        raise ValueError(
+            f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
+            f"（已審查為 {review.commit[:7]}），拒絕發布 / "
+            f"PR #{review.pr_number} head changed to {pr_head[:7]} "
+            f"(reviewed {review.commit[:7]})"
+        )
+
+
+def read_git_blob(rev, path, ticket):
+    result = subprocess.run(
+        ["git", "cat-file", "blob", f"{rev}:{path}"],
+        cwd=ROOT, capture_output=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip() or "git cat-file failed"
+        raise ValueError(
+            f"{ticket} 無法讀取 origin/main 的 {path}：{detail} / "
+            f"Cannot read {path} from origin/main: {detail}"
+        )
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"{ticket} 無法解析 origin/main 的 {path}：{exc} / "
+            f"Cannot decode {path} from origin/main: {exc}"
+        ) from None
+
+
+def parse_origin_deliveries(text, origin_version, ticket):
+    open_fences = len(re.findall(r"(?m)^```json\b", text))
+    blocks = list(tickets.BLOCK.finditer(text))
+    if open_fences != len(blocks):
+        raise ValueError(
+            f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：JSON 區塊未完整封閉 / "
+            f"Cannot parse origin/main docs/development/deliveries.md: malformed JSON fence"
+        )
+    if not blocks and tuple(map(int, origin_version.split("."))) > (0, 3, 0):
+        raise ValueError(
+            f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：缺少交付紀錄 / "
+            f"Cannot parse origin/main docs/development/deliveries.md: no delivery records"
+        )
+    records = []
+    for match in blocks:
+        try:
+            record = json.loads(match[1])
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：{exc} / "
+                f"Cannot parse origin/main docs/development/deliveries.md: {exc}"
+            ) from None
+        if (not isinstance(record, dict)
+                or not isinstance(record.get("version"), str)
+                or not isinstance(record.get("work_ids"), list)
+                or not all(isinstance(item, str) for item in record["work_ids"])):
+            raise ValueError(
+                f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：紀錄格式錯誤 / "
+                f"Cannot parse origin/main docs/development/deliveries.md: invalid record format"
+            )
+        records.append(record)
+    return records
+
+
+def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD"):
     if not fetched:
         try:
             git("fetch", "origin", "main")
@@ -105,7 +240,7 @@ def verify_supersede(ticket, old_version, fetched):
     except ValueError:
         raise ValueError(f"{ticket} 找不到舊版本標籤 {old_tag} / Tag {old_tag} not found") from None
     in_branch = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", old_commit, "HEAD"],
+        ["git", "merge-base", "--is-ancestor", old_commit, reviewed_commit],
         cwd=ROOT, text=True, capture_output=True,
     )
     if in_branch.returncode != 0:
@@ -125,11 +260,72 @@ def verify_supersede(ticket, old_version, fetched):
         )
     if in_main.returncode != 1:
         raise ValueError(f"{ticket} 無法檢查 {old_tag} 是否已合併至 origin/main / Failed to check origin/main")
-    changed = git("diff", "--name-only", f"{old_commit}..HEAD").splitlines()
+    origin_version = read_git_blob(origin_main, "VERSION", ticket).strip()
+    if not SEMVER.fullmatch(origin_version):
+        raise ValueError(
+            f"{ticket} 無法解析 origin/main 的 VERSION：{origin_version!r} / "
+            f"Cannot parse origin/main VERSION: {origin_version!r}"
+        )
+    origin_changelog = read_git_blob(origin_main, "CHANGELOG.md", ticket)
+    if not re.search(r"(?m)^## Unreleased\s*$", origin_changelog):
+        raise ValueError(
+            f"{ticket} 無法解析 origin/main 的 CHANGELOG.md：缺少 ## Unreleased / "
+            f"Cannot parse origin/main CHANGELOG.md: missing ## Unreleased"
+        )
+    origin_deliveries = read_git_blob(origin_main, "docs/development/deliveries.md", ticket)
+    origin_records = parse_origin_deliveries(origin_deliveries, origin_version, ticket)
+    evidence = []
+    if origin_version == old_version:
+        evidence.append("VERSION")
+    if re.search(rf"(?m)^## {re.escape(old_version)}(?:\s|$)", origin_changelog):
+        evidence.append("CHANGELOG.md")
+    if any(rec["version"] == old_version and ticket in rec["work_ids"] for rec in origin_records):
+        evidence.append("docs/development/deliveries.md")
+    if evidence:
+        sources = ", ".join(evidence)
+        raise ValueError(
+            f"{ticket} 已有版本 {old_version} 且已合併至 main（origin/main 的 {sources} 已記錄） / "
+            f"{ticket} already has version {old_version} in origin/main ({sources})"
+        )
+    changed = git("diff", "--name-only", f"{old_commit}..{reviewed_commit}").splitlines()
     if not check_version.has_product_changes(changed):
         raise ValueError(
             f"{ticket} 在舊版本 {old_tag} 之後沒有產品程式碼變更 / "
             f"No product file changed after {old_tag}"
+        )
+
+
+def parse_commit_hash(commit_output):
+    first_line = commit_output.splitlines()[0] if commit_output else ""
+    match = re.match(r"^\[.*?\s([0-9a-f]{7,40})\] release:", first_line)
+    if match:
+        return git("rev-parse", "--verify", f"{match.group(1)}^{{commit}}")
+    return git("rev-parse", "HEAD")
+
+
+def verify_release_commit(ticket_ids, release_commit, reviewed_commit):
+    scope = ", ".join(ticket_ids)
+    parent_parts = git("rev-list", "--parents", "-n", "1", release_commit).split()
+    parents = parent_parts[1:] if len(parent_parts) > 1 else []
+    if not parent_parts or parent_parts[0] != release_commit or parents != [reviewed_commit]:
+        parent_desc = ", ".join(parent[:7] for parent in parents) if parents else "none"
+        raise ValueError(
+            f"{scope} 發布提交 {release_commit[:7]} ({release_commit}) 的父提交為 {parent_desc}，"
+            f"不是已審查提交 {reviewed_commit[:7]}；未建立標籤、未寫入 GitHub、也未移動分支，"
+            f"請檢查提交 {release_commit} / "
+            f"Release commit {release_commit[:7]} ({release_commit}) has parent {parent_desc}, "
+            f"not reviewed commit {reviewed_commit[:7]}; no tag created, nothing written to GitHub, "
+            f"branch not moved; inspect commit {release_commit}"
+        )
+    diff_output = git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", release_commit)
+    committed_files = {path for path in diff_output.split("\0") if path}
+    if committed_files != set(FILES):
+        detail = ", ".join(sorted(committed_files)) or "none"
+        raise ValueError(
+            f"{scope} 發布提交 {release_commit[:7]} ({release_commit}) 包含非預期的檔案變更（{detail}）；"
+            f"未建立標籤、未寫入 GitHub、也未移動分支，請檢查提交 {release_commit} / "
+            f"Release commit {release_commit[:7]} ({release_commit}) changed unexpected files ({detail}); "
+            f"no tag created, nothing written to GitHub, branch not moved; inspect commit {release_commit}"
         )
 
 
@@ -187,7 +383,7 @@ def prepare(args):
     selected = [tickets.lookup(rows, key) for key in args.ticket]
     tickets.require_complete(rows)
     require_clean_product_files(args.ticket)
-    require_branch_reviews(args.ticket)
+    review = require_branch_reviews(args.ticket)
     bullets = []
     fetched = False
     superseded_versions = set()
@@ -198,7 +394,7 @@ def prepare(args):
         if row["version"] != "-" and not tickets.older(row["version"], version):
             raise ValueError(f"{ticket} has version {row['version']}, which is not older than {version}")
         if not tickets.releasable(row):
-            verify_supersede(ticket, row["version"], fetched)
+            verify_supersede(ticket, row["version"], fetched, review.commit)
             fetched = True
             superseded_versions.add(row["version"])
         short_hash = ticket_hash(row["note"], ticket)
@@ -250,7 +446,7 @@ def prepare(args):
            "docs/development/deliveries.md": deliveries}
     if any(new[name] == old[name] for name in FILES):
         raise ValueError("A release file did not change")
-    return version, section, block, old, new, selected
+    return version, section, block, old, new, selected, review
 
 
 def main():
@@ -262,11 +458,12 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        version, section, block, old, new, selected = prepare(args)
+        version, section, block, old, new, selected, review = prepare(args)
         release_safety.require_pass(ROOT, git)
         if args.dry_run:
             print(version, section, block, sep="\n\n")
             return 0
+        verify_before_write(args.ticket, review, old)
         try:
             for name in FILES:
                 (ROOT / name).write_text(new[name], encoding="utf-8")
@@ -276,13 +473,15 @@ def main():
             for name in FILES:
                 (ROOT / name).write_text(old[name], encoding="utf-8")
             raise
-        git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
-        git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}")
+        commit_output = git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
+        release_commit = parse_commit_hash(commit_output)
+        verify_release_commit(args.ticket, release_commit, review.commit)
+        git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}", release_commit)
         # From here the release commit and the tag exist. Each failure below gives
         # the recovery commands and exit 3; the release must not run again.
-        commit = f"v{version}"  # the tag names the commit if the lookup below fails
+        commit = release_commit[:7] or f"v{version}"  # the tag names the commit if the lookup below fails
         try:
-            commit = git("rev-parse", "--short", "HEAD")
+            commit = git("rev-parse", "--short", release_commit)
             for row in selected:
                 tickets.released(row, version, commit)
             tickets.export()
