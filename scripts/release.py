@@ -31,10 +31,10 @@ class ReviewState:
 
 
 def git(*args):
-    result = subprocess.run(["git", *args], cwd=ROOT, text=True, capture_output=True)
+    result = subprocess.run(["git", *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"git {' '.join(args)} failed")
-    return result.stdout.strip()
+    return result.stdout if check_version.is_nul_command(args) else result.stdout.strip()
 
 
 def ticket_hash(text, ticket):
@@ -70,13 +70,11 @@ def find_open_pr(ticket_ids):
 def require_clean_product_files(ticket_ids):
     dirty = set()
     for extra in ((), ("--cached",)):
-        output = git("diff", *extra, "--no-renames", "--name-only", "-z")
-        for path in output.split("\0"):
-            if path and check_version.is_product_file(path):
+        for path in check_version.git_nul(git, "diff", *extra, "--no-renames", "--name-only"):
+            if check_version.is_product_file(path):
                 dirty.add(path)
-    untracked = git("ls-files", "--others", "--exclude-standard", "-z")
-    for path in untracked.split("\0"):
-        if path and check_version.is_product_file(path):
+    for path in check_version.git_nul(git, "ls-files", "--others", "--exclude-standard"):
+        if check_version.is_product_file(path):
             dirty.add(path)
     if dirty:
         scope = ", ".join(ticket_ids)
@@ -144,11 +142,12 @@ def verify_before_write(ticket_ids, review, old):
             f"to {current_head[:7]}"
         )
     require_clean_product_files(ticket_ids)
-    staged = git("diff", "--cached", "--name-only", "--", *FILES, "TODOS.md")
+    staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
+        names = ", ".join(staged)
         raise ValueError(
-            f"{scope} 發布檔案有尚未提交的暫存變更：{staged.replace(chr(10), ', ')} / "
-            f"Release files have staged changes: {staged.replace(chr(10), ', ')}"
+            f"{scope} 發布檔案有尚未提交的暫存變更：{names} / "
+            f"Release files have staged changes: {names}"
         )
     for name in FILES:
         try:
@@ -307,7 +306,7 @@ def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD"):
             f"{ticket} 已有版本 {old_version} 且已合併至 main（origin/main 的 {sources} 已記錄） / "
             f"{ticket} already has version {old_version} in origin/main ({sources})"
         )
-    changed = git("diff", "--name-only", f"{old_commit}..{reviewed_commit}").splitlines()
+    changed = check_version.git_nul(git, "diff", "--no-renames", "--name-only", f"{old_commit}..{reviewed_commit}")
     if not check_version.has_product_changes(changed):
         raise ValueError(
             f"{ticket} 在舊版本 {old_tag} 之後沒有產品程式碼變更 / "
@@ -337,8 +336,9 @@ def verify_release_commit(ticket_ids, release_commit, reviewed_commit):
             f"not reviewed commit {reviewed_commit[:7]}; no tag created, nothing written to GitHub, "
             f"branch not moved; inspect commit {release_commit}"
         )
-    diff_output = git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", release_commit)
-    committed_files = {path for path in diff_output.split("\0") if path}
+    committed_files = set(check_version.git_nul(
+        git, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", release_commit,
+    ))
     if committed_files != set(FILES):
         detail = ", ".join(sorted(committed_files)) or "none"
         raise ValueError(
@@ -417,9 +417,9 @@ def mark_delivery_not_shipped(deliveries, old_version, superseded_tickets, relea
 def prepare(args):
     if len(set(args.ticket)) != len(args.ticket):
         raise ValueError("Duplicate ticket ID")
-    staged = git("diff", "--cached", "--name-only", "--", *FILES, "TODOS.md")
+    staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
-        raise ValueError(f"Release files have staged changes: {staged.replace(chr(10), ', ')}")
+        raise ValueError(f"Release files have staged changes: {', '.join(staged)}")
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
     previous = old["VERSION"].strip()
     if not SEMVER.fullmatch(previous):
@@ -549,7 +549,7 @@ def main():
             for row in selected:
                 tickets.released(row, version, commit)
             tickets.export()
-            if git("status", "--porcelain", "--", "TODOS.md"):
+            if check_version.git_nul(git, "status", "--porcelain", "--no-renames", "--", "TODOS.md"):
                 git("commit", "--only", "-m", f"docs: ticket snapshot after {version}", "--", "TODOS.md")
         except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
             ids = " ".join(row["id"] for row in selected)

@@ -1438,3 +1438,106 @@ class ReleaseReviewOrderTests(unittest.TestCase):
                 for ticket_id in ticket_ids:
                     release.tickets.released(release.tickets.lookup(after_first, ticket_id), version, short_commit)
                 self.assertEqual(self.load_db()["comments"], comments_after_first)
+
+    def test_non_ascii_product_change_counts_in_supersede_and_check_version(self):
+        self.run_git(self.root, "config", "core.quotepath", "true")
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+
+        fix_sha = self.commit_file(
+            "scripts/測試.py", "value = 1\n",
+            "RIV-092 non-ascii product file\n\nWritten by: claude (m)",
+        )
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertTrue(any("產品程式碼變更但版本未更新" in err for err in errors), errors)
+        release.verify_supersede("RIV-092", "0.32.0", fetched=False, reviewed_commit=fix_sha)
+
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = fix_sha
+        data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+        with patch("builtins.print"):
+            code, stderr = self.run_release("--kind", "fix", "--title", "Non-ASCII path")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.1\n")
+
+    def test_space_path_change_counts_in_supersede_and_check_version(self):
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+
+        fix_sha = self.commit_file(
+            "scripts/my tool.py", "value = 1\n",
+            "RIV-092 space path\n\nWritten by: claude (m)",
+        )
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertTrue(any("產品程式碼變更但版本未更新" in err for err in errors), errors)
+        release.verify_supersede("RIV-092", "0.32.0", fetched=False, reviewed_commit=fix_sha)
+
+        self.setUp()
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+
+        leading_sha = self.commit_file(
+            " scripts/not_product.py", "value = 1\n",
+            "RIV-092 leading space path\n\nWritten by: claude (m)",
+        )
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertEqual(errors, [])
+        with self.assertRaises(ValueError):
+            release.verify_supersede("RIV-092", "0.32.0", fetched=False, reviewed_commit=leading_sha)
+
+        trailing_sha = self.commit_file(
+            "scripts/note.md ", "value = 2\n",
+            "RIV-092 trailing space path\n\nWritten by: claude (m)",
+        )
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertTrue(any("產品程式碼變更但版本未更新" in err for err in errors), errors)
+        release.verify_supersede("RIV-092", "0.32.0", fetched=False, reviewed_commit=trailing_sha)
+
+    def test_rename_product_to_non_product_counts_in_supersede_and_check_version(self):
+        self.run_git(self.root, "config", "diff.renames", "true")
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+
+        self.run_git(self.root, "mv", "scripts/feature.py", "docs/feature.py")
+        self.run_git(self.root, "commit", "-qm", "RIV-092 rename out\n\nWritten by: claude (m)")
+        rename_sha = self.run_git(self.root, "rev-parse", "HEAD")
+
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertTrue(any("產品程式碼變更但版本未更新" in err for err in errors), errors)
+        release.verify_supersede("RIV-092", "0.32.0", fetched=False, reviewed_commit=rename_sha)
+
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = rename_sha
+        data["pr_commits"].append(self.pr_commit_entry(rename_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+        with patch("builtins.print"):
+            code, stderr = self.run_release("--kind", "fix", "--title", "Rename out")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.1\n")
+
+    def test_dirty_non_ascii_product_file_refuses(self):
+        self.run_git(self.root, "config", "core.quotepath", "true")
+        target = self.root / "scripts/測試.py"
+        target.write_text("value = 1\n", encoding="utf-8")
+        self.assert_refused(1, ["RIV-092", "scripts/測試.py", "尚未提交的產品檔案變更"])
+
+        self.run_git(self.root, "add", "scripts/測試.py")
+        self.assert_refused(1, ["RIV-092", "scripts/測試.py", "尚未提交的產品檔案變更"])
+
+        self.run_git(self.root, "commit", "-qm", "RIV-092 add non-ascii\n\nWritten by: claude (m)")
+        new_sha = self.run_git(self.root, "rev-parse", "HEAD")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = new_sha
+        data["pr_commits"].append(self.pr_commit_entry(new_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+
+        target.write_text("value = 2\n", encoding="utf-8")
+        self.assert_refused(1, ["RIV-092", "scripts/測試.py", "尚未提交的產品檔案變更"])

@@ -21,11 +21,22 @@ def has_product_changes(paths):
     return any(is_product_file(path) for path in paths)
 
 
+def is_nul_command(args):
+    options = args[:args.index("--")] if "--" in args else args
+    return "-z" in options
+
+
 def git(*args):
-    result = subprocess.run(["git", *args], cwd=ROOT, text=True, capture_output=True)
+    result = subprocess.run(["git", *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"git {' '.join(args)} failed")
-    return result.stdout.strip()
+    return result.stdout if is_nul_command(args) else result.stdout.strip()
+
+
+def git_nul(run_git, *args):
+    cmd = args if is_nul_command(args) else (args[0], "-z", *args[1:])
+    output = run_git(*cmd)
+    return [entry for entry in output.split("\0") if entry]
 
 
 def check(since_tag=False):
@@ -71,7 +82,7 @@ def check(since_tag=False):
             else:
                 raise
         if tag:
-            changed = git("diff", "--name-only", f"{tag}..HEAD").splitlines()
+            changed = git_nul(git, "diff", "--no-renames", "--name-only", f"{tag}..HEAD")
             product_changed = has_product_changes(changed)
             if product_changed and version == tag[1:]:
                 errors.append("產品程式碼變更但版本未更新 / Product code changed since the newest tag without a VERSION bump")
