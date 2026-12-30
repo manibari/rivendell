@@ -23,6 +23,16 @@ class ReleaseTests(unittest.TestCase):
             release, "require_branch_reviews",
             return_value=release.ReviewState(branch="feat/test", pr_number=1, commit="base123"),
         ))
+        blobs = {
+            "VERSION": "0.3.0\n",
+            "CHANGELOG.md": "# Changelog\n\n## Unreleased\n",
+            "docs/development/deliveries.md": "",
+        }
+        self.enterContext(patch.object(
+            release.release_guard,
+            "read_git_blob",
+            side_effect=lambda _root, _rev, path, _ticket, **_kw: blobs[path],
+        ))
         from scripts import pr_flow_branch
 
         self.enterContext(patch.object(pr_flow_branch, "require_reviews", return_value="base123"))
@@ -165,9 +175,16 @@ class SafetyGateTests(unittest.TestCase):
         self.enterContext(patch("sys.argv", ["release", "--ticket", "RIV-067",
                                              "--kind", "fix", "--title", "Test"]))
         self.git = self.enterContext(patch.object(release, "git", return_value=str(self.main / ".git")))
-        self.enterContext(patch.object(release, "prepare", return_value=(
-            "1.0.0", "", "", self.old, dict.fromkeys(release.FILES, "after"), [],
-            release.ReviewState("feat/test", 1, "base123"))))
+        self.enterContext(patch.object(release, "plan_release", return_value=release.ReleasePlan(
+            version="1.0.0",
+            section="",
+            block="",
+            old=self.old,
+            new=dict.fromkeys(release.FILES, "after"),
+            selected=[],
+            review=release.ReviewState("feat/test", 1, "base123"),
+            superseded_versions=(),
+        )))
         self.enterContext(patch.object(release.tickets, "export"))
 
     def interpreter(self, root):
@@ -1479,7 +1496,8 @@ class ReleaseReviewOrderTests(unittest.TestCase):
 
                 title = f"Property {case}"
                 args = SimpleNamespace(ticket=ticket_ids, kind=kind, title=title, deployed=None)
-                version, _, _, _, new, _, _ = release.prepare(args)
+                plan = release.plan_release(args)
+                version, new = plan.version, plan.new
 
                 # Fail between the tag and the GitHub issue update (partial for 2 tickets, full for 1).
                 fail_env = {"FAKE_GH_FAIL_ISSUE": "139"} if len(ticket_ids) > 1 else {"FAKE_GH_FAIL": "issue_write"}
@@ -2362,23 +2380,38 @@ with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
         self.assertNotIn("remove-label", labels)
         self.assertNotIn("status:in-progress", labels)
 
-    def test_issue_status_or_version_conflict_during_safety_tests_exits_3_with_recovery(self):
+    def test_issue_status_or_version_conflict_before_lock_refuses_and_after_tag_exits_3(self):
         for scenario in ("closed", "version_changed"):
-            with self.subTest(scenario=scenario):
+            def apply_mutation(mode=scenario):
+                live = self.load_db()
+                if mode == "closed":
+                    live["issues"][0]["state"] = "CLOSED"
+                    live["issues"][0]["stateReason"] = "COMPLETED"
+                else:
+                    live["issues"][0]["body"] = live["issues"][0]["body"].replace("version: -", "version: 0.33.0")
+                    live["issues"][0]["labels"].append({"name": "status:review"})
+                self.save_db(live)
+
+            with self.subTest(phase="before_lock", scenario=scenario):
                 self.setUp()
-
-                def mutate_issue(*args, mode=scenario, **kwargs):
-                    live = self.load_db()
-                    if mode == "closed":
-                        live["issues"][0]["state"] = "CLOSED"
-                        live["issues"][0]["stateReason"] = "COMPLETED"
-                    else:
-                        live["issues"][0]["body"] = live["issues"][0]["body"].replace("version: -", "version: 0.33.0")
-                        live["issues"][0]["labels"].append({"name": "status:review"})
-                    self.save_db(live)
-
-                self.safety.side_effect = mutate_issue
+                before = self.snapshot()
+                self.safety.side_effect = lambda *_args, fn=apply_mutation, **_kwargs: fn()
                 code, stderr = self.run_release()
+                self.assertEqual(code, 1, stderr)
+                self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+                self.assertEqual(self.snapshot(), before)
+                self.assert_no_temp_files()
+
+            with self.subTest(phase="after_tag", scenario=scenario):
+                self.setUp()
+                real_released = release.tickets.released
+
+                def mutate_after_tag(*args, fn=apply_mutation, **kwargs):
+                    fn()
+                    return real_released(*args, **kwargs)
+
+                with patch.object(release.tickets, "released", side_effect=mutate_after_tag):
+                    code, stderr = self.run_release()
                 self.assertEqual(code, 3, stderr)
                 self.assertIn("mark-released RIV-NNN 0.32.0", stderr)
                 self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
@@ -2634,3 +2667,225 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         self.assert_no_temp_files()
         with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
             pass
+
+    def test_hanging_git_fetch_inside_lock_times_out_and_releases_lock(self):
+        import time
+        from scripts import release_guard
+
+        slow_upload = self.temp / "slow-upload-pack.sh"
+        slow_upload.write_text("#!/bin/sh\nsleep 3\nexec git-upload-pack \"$@\"\n", encoding="utf-8")
+        slow_upload.chmod(0o755)
+
+        def enable_slow_fetch(*_args, **_kwargs):
+            self.run_git(self.root, "config", "remote.origin.uploadpack", str(slow_upload))
+
+        self.safety.side_effect = enable_slow_fetch
+        before = self.snapshot()
+        started = time.monotonic()
+        with patch.object(release, "REVIEW_TIMEOUT_SECONDS", 0.25, create=True):
+            code, stderr = self.run_release()
+        elapsed = time.monotonic() - started
+        self.assertEqual(code, 2, stderr)
+        self.assertIn("逾時", stderr)
+        self.assertLess(elapsed, 2.0, f"hanging git fetch took {elapsed:.2f}s")
+        self.assertEqual(self.snapshot(), before)
+        self.assert_no_temp_files()
+        with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
+            pass
+
+    def local_state_snapshot(self):
+        files = {name: (self.root / name).read_bytes() for name in (*release.FILES, "TODOS.md")}
+        tags = {}
+        for tag in self.run_git(self.root, "tag", "--list").splitlines():
+            if tag:
+                tags[tag] = self.run_git(self.root, "rev-parse", f"{tag}^{{commit}}")
+        head = self.run_git(self.root, "rev-parse", "HEAD")
+        branch_commits = self.run_git(self.root, "rev-list", "--branches").splitlines()
+        db = self.load_db()
+        return files, tags, head, branch_commits, db["writes"], db["comments"]
+
+    def push_origin_main_without_fetch(self, updates):
+        clone = self.temp / f"origin-main-nofetch-{len(list(self.temp.glob('origin-main-nofetch-*')))}"
+        self.run_git(self.temp, "clone", "-q", "-b", "main", str(self.origin), str(clone))
+        self.run_git(clone, "config", "user.name", "Test")
+        self.run_git(clone, "config", "user.email", "test@example.org")
+        self.run_git(clone, "config", "commit.gpgSign", "false")
+        for rel_path, content in updates.items():
+            target = clone / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        self.run_git(clone, "add", "-A")
+        self.run_git(clone, "commit", "-qm", "concurrent main update")
+        self.run_git(clone, "push", "-q", "origin", "main")
+
+    def test_state_changes_during_safety_or_lock_wait_refuse_with_nothing_written(self):
+        import sys
+        import threading
+        import time
+        from contextlib import contextmanager
+        from scripts import release_guard
+
+        def mutate_ticket_closed():
+            live = self.load_db()
+            live["issues"][0]["state"] = "CLOSED"
+            live["issues"][0]["stateReason"] = "COMPLETED"
+            self.save_db(live)
+
+        def mutate_ticket_gets_version():
+            live = self.load_db()
+            live["issues"][0]["body"] = live["issues"][0]["body"].replace("version: -", "version: 0.33.0")
+            live["issues"][0]["labels"].append({"name": "status:review"})
+            self.save_db(live)
+
+        def mutate_ticket_back_to_in_progress():
+            live = self.load_db()
+            live["issues"][0]["labels"] = [
+                item for item in live["issues"][0]["labels"] if item["name"] != "status:review"
+            ] + [{"name": "status:in-progress"}]
+            self.save_db(live)
+
+        def mutate_body_changes_changelog():
+            live = self.load_db()
+            live["issues"][0]["body"] = live["issues"][0]["body"] + "\ncommit deadbee\n"
+            self.save_db(live)
+
+        def mutate_body_malformed():
+            live = self.load_db()
+            live["issues"][0]["body"] = "zh: 標題\nmodule: release\n<!--note-->version: -\n\n內文\n"
+            self.save_db(live)
+
+        def mutate_review_verdict():
+            live = self.load_db()
+            live["pr_comments"].append(
+                self.review_comment("codex", "2026-12-29T06:00:00Z", verdict="changes_needed")
+            )
+            self.save_db(live)
+
+        def mutate_pr_head():
+            live = self.load_db()
+            live["prs"][0]["headRefOid"] = "deadbeef" * 5
+            self.save_db(live)
+
+        def mutate_main_gets_old_version():
+            self.run_git(self.root, "push", "-q", "origin", "refs/tags/v0.32.0^{commit}:refs/heads/main")
+
+        def mutate_main_gets_new_version():
+            self.push_origin_main_without_fetch({
+                "VERSION": "0.32.0\n",
+                "CHANGELOG.md": (
+                    "# Changelog\n\n## Unreleased\n\n"
+                    "## 0.32.0 — Other — 2026-12-29\n\n- RIV-099 OTHER: Other\n\n"
+                    "## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n"
+                ),
+                "docs/development/deliveries.md": (
+                    '# Deliveries\n\n'
+                    '```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+                    '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n\n'
+                    '```json\n{"version": "0.32.0", "delivered_on": "2026-12-29", '
+                    '"verified_on": null, "work_ids": ["RIV-099"]}\n```\n'
+                ),
+            })
+
+        def mutate_tag_taken():
+            self.run_git(self.root, "tag", "-a", "v0.32.0", "-m", "taken", "HEAD")
+
+        cases = (
+            ("ticket_closed", False, mutate_ticket_closed, ()),
+            ("ticket_gets_version", False, mutate_ticket_gets_version, ()),
+            ("ticket_back_to_in_progress", True, mutate_ticket_back_to_in_progress, ("請重新執行發布", "被取代版本")),
+            ("body_changelog", False, mutate_body_changes_changelog, ("請重新執行發布", "CHANGELOG.md")),
+            ("body_malformed", False, mutate_body_malformed, ()),
+            ("review_verdict", False, mutate_review_verdict, ()),
+            ("pr_head", False, mutate_pr_head, ()),
+            ("main_gets_old_version", True, mutate_main_gets_old_version, ("0.32.0", "main")),
+            ("main_gets_new_version", False, mutate_main_gets_new_version, ("0.32.0", "origin/main")),
+            ("tag_taken", False, mutate_tag_taken, ("v0.32.0",)),
+        )
+        repo_source = Path(__file__).resolve().parents[1]
+        holder_code = (
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from scripts import release_guard\n"
+            "signal = Path(sys.argv[3])\n"
+            "with release_guard.acquire_release_lock(Path(sys.argv[2]), ['RIV-093']):\n"
+            "    print('LOCKED', flush=True)\n"
+            "    deadline = time.monotonic() + 15.0\n"
+            "    while not signal.exists():\n"
+            "        if time.monotonic() > deadline:\n"
+            "            raise RuntimeError('timed out waiting for release signal')\n"
+            "        time.sleep(0.01)\n"
+        )
+
+        for phase in ("during_safety", "waiting_for_lock"):
+            for name, use_supersede, mutate, expected_parts in cases:
+                with self.subTest(phase=phase, case=name):
+                    self.setUp()
+                    extra = ()
+                    if use_supersede:
+                        self.prepare_supersede_candidate()
+                        extra = ("--kind", "fix", "--title", "Supersede check")
+                    before_db = self.load_db()
+                    before_writes = list(before_db["writes"])
+                    before_comments = list(before_db["comments"])
+                    after_mutate = {}
+
+                    if phase == "during_safety":
+                        def run_in_safety(*_args, fn=mutate, **_kwargs):
+                            fn()
+                            after_mutate["state"] = self.local_state_snapshot()
+
+                        self.safety.side_effect = run_in_safety
+                        code, stderr = self.run_release(*extra)
+                    else:
+                        release_signal = self.temp / f"unlock-{name}.go"
+                        holder = subprocess.Popen(
+                            [sys.executable, "-c", holder_code, str(repo_source), str(self.root), str(release_signal)],
+                            cwd=self.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        )
+                        real_acquire = release_guard.acquire_release_lock
+                        worker_errors = []
+                        worker_holder = {}
+
+                        @contextmanager
+                        def mutate_while_blocked(*args, fn=mutate, sig=release_signal, **kwargs):
+                            def worker():
+                                try:
+                                    time.sleep(0.05)
+                                    fn()
+                                    after_mutate["state"] = self.local_state_snapshot()
+                                except BaseException as exc:
+                                    worker_errors.append(exc)
+                                finally:
+                                    sig.write_text("go", encoding="utf-8")
+
+                            thread = threading.Thread(target=worker)
+                            worker_holder["thread"] = thread
+                            thread.start()
+                            with real_acquire(*args, **kwargs) as lock_path:
+                                yield lock_path
+
+                        try:
+                            self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+                            with patch.object(release_guard, "acquire_release_lock", side_effect=mutate_while_blocked):
+                                code, stderr = self.run_release(*extra)
+                            worker_holder["thread"].join(timeout=5)
+                            self.assertEqual(worker_errors, [])
+                            holder.wait(timeout=5)
+                            self.assertEqual(holder.returncode, 0, holder.stderr.read())
+                        finally:
+                            if holder.poll() is None:
+                                holder.kill()
+                                holder.wait()
+                            if holder.stdout is not None:
+                                holder.stdout.close()
+                            if holder.stderr is not None:
+                                holder.stderr.close()
+
+                    self.assertEqual(code, 1, stderr)
+                    for part in expected_parts:
+                        self.assertIn(part, stderr)
+                    self.assertEqual(self.local_state_snapshot(), after_mutate["state"])
+                    self.assertEqual(self.load_db()["writes"], before_writes)
+                    self.assertEqual(self.load_db()["comments"], before_comments)
+                    self.assert_no_temp_files()

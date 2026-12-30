@@ -61,13 +61,23 @@ def gh_deadline(timeout: float | None):
         _GH_STATE.deadline = previous
 
 
+def remaining_deadline():
+    deadline = getattr(_GH_STATE, "deadline", None)
+    if deadline is None:
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise GhTimeoutError("network operation timed out")
+    return remaining
+
+
 def gh_json(args: list[str], *, input: str | None = None, timeout: float | None = None):
     effective_timeout = timeout
-    deadline = getattr(_GH_STATE, "deadline", None)
-    if deadline is not None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise GhTimeoutError(f"{args[0]} timed out")
+    try:
+        remaining = remaining_deadline()
+    except GhTimeoutError:
+        raise GhTimeoutError(f"{args[0]} timed out") from None
+    if remaining is not None:
         effective_timeout = remaining if effective_timeout is None else min(effective_timeout, remaining)
     run_kwargs = {}
     if effective_timeout is not None:

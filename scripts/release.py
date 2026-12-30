@@ -35,8 +35,28 @@ class ReviewState:
     commit: str
 
 
+@dataclass(frozen=True)
+class ReleasePlan:
+    version: str
+    section: str
+    block: str
+    old: dict
+    new: dict
+    selected: list
+    review: ReviewState
+    superseded_versions: tuple
+
+
 def git(*args):
-    result = subprocess.run(["git", *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True)
+    timeout = tickets.remaining_deadline()
+    run_kwargs = {"timeout": timeout} if timeout is not None else {}
+    try:
+        result = subprocess.run(
+            ["git", *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True, **run_kwargs,
+        )
+    except subprocess.TimeoutExpired as exc:
+        command = args[0] if args else "git"
+        raise tickets.GhTimeoutError(f"git {command} timed out") from exc
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout if check_version.is_nul_command(args) else result.stdout.strip()
@@ -63,7 +83,10 @@ def find_open_pr(ticket_ids):
     if not isinstance(prs, list):
         raise tickets.TicketsUnreadable("PR 清單資料格式錯誤 / Invalid PR list response")
     if not prs:
-        raise ValueError(f"{scope} 分支 {branch} 沒有開啟中的 PR / No open pull request for branch {branch}")
+        raise ValueError(
+            f"{scope} 分支 {branch} 沒有開啟中的 PR（PR 未開啟） / "
+            f"No open pull request for branch {branch}"
+        )
     if len(prs) > 1:
         raise ValueError(f"{scope} 分支 {branch} 有多筆開啟中的 PR / Multiple open pull requests for branch {branch}")
     entry = prs[0]
@@ -184,47 +207,6 @@ def _check_selected_body(rows, row, version):
     tickets.replace_version_line(raw_body, row, version)
 
 
-def verify_tickets_before_write(selected, version):
-    rows = tickets.read_tickets()
-    tickets.require_complete(rows)
-    for row in selected:
-        fresh = tickets.lookup(rows, row["id"])
-        if "number" in row and fresh["number"] != row["number"]:
-            raise ValueError(
-                f"{row['id']} 票號對應的 issue 編號已變更（#{row['number']} -> #{fresh['number']}） / "
-                f"{row['id']} issue number changed (#{row['number']} -> #{fresh['number']})"
-            )
-        _check_selected_body(rows, fresh, version)
-
-
-def verify_reviews_before_write(ticket_ids, review, *, timeout=None, selected=None, version=None):
-    scope = ", ".join(ticket_ids)
-    limit = REVIEW_TIMEOUT_SECONDS if timeout is None else timeout
-    if __package__:
-        from . import pr_flow, pr_flow_branch
-    else:
-        import pr_flow
-        import pr_flow_branch
-    try:
-        with tickets.gh_deadline(limit):
-            pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
-            if pr_head != review.commit:
-                raise ValueError(
-                    f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
-                    f"（已審查為 {review.commit[:7]}），拒絕發布 / "
-                    f"PR #{review.pr_number} head changed to {pr_head[:7]} "
-                    f"(reviewed {review.commit[:7]})"
-                )
-            if selected is not None and version is not None:
-                verify_tickets_before_write(selected, version)
-    except tickets.GhTimeoutError:
-        seconds_text = f"{limit:g}"
-        raise tickets.TicketsUnreadable(
-            f"審查與票單讀取逾時（超過 {seconds_text} 秒），已釋放鎖定且未寫入任何檔案 / "
-            f"Review and ticket read timed out after {seconds_text}s; lock released and nothing written"
-        ) from None
-
-
 def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_paths=()):
     scope = ", ".join(ticket_ids)
     if version is not None and subprocess.run(
@@ -271,11 +253,6 @@ def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_p
                 f"{scope} 發布檔案 {name} 在安全測試期間被修改，拒絕發布 / "
                 f"Release file {name} changed after prepare; release refused"
             )
-
-
-def verify_before_write(ticket_ids, review, old):
-    verify_reviews_before_write(ticket_ids, review)
-    verify_local_before_write(ticket_ids, review, old)
 
 
 def restore_written_files(written, old, new):
@@ -325,7 +302,7 @@ def parse_origin_deliveries(text, origin_version, ticket):
     return release_guard.parse_origin_deliveries(text, origin_version, ticket)
 
 
-def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origin_main=None):
+def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origin_main=None, origin_state=None):
     if origin_main is None:
         origin_main = release_guard.resolve_origin_main(ROOT, ticket, fetch=not fetched, git_fn=git)
     old_tag = f"v{old_version}"
@@ -340,7 +317,13 @@ def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origi
     if in_branch.returncode != 0:
         raise ValueError(f"{ticket} 舊版本 {old_tag} 不在目前分支上 / Tag {old_tag} is not on the current branch")
     release_guard.check_old_version_not_in_origin_main(
-        ROOT, ticket, old_version, old_commit=old_commit, origin_main=origin_main, git_fn=git,
+        ROOT,
+        ticket,
+        old_version,
+        old_commit=old_commit,
+        origin_main=origin_main,
+        git_fn=git,
+        origin_state=origin_state,
     )
     changed = check_version.git_nul(git, "diff", "--no-renames", "--name-only", f"{old_commit}..{reviewed_commit}")
     if not check_version.has_product_changes(changed):
@@ -451,9 +434,10 @@ def mark_delivery_not_shipped(deliveries, old_version, superseded_tickets, relea
     return deliveries[:target_match.start()] + replacement + deliveries[target_match.end():]
 
 
-def prepare(args):
+def plan_release(args):
     if len(set(args.ticket)) != len(args.ticket):
         raise ValueError("Duplicate ticket ID")
+    scope = ", ".join(args.ticket)
     staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
         raise ValueError(f"Release files have staged changes: {', '.join(staged)}")
@@ -461,20 +445,24 @@ def prepare(args):
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
     previous = old["VERSION"].strip()
     if not SEMVER.fullmatch(previous):
-        raise ValueError("VERSION must use MAJOR.MINOR.PATCH")
+        raise ValueError(f"{scope} VERSION 格式錯誤，須為 MAJOR.MINOR.PATCH / VERSION must use MAJOR.MINOR.PATCH")
     major, minor, patch = map(int, previous.split("."))
     version = f"{major}.{minor + 1}.0" if args.kind == "feature" else f"{major}.{minor}.{patch + 1}"
     if subprocess.run(["git", "show-ref", "--verify", "--quiet", f"refs/tags/v{version}"],
                       cwd=ROOT).returncode == 0:
-        raise ValueError(f"Tag v{version} already exists")
+        raise ValueError(
+            f"{scope} 標籤 v{version} 已存在，未寫入任何檔案；請重新執行發布以取得下一個版本號 / "
+            f"Tag v{version} already exists; nothing written; run release again to take the next version number"
+        )
 
     rows = tickets.read_tickets()
     selected = [tickets.lookup(rows, key) for key in args.ticket]
     tickets.require_complete(rows)
     require_clean_product_files(args.ticket)
     review = require_branch_reviews(args.ticket)
+    origin_main = release_guard.resolve_origin_main(ROOT, scope, fetch=True, git_fn=git)
+    origin_state = release_guard.read_origin_main_state(ROOT, origin_main, scope)
     bullets = []
-    origin_main = None
     superseded_versions = set()
     superseded_tickets = []
     for row in selected:
@@ -484,8 +472,13 @@ def prepare(args):
         if row["version"] != "-" and not tickets.older(row["version"], version):
             raise ValueError(f"{ticket} has version {row['version']}, which is not older than {version}")
         if not tickets.releasable(row):
-            origin_main = verify_supersede(
-                ticket, row["version"], origin_main is not None, review.commit, origin_main=origin_main,
+            verify_supersede(
+                ticket,
+                row["version"],
+                True,
+                review.commit,
+                origin_main=origin_main,
+                origin_state=origin_state,
             )
             superseded_versions.add(row["version"])
             superseded_tickets.append(ticket)
@@ -498,6 +491,13 @@ def prepare(args):
             f"Cannot supersede multiple unshipped versions: {names}"
         )
     superseded_version = next(iter(superseded_versions), None)
+    release_guard.check_version_not_in_origin_main(
+        ROOT,
+        scope,
+        version,
+        origin_main=origin_main,
+        origin_state=origin_state,
+    )
 
     changelog = old["CHANGELOG.md"]
     if superseded_version:
@@ -543,7 +543,64 @@ def prepare(args):
            "docs/development/deliveries.md": deliveries}
     if any(new[name] == old[name] for name in FILES):
         raise ValueError("A release file did not change")
-    return version, section, block, old, new, selected, review
+    return ReleasePlan(
+        version=version,
+        section=section,
+        block=block,
+        old=old,
+        new=new,
+        selected=selected,
+        review=review,
+        superseded_versions=tuple(sorted(superseded_versions)),
+    )
+
+
+def plan_release_in_lock(args, *, timeout=None):
+    limit = REVIEW_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        with tickets.gh_deadline(limit):
+            return plan_release(args)
+    except tickets.GhTimeoutError:
+        seconds_text = f"{limit:g}"
+        raise tickets.TicketsUnreadable(
+            f"發布鎖定內同步與讀取逾時（超過 {seconds_text} 秒），已釋放鎖定且未寫入任何檔案 / "
+            f"Release lock network read timed out after {seconds_text}s; lock released and nothing written"
+        ) from None
+
+
+def _ticket_plan_state(selected):
+    return tuple((row["id"], row.get("number"), row["version"], row["status"]) for row in selected)
+
+
+def compare_plans(ticket_ids, first, second):
+    changes = []
+    if first.review.commit != second.review.commit:
+        changes.append(
+            f"已審查提交（{first.review.commit[:7]} -> {second.review.commit[:7]}） / reviewed commit"
+        )
+    if first.review.branch != second.review.branch:
+        changes.append(f"分支（{first.review.branch} -> {second.review.branch}） / branch")
+    if first.review.pr_number != second.review.pr_number:
+        changes.append(f"PR 編號（#{first.review.pr_number} -> #{second.review.pr_number}） / PR number")
+    if first.version != second.version:
+        changes.append(f"版本號（{first.version} -> {second.version}） / version")
+    if _ticket_plan_state(first.selected) != _ticket_plan_state(second.selected):
+        changes.append("票單狀態或版本 / selected tickets")
+    if first.superseded_versions != second.superseded_versions:
+        before_sup = ", ".join(first.superseded_versions) or "無"
+        after_sup = ", ".join(second.superseded_versions) or "無"
+        changes.append(f"被取代版本（{before_sup} -> {after_sup}） / superseded versions")
+    for name in FILES:
+        if first.new[name] != second.new[name]:
+            changes.append(f"發布檔案 {name} / release file {name}")
+    if changes:
+        scope = ", ".join(ticket_ids)
+        detail = "、".join(changes)
+        raise ValueError(
+            f"{scope} 發布計畫在安全測試或等待鎖定期間已變更（{detail}），"
+            f"未寫入任何檔案，請重新執行發布 / "
+            f"Release plan changed before write ({detail}); nothing written; a new run is needed"
+        )
 
 
 def main():
@@ -555,26 +612,26 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        version, section, block, old, new, selected, review = prepare(args)
+        plan = plan_release(args)
         release_safety.require_pass(ROOT, git)
         if args.dry_run:
-            print(version, section, block, sep="\n\n")
+            print(plan.version, plan.section, plan.block, sep="\n\n")
             return 0
         with release_guard.acquire_release_lock(ROOT, args.ticket, git_fn=git):
-            verify_reviews_before_write(
-                args.ticket,
-                review,
-                selected=selected,
-                version=version,
-            )
+            second_plan = plan_release_in_lock(args)
+            compare_plans(args.ticket, plan, second_plan)
             require_regular_release_files(args.ticket)
             staged_temps = {}
             try:
                 for name in FILES:
-                    staged_temps[name] = write_temp_file(ROOT / name, new[name], name)
+                    staged_temps[name] = write_temp_file(ROOT / name, second_plan.new[name], name)
                 temp_relpaths = tuple(path.relative_to(ROOT).as_posix() for path in staged_temps.values())
                 verify_local_before_write(
-                    args.ticket, review, old, version=version, ignore_paths=temp_relpaths,
+                    args.ticket,
+                    second_plan.review,
+                    plan.old,
+                    version=second_plan.version,
+                    ignore_paths=temp_relpaths,
                 )
                 replaced = set()
                 try:
@@ -585,7 +642,7 @@ def main():
                 except OSError as exc:
                     cleanup_temp_files(staged_temps.values())
                     staged_temps.clear()
-                    kept = restore_written_files(replaced, old, new)
+                    kept = restore_written_files(replaced, plan.old, second_plan.new)
                     if kept:
                         names = ", ".join(kept)
                         raise ValueError(
@@ -595,30 +652,32 @@ def main():
                     raise
             finally:
                 cleanup_temp_files(staged_temps.values())
-            commit_output = git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
+            commit_output = git(
+                "commit", "--only", "-m", f"release: {second_plan.version} — {args.title}", "--", *FILES,
+            )
             release_commit = parse_commit_hash(commit_output)
-            verify_release_commit(args.ticket, release_commit, review.commit)
-            git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}", release_commit)
+            verify_release_commit(args.ticket, release_commit, second_plan.review.commit)
+            git("tag", "-a", f"v{second_plan.version}", "-m", f"{second_plan.version} — {args.title}", release_commit)
         # From here the release commit and the tag exist. Each failure below gives
         # the recovery commands and exit 3; the release must not run again.
-        commit = release_commit[:7] or f"v{version}"  # the tag names the commit if the lookup below fails
+        commit = release_commit[:7] or f"v{second_plan.version}"  # the tag names the commit if the lookup below fails
         try:
             commit = git("rev-parse", "--short", release_commit)
-            for row in selected:
-                tickets.released(row, version, commit)
+            for row in second_plan.selected:
+                tickets.released(row, second_plan.version, commit)
             tickets.export()
             if check_version.git_nul(git, "status", "--porcelain", "--no-renames", "--", "TODOS.md"):
-                git("commit", "--only", "-m", f"docs: ticket snapshot after {version}", "--", "TODOS.md")
+                git("commit", "--only", "-m", f"docs: ticket snapshot after {second_plan.version}", "--", "TODOS.md")
         except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
-            ids = " ".join(row["id"] for row in selected)
-            print(f"版本 {version} 已建立，但後續步驟失敗：{exc} / "
-                  f"Release {version} exists, but a later step failed: {exc}\n"
+            ids = " ".join(row["id"] for row in second_plan.selected)
+            print(f"版本 {second_plan.version} 已建立，但後續步驟失敗：{exc} / "
+                  f"Release {second_plan.version} exists, but a later step failed: {exc}\n"
                   f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
-                  f"python3 scripts/tickets.py mark-released RIV-NNN {version} {commit}\n"
-                  f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {version}' -- TODOS.md",
+                  f"python3 scripts/tickets.py mark-released RIV-NNN {second_plan.version} {commit}\n"
+                  f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {second_plan.version}' -- TODOS.md",
                   file=sys.stderr)
             return 3
-        print(f"已建立版本 {version} / Created release {version}")
+        print(f"已建立版本 {second_plan.version} / Created release {second_plan.version}")
         return 0
     except tickets.InvalidForm:
         print("票單不完整，已停止出版本", file=sys.stderr)

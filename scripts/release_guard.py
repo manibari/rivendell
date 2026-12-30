@@ -96,6 +96,10 @@ def parse_origin_deliveries(text, origin_version, ticket):
     return [record for _, record in parsed]
 
 
+def _version_tuple(version):
+    return tuple(int(part) for part in version.split("."))
+
+
 def resolve_origin_main(root, ticket, *, fetch=False, git_fn=None):
     runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
     if fetch:
@@ -103,15 +107,97 @@ def resolve_origin_main(root, ticket, *, fetch=False, git_fn=None):
             runner("fetch", "origin", "+refs/heads/main:refs/remotes/origin/main")
         except ValueError as exc:
             raise ValueError(
-                f"{ticket} 無法同步 origin/main，不能重標版本：{exc} / "
+                f"{ticket} 無法同步 origin/main：{exc} / "
                 f"Failed to fetch origin/main: {exc}"
             ) from None
     try:
         return runner("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
     except ValueError:
         raise ValueError(
-            f"{ticket} 找不到 origin/main，不能確認舊版本是否已合併 / Missing origin/main"
+            f"{ticket} 找不到 origin/main / Missing origin/main"
         ) from None
+
+
+def read_origin_main_state(root, origin_main, scope):
+    origin_version = read_git_blob(root, origin_main, "VERSION", scope).strip()
+    if not SEMVER.fullmatch(origin_version):
+        raise ValueError(
+            f"{scope} 無法解析 origin/main 的 VERSION：{origin_version!r} / "
+            f"Cannot parse origin/main VERSION: {origin_version!r}"
+        )
+    origin_changelog = read_git_blob(root, origin_main, "CHANGELOG.md", scope)
+    if not re.search(r"(?m)^## Unreleased\s*$", origin_changelog):
+        raise ValueError(
+            f"{scope} 無法解析 origin/main 的 CHANGELOG.md：缺少 ## Unreleased / "
+            f"Cannot parse origin/main CHANGELOG.md: missing ## Unreleased"
+        )
+    origin_deliveries = read_git_blob(root, origin_main, "docs/development/deliveries.md", scope)
+    origin_records = parse_origin_deliveries(origin_deliveries, origin_version, scope)
+    return origin_version, origin_changelog, origin_records
+
+
+def check_version_not_in_origin_main(
+    root,
+    scope,
+    version,
+    *,
+    origin_main=None,
+    fetch=False,
+    git_fn=None,
+    origin_state=None,
+):
+    if origin_main is None:
+        origin_main = resolve_origin_main(root, scope, fetch=fetch, git_fn=git_fn)
+    if origin_state is None:
+        origin_state = read_origin_main_state(root, origin_main, scope)
+    origin_version, origin_changelog, origin_records = origin_state
+    evidence = []
+    if origin_version == version:
+        evidence.append("VERSION")
+    if re.search(rf"(?m)^## {re.escape(version)}(?:\s|$)", origin_changelog):
+        evidence.append("CHANGELOG.md")
+    if any(rec["version"] == version for rec in origin_records):
+        evidence.append("docs/development/deliveries.md")
+    if evidence:
+        sources = ", ".join(evidence)
+        raise ValueError(
+            f"{scope} 版本 {version} 已存在於 origin/main（origin/main 的 {sources} 已記錄），"
+            f"未寫入任何檔案；請重新執行發布以取得下一個版本號 / "
+            f"Version {version} already exists in origin/main ({sources}); nothing written; "
+            f"run release again to take the next version number"
+        )
+    if _version_tuple(origin_version) > _version_tuple(version):
+        raise ValueError(
+            f"{scope} origin/main 版本已推進至 {origin_version}，高於計畫版本 {version}，"
+            f"未寫入任何檔案；請先同步 main 後重新執行發布 / "
+            f"origin/main VERSION is already {origin_version}, newer than planned {version}; "
+            f"nothing written; sync main and run release again"
+        )
+    return origin_main
+
+
+def _origin_records_supersede(origin_records, origin_version, ticket, old_version, replacement_version):
+    if not replacement_version or origin_version == old_version:
+        return False
+    old_matches = [rec for rec in origin_records if rec["version"] == old_version]
+    if len(old_matches) != 1:
+        return False
+    old_rec = old_matches[0]
+    if ticket not in old_rec["work_ids"] or old_rec.get("not_shipped") is not True:
+        return False
+    new_matches = [rec for rec in origin_records if rec["version"] == replacement_version]
+    if len(new_matches) != 1:
+        return False
+    new_rec = new_matches[0]
+    if (
+        ticket not in new_rec["work_ids"]
+        or new_rec.get("not_shipped")
+        or not isinstance(new_rec.get("release"), dict)
+        or new_rec["release"].get("supersedes") != old_version
+        or not set(old_rec["work_ids"]).issubset(set(new_rec["work_ids"]))
+    ):
+        return False
+    return True
 
 
 def check_old_version_not_in_origin_main(
@@ -123,6 +209,8 @@ def check_old_version_not_in_origin_main(
     origin_main=None,
     fetch=False,
     git_fn=None,
+    origin_state=None,
+    replacement_version=None,
 ):
     if origin_main is None:
         origin_main = resolve_origin_main(root, ticket, fetch=fetch, git_fn=git_fn)
@@ -137,6 +225,7 @@ def check_old_version_not_in_origin_main(
         )
         if probe.returncode == 0:
             old_commit = probe.stdout.strip()
+    ancestor_in_main = False
     if old_commit is not None:
         in_main = subprocess.run(
             ["git", "merge-base", "--is-ancestor", old_commit, origin_main],
@@ -145,28 +234,28 @@ def check_old_version_not_in_origin_main(
             capture_output=True,
         )
         if in_main.returncode == 0:
-            raise ValueError(
-                f"{ticket} 已有版本 {old_version} 且已合併至 main / "
-                f"{ticket} already has version {old_version} in origin/main"
-            )
-        if in_main.returncode != 1:
+            ancestor_in_main = True
+        elif in_main.returncode != 1:
             raise ValueError(
                 f"{ticket} 無法檢查 {old_tag} 是否已合併至 origin/main / Failed to check origin/main"
             )
-    origin_version = read_git_blob(root, origin_main, "VERSION", ticket).strip()
-    if not SEMVER.fullmatch(origin_version):
+    if ancestor_in_main and not replacement_version:
         raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 VERSION：{origin_version!r} / "
-            f"Cannot parse origin/main VERSION: {origin_version!r}"
+            f"{ticket} 已有版本 {old_version} 且已合併至 main / "
+            f"{ticket} already has version {old_version} in origin/main"
         )
-    origin_changelog = read_git_blob(root, origin_main, "CHANGELOG.md", ticket)
-    if not re.search(r"(?m)^## Unreleased\s*$", origin_changelog):
+    if origin_state is None:
+        origin_state = read_origin_main_state(root, origin_main, ticket)
+    origin_version, origin_changelog, origin_records = origin_state
+    if replacement_version and _origin_records_supersede(
+        origin_records, origin_version, ticket, old_version, replacement_version,
+    ):
+        return origin_main
+    if ancestor_in_main:
         raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 CHANGELOG.md：缺少 ## Unreleased / "
-            f"Cannot parse origin/main CHANGELOG.md: missing ## Unreleased"
+            f"{ticket} 已有版本 {old_version} 且已合併至 main / "
+            f"{ticket} already has version {old_version} in origin/main"
         )
-    origin_deliveries = read_git_blob(root, origin_main, "docs/development/deliveries.md", ticket)
-    origin_records = parse_origin_deliveries(origin_deliveries, origin_version, ticket)
     evidence = []
     if origin_version == old_version:
         evidence.append("VERSION")
@@ -215,7 +304,7 @@ def read_supersede_ledger(root, ticket, old_version, version, commit):
             f"{ticket} already has version {old_version}: commit {commit} ({given_commit[:7]}) "
             f"does not match tag {tag} ({tag_commit[:7]})"
         )
-    check_old_version_not_in_origin_main(root, ticket, old_version)
+    check_old_version_not_in_origin_main(root, ticket, old_version, replacement_version=version)
     return read_git_blob(
         root,
         tag_commit,

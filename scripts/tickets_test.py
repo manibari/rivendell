@@ -628,6 +628,106 @@ else:
         self.assertIn("docs/development/deliveries.md", stderr)
         self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
 
+    def test_mark_released_delayed_recovery_after_merge_and_squash_merge(self):
+        superseded_ledger = (
+            '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        superseded_changelog = (
+            "# Changelog\n\n## Unreleased\n\n"
+            "## 1.0.1 — Fix — 2026-12-29\n\n- RIV-001 fix\n\n"
+            "## 1.0.0 — First — 2026-12-28\n\n此版本未上線，由 1.0.1 取代。\n\n- RIV-001 first\n\n"
+            "## 0.9.0 — Base — 2026-12-28\n\n- RIV-000 base\n"
+        )
+
+        for merge_mode in ("merge_commit", "squash_merge"):
+            with self.subTest(merge_mode=merge_mode):
+                self.setUp()
+                self.seed(None)
+                base_sha = self.init_release_repo()
+                old_full, old_short = self.commit_ledger_tag(
+                    "1.0.0",
+                    '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+                    '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+                )
+                self.command("mark-released", "RIV-001", "1.0.0", old_short)
+                (self.root / "CHANGELOG.md").write_text(superseded_changelog, encoding="utf-8")
+                self.run_git("add", "CHANGELOG.md")
+                _, new_short = self.commit_ledger_tag("1.0.1", superseded_ledger)
+
+                if merge_mode == "merge_commit":
+                    self.run_git("checkout", "-q", "main")
+                    self.run_git("merge", "--no-ff", "-qm", "Merge feat/supersede", "feat/supersede")
+                    main_sha = self.run_git("rev-parse", "HEAD")
+                    self.run_git("update-ref", "refs/remotes/origin/main", main_sha)
+                    ancestry = subprocess.run(
+                        ["git", "merge-base", "--is-ancestor", old_full, "refs/remotes/origin/main"],
+                        cwd=self.root, text=True, capture_output=True,
+                    )
+                    self.assertEqual(ancestry.returncode, 0)
+                else:
+                    self.run_git("checkout", "-qb", "squash-main", base_sha)
+                    (self.root / "VERSION").write_text("1.0.1\n", encoding="utf-8")
+                    (self.root / "CHANGELOG.md").write_text(superseded_changelog, encoding="utf-8")
+                    self.ledger.write_text(superseded_ledger, encoding="utf-8")
+                    self.run_git("add", "VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
+                    self.run_git("commit", "-qm", "Squash feat/supersede")
+                    main_sha = self.run_git("rev-parse", "HEAD")
+                    self.run_git("update-ref", "refs/remotes/origin/main", main_sha)
+                    ancestry = subprocess.run(
+                        ["git", "merge-base", "--is-ancestor", old_full, "refs/remotes/origin/main"],
+                        cwd=self.root, text=True, capture_output=True,
+                    )
+                    self.assertEqual(ancestry.returncode, 1)
+
+                # First delayed recovery updates the issue to 1.0.1.
+                self.command("mark-released", "RIV-001", "1.0.1", new_short)
+                self.assertEqual(self.version("RIV-001"), ("1.0.1", "review"))
+                after_first = json.loads(self.db.read_text(encoding="utf-8"))
+                self.assertEqual(after_first["comments"][-1], f"released in 1.0.1 ({new_short})")
+
+                # Second run is safe and makes no additional writes or comments.
+                self.command("mark-released", "RIV-001", "1.0.1", new_short)
+                after_second = json.loads(self.db.read_text(encoding="utf-8"))
+                self.assertEqual(after_second["comments"], after_first["comments"])
+                self.assertEqual(after_second["writes"], after_first["writes"])
+
+        # Independently shipped old version (merge commit or squash merge, or wrong replacement in main) refuses.
+        self.setUp()
+        self.seed(None)
+        base_sha = self.init_release_repo()
+        old_full, old_short = self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.0", old_short)
+        _, new_short = self.commit_ledger_tag("1.0.1", superseded_ledger)
+        before_db = self.db.read_text(encoding="utf-8")
+
+        # Merge commit of 1.0.0 alone into main.
+        self.run_git("update-ref", "refs/remotes/origin/main", old_full)
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", new_short, code=1)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+        # Squash merge of 1.0.0 alone into main (even with a newer unrelated 1.0.2 on main).
+        self.run_git("checkout", "-qb", "shipped-alone", base_sha)
+        (self.root / "VERSION").write_text("1.0.2\n", encoding="utf-8")
+        self.ledger.write_text(
+            '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n\n'
+            '```json\n{"version": "1.0.2", "work_ids": ["RIV-099"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git("add", "VERSION", "docs/development/deliveries.md")
+        self.run_git("commit", "-qm", "shipped 1.0.0 then 1.0.2")
+        self.run_git("update-ref", "refs/remotes/origin/main", self.run_git("rev-parse", "HEAD"))
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", new_short, code=1)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
     def test_set_status_rereads_and_keeps_concurrent_label_changes(self):
         from scripts import tickets as tickets_mod
 
