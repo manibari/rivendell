@@ -960,6 +960,140 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.31.0\n")
         self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
 
+    def test_release_file_changed_during_second_review_check_refuses_and_keeps_edit(self):
+        from scripts import pr_flow_branch
+
+        real_require_reviews = pr_flow_branch.require_reviews
+        for name in release.FILES:
+            with self.subTest(file=name):
+                self.setUp()
+                original = (self.root / name).read_text(encoding="utf-8")
+                edited = original + "\n# changed during second review check\n"
+                state = {"calls": 0}
+
+                def racing_require_reviews(*args, target=name, content=edited, box=state, **kwargs):
+                    box["calls"] += 1
+                    pr_head = real_require_reviews(*args, **kwargs)
+                    if box["calls"] == 2:
+                        (self.root / target).write_text(content, encoding="utf-8")
+                        box["snapshot"] = self.snapshot()
+                    return pr_head
+
+                with patch.object(pr_flow_branch, "require_reviews", side_effect=racing_require_reviews):
+                    code, stderr = self.run_release()
+                self.assertEqual(state["calls"], 2)
+                self.assertEqual(code, 1, stderr)
+                self.assertIn("RIV-092", stderr)
+                self.assertIn(name, stderr)
+                self.assertEqual(self.snapshot(), state["snapshot"])
+                self.assertEqual((self.root / name).read_text(encoding="utf-8"), edited)
+                self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_product_file_changed_during_second_review_check_refuses_and_keeps_edit(self):
+        from scripts import pr_flow_branch
+
+        real_require_reviews = pr_flow_branch.require_reviews
+        target = self.root / "scripts/feature.py"
+        state = {"calls": 0}
+
+        def racing_require_reviews(*args, **kwargs):
+            state["calls"] += 1
+            pr_head = real_require_reviews(*args, **kwargs)
+            if state["calls"] == 2:
+                target.write_text("value = 99\n", encoding="utf-8")
+                state["snapshot"] = self.snapshot()
+            return pr_head
+
+        with patch.object(pr_flow_branch, "require_reviews", side_effect=racing_require_reviews):
+            code, stderr = self.run_release()
+        self.assertEqual(state["calls"], 2)
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("scripts/feature.py", stderr)
+        self.assertEqual(self.snapshot(), state["snapshot"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "value = 99\n")
+        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_new_commit_during_second_review_check_refuses_and_keeps_commit(self):
+        from scripts import pr_flow_branch
+
+        real_require_reviews = pr_flow_branch.require_reviews
+        state = {"calls": 0}
+
+        def racing_require_reviews(*args, **kwargs):
+            state["calls"] += 1
+            pr_head = real_require_reviews(*args, **kwargs)
+            if state["calls"] == 2:
+                state["late"] = self.commit_file("docs/late.md", "late\n", "late commit")
+                state["snapshot"] = self.snapshot()
+            return pr_head
+
+        with patch.object(pr_flow_branch, "require_reviews", side_effect=racing_require_reviews):
+            code, stderr = self.run_release()
+        self.assertEqual(state["calls"], 2)
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn(self.commit_sha[:7], stderr)
+        self.assertEqual(self.snapshot(), state["snapshot"])
+        self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), state["late"])
+        self.assertEqual((self.root / "docs/late.md").read_text(encoding="utf-8"), "late\n")
+        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_failed_second_write_restores_only_written_file_and_keeps_other_edit(self):
+        real_write_text = Path.write_text
+        first = self.root / release.FILES[0]
+        second = self.root / release.FILES[1]
+        third = self.root / release.FILES[2]
+        first_original = first.read_text(encoding="utf-8")
+        second_original = second.read_text(encoding="utf-8")
+        third_edited = third.read_text(encoding="utf-8") + "\n<!-- edited by another process -->\n"
+        failed = {"done": False}
+
+        def failing_write_text(path, data, *args, **kwargs):
+            if path == second and not failed["done"]:
+                failed["done"] = True
+                real_write_text(third, third_edited, encoding="utf-8")
+                raise OSError("simulated disk full")
+            return real_write_text(path, data, *args, **kwargs)
+
+        with patch.object(Path, "write_text", failing_write_text):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("docs/development/deliveries.md", stderr)
+        self.assertEqual(first.read_text(encoding="utf-8"), first_original)
+        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
+        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
+        self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), self.commit_sha)
+        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_failed_write_keeps_concurrent_edits_in_written_and_partial_files(self):
+        real_write_text = Path.write_text
+        first = self.root / release.FILES[0]
+        second = self.root / release.FILES[1]
+        third = self.root / release.FILES[2]
+        first_edited = "9.9.9\n"
+        second_partial = "# partial write\n"
+        third_edited = third.read_text(encoding="utf-8") + "\n<!-- concurrent third edit -->\n"
+        failed = {"done": False}
+
+        def failing_write_text(path, data, *args, **kwargs):
+            if path == second and not failed["done"]:
+                failed["done"] = True
+                real_write_text(first, first_edited, encoding="utf-8")
+                real_write_text(second, second_partial, encoding="utf-8")
+                real_write_text(third, third_edited, encoding="utf-8")
+                raise OSError("simulated short write")
+            return real_write_text(path, data, *args, **kwargs)
+
+        with patch.object(Path, "write_text", failing_write_text):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        for name in release.FILES:
+            self.assertIn(name, stderr)
+        self.assertEqual(first.read_text(encoding="utf-8"), first_edited)
+        self.assertEqual(second.read_text(encoding="utf-8"), second_partial)
+        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
+
     def test_commit_between_last_check_and_release_commit_refuses(self):
         before_tags = self.run_git(self.root, "tag", "--list").splitlines()
         real_git = release.git

@@ -116,6 +116,19 @@ def require_branch_reviews(ticket_ids):
 
 def verify_before_write(ticket_ids, review, old):
     scope = ", ".join(ticket_ids)
+    if __package__:
+        from . import pr_flow, pr_flow_branch
+    else:
+        import pr_flow
+        import pr_flow_branch
+    pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
+    if pr_head != review.commit:
+        raise ValueError(
+            f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
+            f"（已審查為 {review.commit[:7]}），拒絕發布 / "
+            f"PR #{review.pr_number} head changed to {pr_head[:7]} "
+            f"(reviewed {review.commit[:7]})"
+        )
     current_branch = git("branch", "--show-current")
     if current_branch != review.branch:
         raise ValueError(
@@ -150,26 +163,25 @@ def verify_before_write(ticket_ids, review, old):
                 f"{scope} 發布檔案 {name} 在安全測試期間被修改，拒絕發布 / "
                 f"Release file {name} changed after prepare; release refused"
             )
-    if __package__:
-        from . import pr_flow, pr_flow_branch
-    else:
-        import pr_flow
-        import pr_flow_branch
-    pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
-    if pr_head != review.commit:
-        raise ValueError(
-            f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
-            f"（已審查為 {review.commit[:7]}），拒絕發布 / "
-            f"PR #{review.pr_number} head changed to {pr_head[:7]} "
-            f"(reviewed {review.commit[:7]})"
-        )
-    current_head = git("rev-parse", "HEAD")
-    if current_head != review.commit:
-        raise ValueError(
-            f"{scope} 本機分支 HEAD 已從已審查提交 {review.commit[:7]} 變更為 {current_head[:7]}，"
-            f"拒絕發布 / Local HEAD changed from reviewed commit {review.commit[:7]} "
-            f"to {current_head[:7]}"
-        )
+
+
+def restore_written_files(written, old, new):
+    kept = []
+    for name in FILES:
+        path = ROOT / name
+        try:
+            current_text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            kept.append(name)
+            continue
+        if name in written and current_text == new[name]:
+            try:
+                path.write_text(old[name], encoding="utf-8")
+            except OSError:
+                kept.append(name)
+        elif current_text != old[name]:
+            kept.append(name)
+    return kept
 
 
 def read_git_blob(rev, path, ticket):
@@ -509,14 +521,21 @@ def main():
             print(version, section, block, sep="\n\n")
             return 0
         verify_before_write(args.ticket, review, old)
+        written = set()
         try:
             for name in FILES:
+                written.add(name)
                 (ROOT / name).write_text(new[name], encoding="utf-8")
                 if (ROOT / name).read_text(encoding="utf-8") != new[name]:
                     raise ValueError(f"Write verification failed: {name}")
-        except (OSError, ValueError):
-            for name in FILES:
-                (ROOT / name).write_text(old[name], encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            kept = restore_written_files(written, old, new)
+            if kept:
+                names = ", ".join(kept)
+                raise ValueError(
+                    f"{exc}；下列檔案內容已變更或無法復原，未覆寫：{names} / "
+                    f"{exc}; left files untouched because content differed or could not be restored: {names}"
+                ) from None
             raise
         commit_output = git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
         release_commit = parse_commit_hash(commit_output)
