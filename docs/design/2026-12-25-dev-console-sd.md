@@ -248,8 +248,9 @@ Owner 2026-12-26: 「應該是要設定名稱，然後跟中書省討論完後�
 ## The form of a ticket
 
 Owner 2026-12-26: 「你有沒有先定義清楚票的格式啊」. Counted on that day: all 876 open tickets of ChimesERP have the same sections;
-none of the 48 of rivendell has a section or a check box. One form for all projects, taken from ChimesERP, so its tickets
-need no change.
+none of the 48 of rivendell has a section or a check box. One form for all projects, taken from ChimesERP's sections, while
+the three fixed lines (`資料流`, `權限`, `不做`) under `### 規格說明` are new and not yet in existing ChimesERP tickets.
+Running `sk tickets check` on a project other than rivendell stays a read-only report; it changes nothing.
 
 Proposal of Claude on 2026-12-26, shown to the owner.
 
@@ -261,8 +262,8 @@ reads the card. The area is the kind of work (`FE`, `BE`, `DOC`), as in ChimesER
 | `### 目的分類` | Who gets what from it, in one sentence | Always |
 | `### 背景與目的` | The words of the owner, quoted. A bug also has 重現步驟, 預期, 實際 | Always |
 | `### 規格說明` | What changes. Three fixed lines: `資料流：碰到／沒碰（…）`, `權限：碰到／沒碰（…）`, `不做：…` | Always |
-| `### 驗收標準 (AC)` | 1 to 7 check boxes. Each one is a result that a person can see or a command can show | Always |
 | `### 相依性` | Only the reason of a dependency. The dependency itself is the GitHub link "blocked by" | When there is one |
+| `### 驗收標準 (AC)` | 1 to 7 check boxes. Each one is a result that a person can see or a command can show | Always |
 
 The rule: a fact that GitHub has a field for is not in the text. One fact, one place.
 
@@ -275,6 +276,33 @@ Three checks, each with its own subject:
 3. Result, by QA and system QA: each check box, with what they saw.
 
 A card that is too large (more than 7 check boxes, or two subjects) goes back to the drafter to be split.
+
+Commands (all sharing one rule set in `scripts/ticket_form.py`):
+
+- `sk tickets form`: prints the empty Traditional Chinese form.
+- `sk tickets new --slug <S> --title <T> --zh <Z> --module <M> --body-file <file.md> [--note <N>]`: checks the title and the
+  body file before any GitHub call. Without `--body-file` (or with `--note` alone), it prints the empty form and exits 2.
+  When any error is found, it prints all findings at once and exits 2 without creating an issue or changing any file.
+- `sk tickets check [--repo <owner/name>] [--summary|--json]`: reads all pages of open issues (read-only; for any project
+  other than rivendell it stays a report and changes nothing), checks each one against the form, and prints total read,
+  correct count, invalid count, a finding-count summary table sorted by ticket count, and findings per ticket (`--summary`
+  prints only the first line and the table). When GitHub does not answer or the list is incomplete, it reports `未判讀` and
+  exits 2.
+- `sk check issues [--repo <owner/name>] [--json|--summary]`: checks repo metadata profiles (`data/issue-check.json`) using
+  the section rules from `scripts/ticket_form.py`.
+- `sk ready <TICKET>`: pre-dispatch check using the criteria and flow-answer rules from `scripts/ticket_form.py`.
+
+Error vs. warning:
+
+- **Error (blocks)**: missing, empty, or placeholder-only (`_No response_`, `N/A`, 「待補」) required section; duplicate
+  section; title with no sentence; missing or invalid `資料流：`, `權限：`, or `不做：`; zero check boxes in
+  `驗收標準 (AC)`; or missing `重現步驟`, `預期`, `實際` in `背景與目的` on a Bug (`type: Bug` or label `kind:fix`). An error
+  causes `sk tickets new` to refuse with exit code 2 (zero GitHub writes) and `sk tickets check` to count the ticket as
+  invalid and exit 1.
+- **Warning (advisory, does not block)**: wrong order of the required sections (placing `相依性` in another position gives
+  no finding), more than 7 check boxes in `驗收標準 (AC)`, or missing `重現步驟`, `預期`, `實際` when the ticket kind is not
+  known. Warnings are printed so the author sees them, but do not refuse `sk tickets new` and do not mark a ticket invalid in
+  `sk tickets check`.
 
 ## GitHub is the truth
 

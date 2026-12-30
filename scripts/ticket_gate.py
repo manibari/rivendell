@@ -75,7 +75,7 @@ def review_ticket(court, issue, open_issues, *, kind, dry_run, json_mode,
     key = ticket_gate_core.ticket_id_for(issue)
     if re.fullmatch(r"RIV-\d+", key):
         try:
-            tickets.parse_body(issue.get("body"))
+            tickets.parse_body(issue.get("body"), labels=ticket_gate_core.issue_labels(issue))
         except ValueError as exc:
             return return_bad_form(court, issue, key, str(exc), dry_run,
                                    state_records, prefetched_comments)

@@ -18,14 +18,14 @@
   },
   "manibari/rivendell": {
     "sep": ":",
-    "title_pattern": "^RIV-\\d+ [A-Z0-9-]+: \\S",
+    "title_pattern": "^RIV-\\d+ (?:[A-Z0-9-]+: |\\[[^\\]]+\\] )\\S[^\\r\\n]*\\Z",
     "types": null,
     "label_keys": [
       {"key": "module", "required_when": "always", "values": null}
     ],
     "field_map": [],
     "body_sections": [],
-    "body_pattern": "tickets.BODY",
+    "body_pattern": "ticket_form.parse_rivendell_body",
     "area_order": []
   }
 }
