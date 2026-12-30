@@ -20,7 +20,9 @@ class ReleaseTests(unittest.TestCase):
             release, "require_branch_reviews",
             return_value=release.ReviewState(branch="feat/test", pr_number=1, commit="base123"),
         ))
-        self.enterContext(patch.object(release, "fetch_pr_head", return_value="base123"))
+        from scripts import pr_flow_branch
+
+        self.enterContext(patch.object(pr_flow_branch, "require_reviews", return_value="base123"))
 
     def fake_git(self):
         committed = {"done": False}
@@ -853,6 +855,14 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         def mutate_pr(_root, _git):
             data = self.load_db()
             data["prs"][0]["headRefOid"] = new_head
+            data["pr_commits"].append({
+                "sha": new_head,
+                "commit": {
+                    "message": "RIV-092 remote work\n\nWritten by: claude (m)",
+                    "committer": {"date": "2026-12-29T03:00:00Z"},
+                },
+            })
+            data["pr_comments"].append(self.review_comment("codex", "2026-12-29T04:00:00Z"))
             self.save_db(data)
             after_safety["snapshot"] = self.snapshot()
 
@@ -862,6 +872,93 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         self.assertIn("RIV-092", stderr)
         self.assertIn(new_head[:7], stderr)
         self.assertEqual(self.snapshot(), after_safety["snapshot"])
+
+    def test_changes_requested_during_safety_tests_refuses_with_nothing_written(self):
+        after_safety = {}
+
+        def mutate_reviews(_root, _git):
+            data = self.load_db()
+            data["pr_comments"].append(
+                self.review_comment("gemini", "2026-12-29T03:00:00Z", verdict="changes needed")
+            )
+            self.save_db(data)
+            after_safety["snapshot"] = self.snapshot()
+
+        self.safety.side_effect = mutate_reviews
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("gemini", stderr)
+        self.assertIn("審查要求修改", stderr)
+        self.assertEqual(self.snapshot(), after_safety["snapshot"])
+
+    def test_review_comment_deleted_during_safety_tests_refuses_with_nothing_written(self):
+        after_safety = {}
+
+        def mutate_reviews(_root, _git):
+            data = self.load_db()
+            data["pr_comments"] = []
+            self.save_db(data)
+            after_safety["snapshot"] = self.snapshot()
+
+        self.safety.side_effect = mutate_reviews
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("缺少交叉審查", stderr)
+        self.assertEqual(self.snapshot(), after_safety["snapshot"])
+
+    def test_pr_closed_during_safety_tests_refuses_with_nothing_written(self):
+        after_safety = {}
+
+        def mutate_pr(_root, _git):
+            data = self.load_db()
+            data["prs"][0]["state"] = "CLOSED"
+            self.save_db(data)
+            after_safety["snapshot"] = self.snapshot()
+
+        self.safety.side_effect = mutate_pr
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("PR 未開啟", stderr)
+        self.assertEqual(self.snapshot(), after_safety["snapshot"])
+
+    def test_passing_reviews_during_safety_tests_allow_release(self):
+        def add_passing_review(_root, _git):
+            data = self.load_db()
+            data["pr_comments"].append(self.review_comment("gemini", "2026-12-29T03:00:00Z"))
+            self.save_db(data)
+
+        self.safety.side_effect = add_passing_review
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+        self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_head_changed_during_second_review_check_refuses_with_nothing_written(self):
+        from scripts import pr_flow_branch
+
+        real_require_reviews = pr_flow_branch.require_reviews
+        state = {"calls": 0}
+
+        def racing_require_reviews(*args, **kwargs):
+            state["calls"] += 1
+            pr_head = real_require_reviews(*args, **kwargs)
+            if state["calls"] == 2:
+                self.commit_file("docs/late.md", "late\n", "late commit")
+                state["snapshot"] = self.snapshot()
+            return pr_head
+
+        with patch.object(pr_flow_branch, "require_reviews", side_effect=racing_require_reviews):
+            code, stderr = self.run_release()
+        self.assertEqual(state["calls"], 2)
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn(self.commit_sha[:7], stderr)
+        self.assertEqual(self.snapshot(), state["snapshot"])
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.31.0\n")
+        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
 
     def test_commit_between_last_check_and_release_commit_refuses(self):
         before_tags = self.run_git(self.root, "tag", "--list").splitlines()

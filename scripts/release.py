@@ -114,20 +114,6 @@ def require_branch_reviews(ticket_ids):
     return ReviewState(branch=branch, pr_number=pr_number, commit=pr_head)
 
 
-def fetch_pr_head(pr_number, ticket_ids):
-    pr = tickets.gh_json(["pr", "view", str(pr_number), "--json", "state,headRefOid"])
-    if not isinstance(pr, dict) or not isinstance(pr.get("headRefOid"), str) or not pr["headRefOid"]:
-        raise tickets.TicketsUnreadable("PR 最新提交資料格式錯誤 / Invalid PR head response")
-    state = pr.get("state")
-    if state is not None and state != "OPEN":
-        scope = ", ".join(ticket_ids)
-        raise ValueError(
-            f"{scope} PR #{pr_number} 目前不是開啟狀態（{state}），拒絕發布 / "
-            f"PR #{pr_number} is no longer open ({state})"
-        )
-    return pr["headRefOid"]
-
-
 def verify_before_write(ticket_ids, review, old):
     scope = ", ".join(ticket_ids)
     current_branch = git("branch", "--show-current")
@@ -164,13 +150,25 @@ def verify_before_write(ticket_ids, review, old):
                 f"{scope} 發布檔案 {name} 在安全測試期間被修改，拒絕發布 / "
                 f"Release file {name} changed after prepare; release refused"
             )
-    pr_head = fetch_pr_head(review.pr_number, ticket_ids)
+    if __package__:
+        from . import pr_flow, pr_flow_branch
+    else:
+        import pr_flow
+        import pr_flow_branch
+    pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
     if pr_head != review.commit:
         raise ValueError(
             f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
             f"（已審查為 {review.commit[:7]}），拒絕發布 / "
             f"PR #{review.pr_number} head changed to {pr_head[:7]} "
             f"(reviewed {review.commit[:7]})"
+        )
+    current_head = git("rev-parse", "HEAD")
+    if current_head != review.commit:
+        raise ValueError(
+            f"{scope} 本機分支 HEAD 已從已審查提交 {review.commit[:7]} 變更為 {current_head[:7]}，"
+            f"拒絕發布 / Local HEAD changed from reviewed commit {review.commit[:7]} "
+            f"to {current_head[:7]}"
         )
 
 
