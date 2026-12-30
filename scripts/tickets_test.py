@@ -1,6 +1,8 @@
 """Offline integration tests for ticket commands."""
 
+from contextlib import redirect_stderr
 from datetime import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -793,6 +796,68 @@ else:
                 else:
                     self.command("export")
                     self.assertEqual(title in self.todos.read_text(), outcome == "valid")
+
+    def test_title_classification_through_export(self):
+        from scripts import tickets, tickets_check
+
+        template = (SOURCE / ".github/ISSUE_TEMPLATE/ticket.yml").read_text(encoding="utf-8")
+        default_title = json.loads(re.search(r"^title: (.+)$", template, re.M).group(1))
+        for title, key in (
+            (default_title, "#42"),
+            ("riv-099 A: x", "RIV-099"),
+            (" RIV-099 A: x", "RIV-099"),
+            ("RIV- A: x", "#42"),
+            ("RIV-099", "RIV-099"),
+            ("RIV-099 A:x", "RIV-099"),
+            ("Bug in page", None),
+        ):
+            with self.subTest(title=title), patch.object(tickets, "ROOT", self.root):
+                item = dict(issue(42, title), body=VALID_BODY if key else "", type=None)
+                report = tickets_check.check_issues("owner/rivendell", [item])
+                findings = report["tickets"][0]["findings"]
+                self.assertEqual(report["invalid"], int(bool(key)))
+                self.todos.write_text("sentinel")
+                stderr = io.StringIO()
+                with patch.object(tickets, "gh_json", return_value=[item]), redirect_stderr(stderr):
+                    rows = tickets.read_tickets()
+                    self.assertEqual(rows, [])
+                    if key:
+                        self.assertIn("rivendell-title-format", [f["code"] for f in findings])
+                        self.assertEqual(list(rows.skipped), [key])
+                        self.assertIn("#42", stderr.getvalue())
+                        self.assertEqual(tickets.next_ticket_number(rows), 1 if key == "#42" else 100)
+                        with self.assertRaises(tickets.InvalidForm):
+                            tickets.export(rows)
+                        self.assertEqual(self.todos.read_text(), "sentinel")
+                    else:
+                        self.assertEqual([f["severity"] for f in findings], ["warning"])
+                        self.assertEqual(report["summary"][0]["name"], "非票單")
+                        tickets.require_complete(rows)
+                        tickets.export(rows)
+                        self.assertRegex(stderr.getvalue(), r"非票單.*1.*#42")
+                        self.assertNotIn(title, self.todos.read_text())
+
+    def test_export_accounts_for_every_issue(self):
+        from scripts import tickets
+
+        items = [issue(1, "RIV-001 A: Good"), issue(2, "Bug"), issue(3, "Discussion")]
+        self.todos.write_text("sentinel")
+        for mixed in (False, True):
+            answer = items + ([issue(4, "RIV-")] if mixed else [])
+            stderr = io.StringIO()
+            with self.subTest(mixed=mixed), patch.object(tickets, "ROOT", self.root), redirect_stderr(stderr):
+                with patch.object(tickets, "gh_json", return_value=answer):
+                    rows = tickets.read_tickets()
+                self.assertEqual(rows.total, len(answer))
+                self.assertEqual(len(rows) + len(rows.skipped) + len(rows.non_tickets), rows.total)
+                self.assertEqual(tickets.lookup(rows, "RIV-001")["number"], 1)
+                rows.pop()
+                with self.assertRaisesRegex(tickets.TicketsUnreadable, "筆數不符"):
+                    tickets.export(rows)
+                self.assertEqual(self.todos.read_text(), "sentinel")
+                summaries = [line for line in stderr.getvalue().splitlines() if "非票單" in line]
+                self.assertEqual(len(summaries), 1)
+                self.assertRegex(summaries[0], r"2 筆.*#2.*#3")
 
     def test_new_round_trip_or_no_write(self):
         from scripts import ticket_form

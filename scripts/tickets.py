@@ -75,8 +75,10 @@ class InvalidForm(ValueError):
 
 
 class TicketRows(list):
-    def __init__(self):
+    def __init__(self, total=0):
         super().__init__()
+        self.total = total
+        self.non_tickets = []
         self.skipped = {}
         self.ids = Counter()
         self.max_number = 0
@@ -95,7 +97,7 @@ def read_tickets(*, reported=(), created=None):
     issues = gh_json(["issue", "list", "--state", "all", "--limit", "1000", "--json", FIELDS])
     if not isinstance(issues, list) or len(issues) >= 1000:
         raise TicketsUnreadable("未判讀：票單格式錯誤或可能遭截斷")
-    rows = TicketRows()
+    rows = TicketRows(len(issues))
     for issue in issues:
         try:
             checked = ticket_form.check_github_issue(
@@ -104,18 +106,23 @@ def read_tickets(*, reported=(), created=None):
         except ticket_form.IssueShapeError as exc:
             raise TicketsUnreadable(f"未判讀：{exc}") from exc
         assert checked is not None
-        prefix = TITLE_NUMBER.match(checked["title"])
-        if not prefix:
+        title = checked["title"]
+        if not ticket_form.is_rivendell_candidate(title):
+            rows.non_tickets.append(checked["number"])
             continue
-        rows.max_number = max(rows.max_number, int(prefix.group(1)))
-        key = prefix.group(0)
-        rows.ids[key] += 1
+        issue_ref = f"#{checked['number']}"
+        prefix = TITLE_NUMBER.match(title.lstrip().upper())
+        key = prefix.group(0) if prefix else issue_ref
+        if prefix:
+            rows.max_number = max(rows.max_number, int(prefix.group(1)))
+            rows.ids[key] += 1
         labels = [item["name"] for item in checked["labels"]]
         try:
-            fields = title_fields(checked["title"])
+            fields = title_fields(title)
             zh, module, version, note = parse_body(checked["body"], labels=labels, default_zh=fields["title"])
         except ValueError as exc:
-            message = f"#{checked['number']} {key}：{exc}"
+            ref = f"{issue_ref} {key}" if prefix else issue_ref
+            message = f"{ref}：{exc}"
             rows.skipped[key] = message
             if message not in reported:
                 print(message, file=sys.stderr)
@@ -244,6 +251,12 @@ def snapshot_line(row):
 def export(rows=None):
     if rows is None:
         rows = read_tickets()
+    if rows.non_tickets:
+        refs = "、".join(f"#{number}" for number in rows.non_tickets)
+        print(f"略過非票單共 {len(rows.non_tickets)} 筆：{refs}", file=sys.stderr)
+    counted = len(rows) + len(rows.skipped) + len(rows.non_tickets)
+    if counted != rows.total:
+        raise TicketsUnreadable(f"匯出筆數不符：共收到 {rows.total} 筆，已分類 {counted} 筆")
     require_complete(rows)
     stamp = datetime.now().astimezone().isoformat()
     lines = [f"# 快照；以 GitHub issues 為準 {stamp}", FORMAT, ""]

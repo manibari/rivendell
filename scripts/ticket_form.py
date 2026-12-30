@@ -169,6 +169,7 @@ DEFAULT_MODULE = "-"
 RIVENDELL_HEADER_KEYS: tuple[str, str, str] = ("zh", "module", "version")
 RIVENDELL_TITLE_RE = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+(?=: )|\[[^\]]+\](?= )):? (.+)$")
 RIVENDELL_NUMBER_RE = re.compile(r"^RIV-(\d+)")
+RIVENDELL_TEMPLATE_TITLE = "<ID> [<區域>] <一句話說明完成後的改變>"
 RIVENDELL_TITLE_ERROR = "標題格式應為 RIV-票號 SLUG: 說明或 RIV-票號 [AREA] 說明"
 RIVENDELL_HEADER_LINE_RE = re.compile(r"^(?:zh|module|version):")
 RIVENDELL_HEADER_ERROR = "格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行"
@@ -517,6 +518,10 @@ def count_criteria(text: str, *, heading_prefix: str = "驗收") -> int:
     return sum(1 for line in _iter_section_lines(text, heading_prefix) if TASK_BOX_ANY_RE.match(line))
 
 
+def is_rivendell_candidate(title: str) -> bool:
+    return title.lstrip()[:4].upper() == "RIV-" or title.strip() == RIVENDELL_TEMPLATE_TITLE
+
+
 def check_title(title: str | None) -> list[Finding]:
     raw = (title or "").strip()
     if not raw or "\n" in raw or "\r" in raw:
@@ -623,7 +628,7 @@ def check_ticket(
 ) -> list[Finding]:
     """Validate ticket title and markdown body against the unified form."""
     findings = list(check_title(title))
-    if rivendell and RIVENDELL_NUMBER_RE.match(title or "") and not RIVENDELL_TITLE_RE.fullmatch(title):
+    if rivendell and is_rivendell_candidate(title or "") and not RIVENDELL_TITLE_RE.fullmatch(title):
         findings.append(Finding("rivendell-title-format", "標題", RIVENDELL_TITLE_ERROR))
     parts = _split_rivendell_body(text)
     if parts.malformed:

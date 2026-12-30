@@ -19,6 +19,7 @@ else:
     import ticket_form
 
 FINDING_NAMES: dict[str, str] = {
+    "not-ticket": "非票單",
     "rivendell-title-format": "Rivendell 標題格式錯誤",
     "title-missing": "標題空白或換行",
     "title-no-sentence": "標題缺少說明句子",
@@ -109,13 +110,16 @@ def check_issues(repo_label: str, issues: list[dict]) -> dict:
         labels = [entry["name"] for entry in issue["labels"]]
         raw_type = issue["type"]
         issue_type = raw_type["name"] if raw_type is not None else None
-        findings = ticket_form.check_ticket(
-            issue["title"],
-            issue["body"] or "",
-            labels=labels,
-            issue_type=issue_type,
-            rivendell=rivendell,
-        )
+        if rivendell and not ticket_form.is_rivendell_candidate(issue["title"]):
+            findings = [ticket_form.Finding("not-ticket", "標題", "非票單，匯出時會略過。", "warning")]
+        else:
+            findings = ticket_form.check_ticket(
+                issue["title"],
+                issue["body"] or "",
+                labels=labels,
+                issue_type=issue_type,
+                rivendell=rivendell,
+            )
         is_ok = not ticket_form.has_errors(findings)
         if is_ok:
             ok_count += 1
