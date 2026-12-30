@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 from datetime import date, datetime
 import io
 import json
@@ -11,6 +12,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 if __package__:
     from . import ticket_form
@@ -24,6 +27,7 @@ LEDGER = ROOT / "docs/development/deliveries.md"
 TITLE = ticket_form.RIVENDELL_TITLE_RE
 TITLE_NUMBER = ticket_form.RIVENDELL_NUMBER_RE
 BLOCK = re.compile(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
+HEADER_LINES_RE = re.compile(r"((?:[^\r\n]*(?:\r\n|\r|\n)){2})([^\r\n]*)(\r\n|\r|\n)?(.*)", re.S)
 MARK = {"open": " ", "in-progress": "~", "review": "r", "done": "x", "dropped": "-"}
 ACTIVE = ("open", "in-progress", "review")
 FIELDS = "number,title,body,state,stateReason,labels,closedAt,url"
@@ -36,10 +40,44 @@ class TicketsUnreadable(Exception):
     pass
 
 
-def gh_json(args: list[str], *, input: str | None = None):
+class GhTimeoutError(TicketsUnreadable):
+    pass
+
+
+_GH_STATE = threading.local()
+
+
+@contextmanager
+def gh_deadline(timeout: float | None):
+    if timeout is None:
+        yield
+        return
+    previous = getattr(_GH_STATE, "deadline", None)
+    candidate = time.monotonic() + timeout
+    _GH_STATE.deadline = candidate if previous is None else min(previous, candidate)
+    try:
+        yield
+    finally:
+        _GH_STATE.deadline = previous
+
+
+def gh_json(args: list[str], *, input: str | None = None, timeout: float | None = None):
+    effective_timeout = timeout
+    deadline = getattr(_GH_STATE, "deadline", None)
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise GhTimeoutError(f"{args[0]} timed out")
+        effective_timeout = remaining if effective_timeout is None else min(effective_timeout, remaining)
+    run_kwargs = {}
+    if effective_timeout is not None:
+        run_kwargs["timeout"] = effective_timeout
     try:
         result = subprocess.run([os.environ.get("SK_GH_BIN", "gh"), *args],
-                                cwd=ROOT, input=input, text=True, capture_output=True)
+                                cwd=ROOT, input=input, text=True, capture_output=True,
+                                **run_kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise GhTimeoutError(f"{args[0]} timed out") from exc
     except (OSError, UnicodeError) as exc:
         raise TicketsUnreadable(str(exc)) from exc
     if result.returncode:
@@ -215,51 +253,156 @@ def read_current_ticket(row):
     return fresh, raw_body
 
 
+def _tokenize_header_line(line):
+    if "<!--" not in line:
+        return [("visible", line)]
+    last = {len(match[0]): match.start() for match in re.finditer(r"`+", line)}
+    tokens = []
+    start = 0
+    inline = 0
+    for token in re.finditer(r"`+|<!--", line):
+        if token.start() < start:
+            continue
+        marker = token[0]
+        if marker.startswith("`"):
+            size = len(marker)
+            if inline == size:
+                inline = 0
+            elif not inline and last[size] > token.start():
+                inline = size
+        elif not inline and marker == "<!--":
+            if token.start() > start:
+                tokens.append(("visible", line[start:token.start()]))
+            end = line.find("-->", token.end())
+            if end < 0:
+                tokens.append(("unclosed_comment", line[token.start():]))
+                return tokens
+            tokens.append(("comment", line[token.start():end + 3]))
+            start = end + 3
+    if start < len(line):
+        tokens.append(("visible", line[start:]))
+    return tokens
+
+
+def _replace_visible_version(content, version):
+    tokens = _tokenize_header_line(content)
+    if not tokens or tokens[0][0] != "visible" or not tokens[0][1].startswith("version:"):
+        raise ValueError("版本標頭行格式錯誤 / Invalid version header line")
+    after_colon = []
+    remainder = tokens[0][1][8:]
+    if remainder:
+        after_colon.append(("visible", remainder))
+    after_colon.extend(tokens[1:])
+
+    parts = ["version:"]
+    placed = False
+    for kind, chunk in after_colon:
+        if kind == "unclosed_comment":
+            if not placed:
+                parts.append(version)
+                placed = True
+            parts.append(chunk)
+        elif kind == "comment":
+            parts.append(chunk)
+        elif not placed:
+            trimmed = chunk.lstrip(" ")
+            leading = chunk[:len(chunk) - len(trimmed)]
+            parts.append(leading)
+            if trimmed:
+                parts.append(version)
+                placed = True
+    if not placed:
+        parts.append(version)
+    return "".join(parts)
+
+
 def replace_version_line(raw_body, row, version):
     if raw_body is None:
-        return body(dict(row, version=version))
-    if not ticket_form.looks_like_rivendell_header(raw_body):
+        updated = body(dict(row, version=version))
+    elif not ticket_form.looks_like_rivendell_header(raw_body):
         line_ending = "\r\n" if "\r\n" in raw_body else "\n"
         prefix = (
             f"zh: {row['zh']}{line_ending}"
             f"module: {row['module']}{line_ending}"
             f"version: {version}{line_ending}{line_ending}"
         )
-        return prefix + raw_body
-    raw_lines = raw_body.splitlines(keepends=True)
-    line = raw_lines[2]
-    if line.endswith("\r\n"):
-        content, ending = line[:-2], "\r\n"
-    elif line.endswith("\n") or line.endswith("\r"):
-        content, ending = line[:-1], line[-1]
+        updated = prefix + raw_body
     else:
-        content, ending = line, ""
-    if "<!--" not in content and "-->" not in content:
-        raw_lines[2] = f"version: {version}{ending}"
-    else:
-        head_end = content.find("-->")
-        prefix = content[:head_end + 3] if head_end >= 0 and "version:" in content[head_end + 3:] else ""
-        rest = content[len(prefix):]
-        tail_start = rest.find("<!--")
-        suffix = rest[tail_start:] if tail_start >= 0 else ""
-        raw_lines[2] = f"{prefix}version: {version}{suffix}{ending}"
-    return "".join(raw_lines)
+        match = HEADER_LINES_RE.fullmatch(raw_body)
+        if not match:
+            raise ValueError("標頭行數不足，無法更新版本 / Header has fewer than 3 lines")
+        before, content, ending, after = match.groups()
+        updated = f"{before}{_replace_visible_version(content, version)}{ending or ''}{after}"
+    try:
+        parsed_zh, parsed_module, parsed_version, parsed_note = ticket_form.parse_rivendell_body(
+            updated,
+            labels=row.get("labels", ()),
+            default_zh=row.get("title", ""),
+        )
+    except ValueError as exc:
+        raise ValueError(
+            f"{row.get('id', '票單')} 更新版本後無法解析內文：{exc} / "
+            f"Updated ticket body could not be parsed: {exc}"
+        ) from exc
+    expected_note = row.get("note") or ""
+    actual_note = parsed_note or ""
+    if (
+        parsed_zh != row["zh"]
+        or parsed_module != row["module"]
+        or parsed_version != version
+        or actual_note != expected_note
+    ):
+        raise ValueError(
+            f"{row.get('id', '票單')} 更新版本後讀回的欄位與預期不符 / "
+            f"Updated ticket body read back unexpected fields "
+            f"(zh={parsed_zh!r}, module={parsed_module!r}, version={parsed_version!r})"
+        )
+    return updated
 
 
-def set_status(row, status, **fields):
-    """Change only the status labels on the current issue. Other fields go in the same write."""
-    if row["status"] not in ACTIVE:
-        raise ValueError(f"{row['id']} is closed")
-    if status != "open":
-        ensure_labels(["status:" + status])
-    fresh, _ = read_current_ticket(row)
-    if fresh["status"] not in ACTIVE:
-        raise ValueError(f"{fresh['id']} is closed")
-    labels = [label for label in fresh.get("labels", ()) if label not in ("status:in-progress", "status:review")]
+def _read_supersede_ledger(row, version, commit):
+    if not needs_supersede_evidence(row, version):
+        return ""
+    if __package__:
+        from . import release_guard
+    else:
+        import release_guard
+    return release_guard.read_supersede_ledger(
+        ROOT, row["id"], row["version"], version, commit,
+    )
+
+
+def _status_labels(row, status):
+    labels = [label for label in row.get("labels", ()) if label not in ("status:in-progress", "status:review")]
     if status != "open":
         labels.append("status:" + status)
+    return labels
+
+
+def write_ticket_state(row, status, *, release_version=None, release_commit=None):
+    """Read the live issue, check it, build labels and body from this read only, then write."""
+    if status != "open":
+        ensure_labels(["status:" + status])
+    fresh, raw_body = read_current_ticket(row)
+    fields = {}
+    if release_version is not None:
+        ledger_text = _read_supersede_ledger(fresh, release_version, release_commit)
+        if not check_released(fresh, release_version, ledger_text):
+            return False
+        fields["body"] = replace_version_line(raw_body, fresh, release_version)
+    elif fresh["status"] not in ACTIVE:
+        raise ValueError(f"{fresh['id']} is closed")
+    labels = _status_labels(fresh, status)
     # GitHub has no conditional write for issues, so a very small gap stays between read and write.
     write_issue(f"/{fresh['number']}", labels=labels, **fields)
+    return True
+
+
+def set_status(row, status):
+    """Change only the status labels on the current issue."""
+    if row["status"] not in ACTIVE:
+        raise ValueError(f"{row['id']} is closed")
+    write_ticket_state(row, status)
 
 
 def releasable(row):
@@ -325,27 +468,18 @@ def needs_supersede_evidence(row, version):
 
 
 def released(row, version, commit):
-    """Record a release on the issue. Re-reads the issue and checks before the first write."""
+    """Record a release on the issue. Checks before the comment and re-reads before the last write."""
     fresh, raw_body = read_current_ticket(row)
-    ledger_text = ""
-    if needs_supersede_evidence(fresh, version):
-        if __package__:
-            from . import release_guard
-        else:
-            import release_guard
-        ledger_text = release_guard.read_supersede_ledger(
-            ROOT, fresh["id"], fresh["version"], version, commit,
-        )
+    ledger_text = _read_supersede_ledger(fresh, version, commit)
     if not check_released(fresh, version, ledger_text):
         return
-    path = f"/{fresh['number']}"
-    updated_body = replace_version_line(raw_body, fresh, version)
-    # The comment comes first. The version and the label go in one write, so a ticket
-    # that is in-progress with this version is always one that acceptance returned.
-    # A run that failed after the comment posts a second comment on the next run;
-    # that duplicate is accepted.
-    write_issue(path + "/comments", body=f"released in {version} ({commit})")
-    set_status(fresh, "review", body=updated_body)
+    replace_version_line(raw_body, fresh, version)
+    # The comment comes first, followed by a full re-read and check in write_ticket_state.
+    # The version and the label go in one write, so a ticket that is in-progress with this
+    # version is always one that acceptance returned. A run that failed after the comment
+    # posts a second comment on the next run and repairs the ticket.
+    write_issue(f"/{fresh['number']}/comments", body=f"released in {version} ({commit})")
+    write_ticket_state(fresh, "review", release_version=version, release_commit=commit)
 
 
 def snapshot_line(row):

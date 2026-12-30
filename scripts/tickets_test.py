@@ -1448,6 +1448,215 @@ else:
         for ticket_id in expected_ids:
             self.assertIn(f"**{ticket_id} ", exported_text)
 
+    def test_released_keeps_body_edit_and_new_label_between_comment_and_last_write(self):
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        data["labels"] = [
+            "module:test",
+            "keep-label",
+            "drop-label",
+            "added-after-comment",
+            "status:review",
+        ]
+        target = next(item for item in data["issues"] if item["title"].startswith("RIV-001"))
+        target["body"] = "zh: 舊標題\nmodule: test\nversion: -\n\n舊說明\n"
+        target["labels"] = [
+            {"name": "module:test"},
+            {"name": "keep-label"},
+            {"name": "drop-label"},
+        ]
+        self.db.write_text(json.dumps(data), encoding="utf-8")
+
+        real_write_issue = tickets_mod.write_issue
+
+        def mutate_after_comment(path="", **fields):
+            result = real_write_issue(path, **fields)
+            if path.endswith("/comments"):
+                live = json.loads(self.db.read_text(encoding="utf-8"))
+                live_issue = next(item for item in live["issues"] if item["title"].startswith("RIV-001"))
+                live_issue["body"] = "zh: 評論後新標題\nmodule: test\nversion: -\n\n舊說明\n評論後補充\n"
+                live_issue["labels"] = [
+                    {"name": "module:test"},
+                    {"name": "keep-label"},
+                    {"name": "added-after-comment"},
+                ]
+                self.db.write_text(json.dumps(live), encoding="utf-8")
+            return result
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root), \
+                patch.object(tickets_mod, "write_issue", side_effect=mutate_after_comment):
+            row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            tickets_mod.released(row, "1.0.0", "abc1234")
+
+        final = json.loads(self.db.read_text(encoding="utf-8"))
+        final_issue = next(item for item in final["issues"] if item["title"].startswith("RIV-001"))
+        self.assertEqual(
+            final_issue["body"],
+            "zh: 評論後新標題\nmodule: test\nversion: 1.0.0\n\n舊說明\n評論後補充\n",
+        )
+        final_labels = [item["name"] for item in final_issue["labels"]]
+        self.assertEqual(final_labels, ["module:test", "keep-label", "added-after-comment", "status:review"])
+        self.assertNotIn("drop-label", final_labels)
+        self.assertEqual(final["comments"], ["released in 1.0.0 (abc1234)"])
+
+    def test_released_refuses_when_newer_version_appears_between_comment_and_last_write(self):
+        from scripts import tickets as tickets_mod
+
+        for status_label, expected_error in (
+            ("status:review", "already has version 2.0.0"),
+            ("status:in-progress", "needs a newer one"),
+        ):
+            with self.subTest(status_label=status_label):
+                self.setUp()
+                self.seed(None)
+                data = json.loads(self.db.read_text(encoding="utf-8"))
+                data["labels"] = ["module:test", "status:review", "status:in-progress"]
+                self.db.write_text(json.dumps(data), encoding="utf-8")
+
+                real_write_issue = tickets_mod.write_issue
+                patch_calls = []
+
+                def mutate_to_newer_version(path="", **fields):
+                    if path and not path.endswith("/comments"):
+                        patch_calls.append((path, fields))
+                    result = real_write_issue(path, **fields)
+                    if path.endswith("/comments"):
+                        live = json.loads(self.db.read_text(encoding="utf-8"))
+                        live_issue = next(item for item in live["issues"] if item["title"].startswith("RIV-001"))
+                        live_issue["body"] = live_issue["body"].replace("version: -", "version: 2.0.0")
+                        live_issue["labels"] = [{"name": "module:test"}, {"name": status_label}]
+                        self.db.write_text(json.dumps(live), encoding="utf-8")
+                    return result
+
+                with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                        patch.object(tickets_mod, "ROOT", self.root), \
+                        patch.object(tickets_mod, "write_issue", side_effect=mutate_to_newer_version):
+                    row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        tickets_mod.released(row, "1.0.0", "abc1234")
+
+                self.assertEqual(patch_calls, [])
+                final = json.loads(self.db.read_text(encoding="utf-8"))
+                final_issue = next(item for item in final["issues"] if item["title"].startswith("RIV-001"))
+                self.assertIn("version: 2.0.0", final_issue["body"])
+                self.assertEqual([item["name"] for item in final_issue["labels"]], ["module:test", status_label])
+
+    def test_released_second_run_repairs_after_failed_patch_write(self):
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        real_write_issue = tickets_mod.write_issue
+        failed = {"once": False}
+
+        def fail_first_patch(path="", **fields):
+            if path and not path.endswith("/comments") and not failed["once"]:
+                failed["once"] = True
+                raise tickets_mod.TicketsUnreadable("patch failed")
+            return real_write_issue(path, **fields)
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root), \
+                patch.object(tickets_mod, "write_issue", side_effect=fail_first_patch):
+            row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            with self.assertRaises(tickets_mod.TicketsUnreadable):
+                tickets_mod.released(row, "1.0.0", "abc1234")
+            half = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            self.assertEqual((half["version"], half["status"]), ("-", "open"))
+            tickets_mod.released(half, "1.0.0", "abc1234")
+            repaired = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            self.assertEqual((repaired["version"], repaired["status"]), ("1.0.0", "review"))
+
+    def test_replace_version_line_keeps_comments_and_rest_of_body_byte_for_byte(self):
+        from scripts import ticket_form, tickets as tickets_mod
+
+        header_cases = [
+            ("before_after_space", "zh: 測試", "module: test", "version: <!--note-->-", "", ["<!--note-->"]),
+            ("before_no_space", "zh: 測試", "module: test", "version:<!--note--> -", "", ["<!--note-->"]),
+            ("before_two_comments", "zh: 測試", "module: test", "version: <!--a--> <!--b-->-", "", ["<!--a-->", "<!--b-->"]),
+            ("before_fake_version_comment", "zh: 測試", "module: test", "version: <!-- version: 9.9.9 -->-", "", ["<!-- version: 9.9.9 -->"]),
+            ("inside_single_comment", "zh: 測試", "module: test", "version: 1.<!--mid-->0.0", "", ["<!--mid-->"]),
+            ("inside_two_comments", "zh: 測試", "module: test", "version: 1.<!--a-->2.<!--b-->3", "", ["<!--a-->", "<!--b-->"]),
+            ("inside_nested_open_marker", "zh: 測試", "module: test", "version: 0.<!-- <!-- -->1.0", "", ["<!-- <!-- -->"]),
+            ("after_direct", "zh: 測試", "module: test", "version: -<!--after-->", "", ["<!--after-->"]),
+            ("after_with_space", "zh: 測試", "module: test", "version: - <!--after-->", "", ["<!--after-->"]),
+            ("after_two_comments", "zh: 測試", "module: test", "version: -<!--a--><!--b-->", "", ["<!--a-->", "<!--b-->"]),
+            ("after_multiline_to_blank", "zh: 測試", "module: test", "version: -<!-- multi", "closing comment -->", ["<!-- multi"]),
+            ("around_simple", "zh: 測試", "module: test", "version: <!--before-->-<!--after-->", "", ["<!--before-->", "<!--after-->"]),
+            ("around_and_inside", "zh: 測試", "module: test", "version: <!--before-->1.<!--inside-->0.0<!--after-->", "", ["<!--before-->", "<!--inside-->", "<!--after-->"]),
+            ("around_with_spaces_and_trailing", "zh: 測試", "module: test", "version: <!--before--> - <!--after--> ", "", ["<!--before-->", "<!--after-->"]),
+            ("header_comments_and_backticks", "zh: <!--z-->測試", "module: <!--m-->test", "version: <!--b-->`<!--`-<!--a-->", "<!--blank-->", ["<!--b-->", "<!--a-->"]),
+        ]
+        self.assertGreaterEqual(len(header_cases), 12)
+        split_re = re.compile(r"((?:[^\r\n]*(?:\r\n|\r|\n)){2})([^\r\n]*)(\r\n|\r|\n)?(.*)", re.S)
+        note_lines = ("第一行說明", "", "- 項目 A", "  保留縮排與尾端空白  ", "")
+
+        for name, zh_line, module_line, version_line, blank_line, comments in header_cases:
+            for eol_name, eol in (("LF", "\n"), ("CRLF", "\r\n")):
+                with self.subTest(case=name, eol=eol_name):
+                    raw_body = eol.join([zh_line, module_line, version_line, blank_line, *note_lines])
+                    orig_zh, orig_module, _, orig_note = ticket_form.parse_rivendell_body(raw_body)
+                    row = {
+                        "id": "RIV-092",
+                        "title": "RIV-092 TEST: Comments",
+                        "labels": ["module:test"],
+                        "zh": orig_zh,
+                        "module": orig_module,
+                        "version": "-",
+                        "note": orig_note or "",
+                    }
+                    updated = tickets_mod.replace_version_line(raw_body, row, "1.2.3")
+                    parsed_zh, parsed_module, parsed_version, parsed_note = ticket_form.parse_rivendell_body(updated)
+                    self.assertEqual(parsed_version, "1.2.3")
+                    self.assertEqual(parsed_zh, orig_zh)
+                    self.assertEqual(parsed_module, orig_module)
+                    self.assertEqual(parsed_note, orig_note)
+
+                    before_orig, _, ending_orig, after_orig = split_re.fullmatch(raw_body).groups()
+                    before_new, line2_new, ending_new, after_new = split_re.fullmatch(updated).groups()
+                    self.assertEqual(before_new.encode("utf-8"), before_orig.encode("utf-8"))
+                    self.assertEqual((ending_new or "").encode("utf-8"), (ending_orig or "").encode("utf-8"))
+                    self.assertEqual(after_new.encode("utf-8"), after_orig.encode("utf-8"))
+                    for comment in comments:
+                        self.assertIn(comment, line2_new)
+
+    def test_replace_version_line_refuses_mismatched_readback(self):
+        from scripts import tickets as tickets_mod
+
+        base_body = "zh: 標題\nmodule: test\nversion: -\n\n內文\n"
+        base_row = {
+            "id": "RIV-001",
+            "title": "RIV-001 TEST: Check",
+            "labels": ["module:test"],
+            "zh": "標題",
+            "module": "test",
+            "version": "-",
+            "note": "內文",
+        }
+        for bad_version in ("", " 1.2.3", "1.2.3<!--x-->", "1.2.3\nextra"):
+            with self.subTest(bad_version=bad_version):
+                with self.assertRaises(ValueError):
+                    tickets_mod.replace_version_line(base_body, base_row, bad_version)
+
+        for field, wrong_value in (("zh", "別的標題"), ("module", "other"), ("note", "別的內文")):
+            with self.subTest(wrong_field=field):
+                with self.assertRaises(ValueError):
+                    tickets_mod.replace_version_line(base_body, dict(base_row, **{field: wrong_value}), "1.2.3")
+
+        with self.assertRaises(ValueError):
+            tickets_mod.replace_version_line("zh: 標題\nmodule: test\nnot-version: -\n\n內文\n", base_row, "1.2.3")
+
+        self.seed(None)
+        before = self.db.read_text(encoding="utf-8")
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root):
+            row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            with self.assertRaises(ValueError):
+                tickets_mod.released(row, "1.2.3<!--bad-->", "abc1234")
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before)
+
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":
         fake_gh()

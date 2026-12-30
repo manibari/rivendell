@@ -113,7 +113,7 @@ class ReleaseTests(unittest.TestCase):
               patch.object(release.tickets, "read_tickets", return_value=[row]),
               patch.object(release.tickets, "export"),
               patch.object(release.tickets, "write_issue") as write,
-              patch.object(release.tickets, "set_status") as label,
+              patch.object(release.tickets, "ensure_labels") as label,
               patch.object(release.subprocess, "run") as run,
               patch.object(release, "git", side_effect=self.fake_git()) as git):
             run.return_value.returncode = 1
@@ -127,9 +127,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(new[0], "1.2.4\n")
         self.assertIn(old[1].split("## Unreleased\n\n")[1], new[1])
         self.assertTrue(new[2].startswith(old[2].rstrip()))
-        write.assert_called_once()  # the comment
-        self.assertIn("version: 1.2.4", label.call_args.kwargs["body"])
-        self.assertEqual(label.call_args.args[1], "review")
+        self.assertEqual(len(write.call_args_list), 2)
+        self.assertEqual(write.call_args_list[0].args, ("/7/comments",))
+        self.assertEqual(write.call_args_list[1].args, ("/7",))
+        self.assertIn("version: 1.2.4", write.call_args_list[1].kwargs["body"])
+        self.assertEqual(write.call_args_list[1].kwargs["labels"], ["status:review"])
+        label.assert_called_once_with(["status:review"])
 
     def test_refused_release_changes_nothing(self):
         # A ticket that waits for acceptance, and a returned one with a newer version than VERSION.
@@ -264,7 +267,7 @@ class SafetyGateTests(unittest.TestCase):
 
 
 FAKE_GH_SCRIPT = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -300,16 +303,22 @@ elif args[:2] == ["pr", "view"]:
     if args[-1] == "mergeCommit":
         print(json.dumps({"mergeCommit": {"oid": "merged-sha"}}))
     else:
+        if data.get("sleep_pr_view"):
+            time.sleep(float(data["sleep_pr_view"]))
         pr = next(item for item in data["prs"] if item["number"] == number)
         print(json.dumps({"state": pr["state"], "body": pr["body"], "headRefOid": pr["headRefOid"]}))
 elif args[:2] == ["pr", "merge"]:
     data["merged"].append(args)
     path.write_text(json.dumps(data))
 elif args[:1] == ["api"] and len(args) > 1 and args[1].endswith("/commits"):
+    if data.get("sleep_pr_commits"):
+        time.sleep(float(data["sleep_pr_commits"]))
     pr_num = args[1].rsplit("/pulls/", 1)[-1].split("/", 1)[0]
     commits = data.get("pr_commits_by_pr", {}).get(pr_num, data["pr_commits"])
     print(json.dumps([commits]))
 elif args[:1] == ["api"] and len(args) > 1 and args[1].endswith("/comments") and "--method" not in args:
+    if data.get("sleep_pr_comments"):
+        time.sleep(float(data["sleep_pr_comments"]))
     print(json.dumps([data["pr_comments"]]))
 else:
     data["writes"].append(args)
@@ -2162,25 +2171,38 @@ def assert_lock_not_held():
     finally:
         os.close(fd)
 
+def assert_lock_held():
+    fd = os.open(lock_path, os.O_RDWR)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        raise AssertionError("expected release lock to be held")
+    finally:
+        os.close(fd)
+
 real_require_reviews = pr_flow_branch.require_reviews
 review_calls = {"count": 0}
 
 def synced_reviews(*args, **kwargs):
-    assert_lock_not_held()
     review_calls["count"] += 1
-    result = real_require_reviews(*args, **kwargs)
-    if review_calls["count"] == 2:
+    if review_calls["count"] == 1:
         assert_lock_not_held()
-        ready_file.write_text("ready", encoding="utf-8")
-        deadline = time.monotonic() + 15.0
-        while not go_file.exists():
-            if time.monotonic() > deadline:
-                raise RuntimeError("timed out waiting for barrier")
-            time.sleep(0.01)
+    else:
+        assert_lock_held()
+    result = real_require_reviews(*args, **kwargs)
     return result
 
 def fake_safety(*args, **kwargs):
     assert_lock_not_held()
+    ready_file.write_text("ready", encoding="utf-8")
+    deadline = time.monotonic() + 15.0
+    while not go_file.exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError("timed out waiting for barrier")
+        time.sleep(0.01)
 
 argv = ["release", "--ticket", ticket, "--kind", "feature", "--title", f"Concurrent {ticket}"]
 with patch.object(release, "ROOT", worktree), \
@@ -2361,3 +2383,117 @@ with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
                 db = self.load_db()
                 self.assertEqual(db["writes"], [])
                 self.assertEqual(db["comments"], [])
+
+    def test_review_asking_for_changes_while_waiting_for_lock_refuses_with_nothing_written(self):
+        import sys
+        from contextlib import contextmanager
+        from scripts import pr_flow_branch, release_guard
+
+        repo_source = Path(__file__).resolve().parents[1]
+        release_signal = self.temp / "release_lock.go"
+        holder_code = """
+import json, sys, time
+from pathlib import Path
+repo_source = Path(sys.argv[1])
+root = Path(sys.argv[2])
+db_path = Path(sys.argv[3])
+signal_path = Path(sys.argv[4])
+comment_json = sys.argv[5]
+sys.path.insert(0, str(repo_source))
+from scripts import release_guard
+with release_guard.acquire_release_lock(root, ["RIV-093"]):
+    print("LOCKED", flush=True)
+    deadline = time.monotonic() + 15.0
+    while not signal_path.exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError("timed out waiting for release signal")
+        time.sleep(0.01)
+    time.sleep(0.05)
+    data = json.loads(db_path.read_text(encoding="utf-8"))
+    data["pr_comments"].append(json.loads(comment_json))
+    db_path.write_text(json.dumps(data), encoding="utf-8")
+"""
+        changes_comment = self.review_comment("codex", "2026-12-29T03:00:00Z", verdict="changes_needed")
+        holder = subprocess.Popen(
+            [
+                sys.executable, "-c", holder_code,
+                str(repo_source), str(self.root), str(self.db), str(release_signal),
+                json.dumps(changes_comment),
+            ],
+            cwd=self.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+            before = self.snapshot()
+            events = []
+            real_acquire = release_guard.acquire_release_lock
+            real_reviews = pr_flow_branch.require_reviews
+            review_calls = {"count": 0}
+
+            @contextmanager
+            def trigger_on_lock_wait(*args, **kwargs):
+                release_signal.write_text("go", encoding="utf-8")
+                with real_acquire(*args, **kwargs) as lock_path:
+                    events.append("lock_acquired")
+                    yield lock_path
+                    events.append("lock_released")
+
+            def track_reviews(*args, **kwargs):
+                review_calls["count"] += 1
+                if review_calls["count"] == 2:
+                    events.append("reviews_second")
+                return real_reviews(*args, **kwargs)
+
+            with patch.object(release_guard, "acquire_release_lock", side_effect=trigger_on_lock_wait), \
+                    patch.object(pr_flow_branch, "require_reviews", side_effect=track_reviews):
+                code, stderr = self.run_release()
+            holder.wait(timeout=5)
+            self.assertEqual(holder.returncode, 0, holder.stderr.read())
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait()
+            if holder.stdout is not None:
+                holder.stdout.close()
+            if holder.stderr is not None:
+                holder.stderr.close()
+
+        self.assertEqual(code, 1, stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assert_no_temp_files()
+        self.assertEqual(events[:2], ["lock_acquired", "reviews_second"])
+
+    def test_hanging_review_request_inside_lock_times_out_and_releases_lock(self):
+        import time
+        from scripts import release_guard
+
+        self.assertTrue(hasattr(release, "REVIEW_TIMEOUT_SECONDS"))
+        self.assertGreater(release.REVIEW_TIMEOUT_SECONDS, 0)
+        self.assertLessEqual(release.REVIEW_TIMEOUT_SECONDS, 60)
+
+        scenarios = (
+            ("single_hanging_call", {"sleep_pr_comments": 3.0}),
+            ("combined_slow_calls", {"sleep_pr_view": 0.15, "sleep_pr_commits": 0.15, "sleep_pr_comments": 0.15}),
+        )
+        for name, sleep_config in scenarios:
+            with self.subTest(scenario=name):
+                self.setUp()
+
+                def enable_hang(*args, cfg=sleep_config, **kwargs):
+                    live = self.load_db()
+                    live.update(cfg)
+                    self.save_db(live)
+
+                self.safety.side_effect = enable_hang
+                before = self.snapshot()
+                started = time.monotonic()
+                with patch.object(release, "REVIEW_TIMEOUT_SECONDS", 0.25, create=True):
+                    code, stderr = self.run_release()
+                elapsed = time.monotonic() - started
+                self.assertEqual(code, 2, stderr)
+                self.assertIn("逾時", stderr)
+                self.assertLess(elapsed, 2.0, f"hanging review took {elapsed:.2f}s")
+                self.assertEqual(self.snapshot(), before)
+                self.assert_no_temp_files()
+                with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
+                    pass

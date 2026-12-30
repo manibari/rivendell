@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ("VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
 SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 TICKET = re.compile(r"RIV-\d{3,}")
+REVIEW_TIMEOUT_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -175,14 +176,23 @@ def write_temp_file(target, text, label):
         raise
 
 
-def verify_reviews_before_write(ticket_ids, review):
+def verify_reviews_before_write(ticket_ids, review, *, timeout=None):
     scope = ", ".join(ticket_ids)
+    limit = REVIEW_TIMEOUT_SECONDS if timeout is None else timeout
     if __package__:
         from . import pr_flow, pr_flow_branch
     else:
         import pr_flow
         import pr_flow_branch
-    pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
+    try:
+        with tickets.gh_deadline(limit):
+            pr_head = pr_flow_branch.require_reviews(pr_flow, review.pr_number, ticket_ids, git_dir=ROOT)
+    except tickets.GhTimeoutError:
+        seconds_text = f"{limit:g}"
+        raise tickets.TicketsUnreadable(
+            f"審查請求逾時（超過 {seconds_text} 秒），已釋放鎖定且未寫入任何檔案 / "
+            f"Review request timed out after {seconds_text}s; lock released and nothing written"
+        ) from None
     if pr_head != review.commit:
         raise ValueError(
             f"{scope} PR #{review.pr_number} 最新提交已變更為 {pr_head[:7]}"
@@ -526,8 +536,8 @@ def main():
         if args.dry_run:
             print(version, section, block, sep="\n\n")
             return 0
-        verify_reviews_before_write(args.ticket, review)
         with release_guard.acquire_release_lock(ROOT, args.ticket, git_fn=git):
+            verify_reviews_before_write(args.ticket, review)
             require_regular_release_files(args.ticket)
             staged_temps = {}
             try:
