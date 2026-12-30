@@ -257,6 +257,7 @@ class TicketTests(unittest.TestCase):
 
     def test_no_command_except_accept_closes_an_issue(self):
         self.seed("review", None)
+        self.seed_tags("1.0.0")
         self.ledger.write_text("")
         for args in [("set-status", "RIV-001", "open"), ("mark-released", "RIV-002", "1.0.0", "abc1234"),
                      ("export",), ("sync-accepted",), self.new_cmd]:
@@ -387,6 +388,7 @@ else:
 
     def test_mark_released_checks_before_it_writes_and_runs_twice_safely(self):
         self.seed("COMPLETED", None)
+        self.seed_tags("1.0.0")
         before = self.db.read_text()
         self.assertIn("is closed", self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=1))
         self.assertEqual(self.db.read_text(), before)
@@ -410,6 +412,7 @@ else:
 
     def test_only_acceptance_returns_a_released_ticket(self):
         self.command(*self.new_cmd)
+        self.seed_tags("1.2.3")
         self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
         for status in ("open", "in-progress"):
             self.assertIn("only acceptance and a release",
@@ -429,6 +432,7 @@ else:
         self.command(*self.new_cmd)
         self.command(*self.new_cmd)
         self.returned("RIV-002", "1.2.3")
+        self.seed_tags("1.2.4")
         self.command("mark-released", "RIV-001", "1.2.4", "abc1234")  # then the release stopped
         for ticket in ("RIV-001", "RIV-002"):
             self.command("mark-released", ticket, "1.2.4", "abc1234")
@@ -437,6 +441,7 @@ else:
 
     def test_mark_released_sets_version_review_and_comment(self):
         self.command(*self.new_cmd)
+        self.seed_tags("1.2.3")
         self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
         row = json.loads(self.command("show", "RIV-001", "--json"))
         self.assertEqual((row["version"], row["status"]), ("1.2.3", "review"))
@@ -444,6 +449,7 @@ else:
 
     def test_mark_released_posts_the_comment_after_a_failed_comment(self):
         self.seed(None)
+        self.seed_tags("1.0.0")
         self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=2, FAKE_FAIL_COMMENT="1")
         self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["status"], "open")
         self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
@@ -453,6 +459,7 @@ else:
 
     def test_mark_released_of_a_ticket_already_in_review_keeps_no_half_state(self):
         self.seed("review")
+        self.seed_tags("1.0.0")
         self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=2, FAKE_FAIL_COMMENT="1")
         self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["version"], "-")
         self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
@@ -463,6 +470,13 @@ else:
         result = subprocess.run(["git", *args], cwd=self.root, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
+
+    def seed_tags(self, *versions):
+        if not (self.root / ".git").exists():
+            self.init_release_repo()
+        head = self.run_git("rev-parse", "HEAD")
+        for version in versions:
+            self.run_git("tag", "-f", "-a", f"v{version}", "-m", f"{version} — Test", head)
 
     def init_release_repo(self, base_version="0.9.0"):
         self.run_git("init", "-q", "-b", "main")
@@ -499,6 +513,10 @@ else:
     def test_mark_released_accepts_only_recorded_supersede(self):
         self.seed(None, "COMPLETED")
         self.init_release_repo()
+        self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
         self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
         _, short_sha = self.commit_ledger_tag(
             "1.0.1",
@@ -1786,6 +1804,7 @@ else:
                 target["body"] = raw_body
                 target["labels"] = [{"name": "module:test"}]
                 self.db.write_text(json.dumps(data), encoding="utf-8")
+                self.seed_tags("1.0.0", "1.0.1")
 
                 self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
                 first_row = json.loads(self.command("show", "RIV-001", "--json"))

@@ -392,16 +392,18 @@ def replace_version_line(raw_body, row, version):
     return updated
 
 
-def _read_supersede_ledger(row, version, commit):
-    if not needs_supersede_evidence(row, version):
-        return ""
+def _load_release_guard():
     if __package__:
         from . import release_guard
     else:
         import release_guard
-    return release_guard.read_supersede_ledger(
-        ROOT, row["id"], row["version"], version, commit,
-    )
+    return release_guard
+
+
+def _read_supersede_ledger(row, version, commit):
+    if not needs_supersede_evidence(row, version):
+        return ""
+    return _load_release_guard().read_supersede_ledger(ROOT, row["id"], row["version"], version, commit)
 
 
 def _status_labels(row, status):
@@ -463,31 +465,7 @@ def check_released(row, version, ledger_text=""):
         raise ValueError(f"{row['id']} is closed")
     superseded = False
     if row["version"] != "-" and row["version"] != version and not releasable(row) and ledger_text:
-        records = []
-        for match in BLOCK.finditer(ledger_text):
-            try:
-                record = json.loads(match[1])
-            except json.JSONDecodeError:
-                continue
-            if isinstance(record, dict):
-                records.append(record)
-        old_marked = any(
-            record.get("version") == row["version"]
-            and isinstance(record.get("work_ids"), list)
-            and row["id"] in record["work_ids"]
-            and record.get("not_shipped") is True
-            for record in records
-        )
-        new_supersedes = any(
-            record.get("version") == version
-            and isinstance(record.get("work_ids"), list)
-            and row["id"] in record["work_ids"]
-            and not record.get("not_shipped")
-            and isinstance(record.get("release"), dict)
-            and record["release"].get("supersedes") == row["version"]
-            for record in records
-        )
-        superseded = old_marked and new_supersedes
+        superseded = _load_release_guard().ledger_records_supersede(ledger_text, row["id"], row["version"], version)
     if row["version"] != version and not releasable(row) and not superseded:
         raise ValueError(f"{row['id']} already has version {row['version']}")
     if row["version"] == version and row["status"] == "review":
@@ -498,12 +476,7 @@ def check_released(row, version, ledger_text=""):
 
 
 def needs_supersede_evidence(row, version):
-    return (
-        row["status"] in ACTIVE
-        and row["version"] != "-"
-        and row["version"] != version
-        and not releasable(row)
-    )
+    return row["status"] in ACTIVE and row["version"] not in ("-", version) and not releasable(row)
 
 
 def released(row, version, commit):
@@ -519,6 +492,28 @@ def released(row, version, commit):
     # posts a second comment on the next run and repairs the ticket.
     write_issue(f"/{fresh['number']}/comments", body=f"released in {version} ({commit})")
     write_ticket_state(fresh, "review", release_version=version, release_commit=commit)
+
+
+def mark_released(row, version, commit):
+    """Complete a release on a ticket, creating the missing annotated tag first if needed."""
+    guard = _load_release_guard()
+    fresh, raw_body = read_current_ticket(row)
+    old_version = fresh["version"] if needs_supersede_evidence(fresh, version) else None
+    if not version or not guard.SEMVER.fullmatch(version):
+        raise ValueError(f"{fresh['id']} 版本號無效：{version!r} / {fresh['id']} invalid version {version!r}")
+    if old_version is None:
+        check_released(fresh, version, "")
+    elif not older(old_version, version):
+        raise ValueError(f"{fresh['id']} already has version {old_version}")
+    replace_version_line(raw_body, fresh, version)
+
+    def validate_before_tag(commit_deliveries):
+        if old_version is not None:
+            guard.check_old_version_not_in_origin_main(ROOT, fresh["id"], old_version, replacement_version=version)
+        check_released(fresh, version, commit_deliveries if old_version is not None else "")
+
+    guard.ensure_release_tag(ROOT, fresh["id"], version, commit, old_version=old_version, before_tag_check=validate_before_tag)
+    released(fresh, version, commit)
 
 
 def snapshot_line(row):
@@ -711,7 +706,7 @@ def run(args):
         set_status(lookup(rows, args.ticket), args.status)
     elif args.command == "mark-released":
         require_complete(rows)
-        released(lookup(rows, args.ticket), args.version, args.commit)
+        mark_released(lookup(rows, args.ticket), args.version, args.commit)
         export()
     elif args.command == "export":
         export(rows)

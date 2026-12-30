@@ -13,10 +13,11 @@ import sys
 import tempfile
 
 if __package__:
-    from . import check_version, release_guard, release_safety, tickets
+    from . import check_version, release_guard, release_ledger, release_safety, tickets
 else:
     import check_version
     import release_guard
+    import release_ledger
     import release_safety
     import tickets
 
@@ -343,53 +344,26 @@ def parse_commit_hash(commit_output):
 
 
 def verify_release_commit(ticket_ids, release_commit, reviewed_commit):
-    scope = ", ".join(ticket_ids)
-    parent_parts = git("rev-list", "--parents", "-n", "1", release_commit).split()
-    parents = parent_parts[1:] if len(parent_parts) > 1 else []
-    if not parent_parts or parent_parts[0] != release_commit or parents != [reviewed_commit]:
-        parent_desc = ", ".join(parent[:7] for parent in parents) if parents else "none"
-        raise ValueError(
-            f"{scope} 發布提交 {release_commit[:7]} ({release_commit}) 的父提交為 {parent_desc}，"
-            f"不是已審查提交 {reviewed_commit[:7]}；未建立標籤、未寫入 GitHub、也未移動分支，"
-            f"請檢查提交 {release_commit} / "
-            f"Release commit {release_commit[:7]} ({release_commit}) has parent {parent_desc}, "
-            f"not reviewed commit {reviewed_commit[:7]}; no tag created, nothing written to GitHub, "
-            f"branch not moved; inspect commit {release_commit}"
-        )
-    committed_files = set(check_version.git_nul(
-        git, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", release_commit,
-    ))
-    if committed_files != set(FILES):
-        detail = ", ".join(sorted(committed_files)) or "none"
-        raise ValueError(
-            f"{scope} 發布提交 {release_commit[:7]} ({release_commit}) 包含非預期的檔案變更（{detail}）；"
-            f"未建立標籤、未寫入 GitHub、也未移動分支，請檢查提交 {release_commit} / "
-            f"Release commit {release_commit[:7]} ({release_commit}) changed unexpected files ({detail}); "
-            f"no tag created, nothing written to GitHub, branch not moved; inspect commit {release_commit}"
-        )
+    return release_guard.verify_release_commit(
+        ROOT, ticket_ids, release_commit, reviewed_commit, git_fn=git,
+    )
 
 
 def mark_changelog_not_shipped(changelog, old_version, new_version):
-    match = re.search(rf"(?m)^## {re.escape(old_version)}(?:\s|$)[^\n]*$", changelog)
-    if not match:
-        raise ValueError(f"CHANGELOG.md 找不到舊版本段落 {old_version} / CHANGELOG.md missing ## {old_version}")
-    next_heading = re.search(r"(?m)^## ", changelog[match.end():])
-    end = match.end() + next_heading.start() if next_heading else len(changelog)
-    body = changelog[match.end():end].strip()
-    note = f"此版本未上線，由 {new_version} 取代。"
-    new_body = f"\n\n{note}\n\n{body}" if body else f"\n\n{note}"
-    tail = "\n\n" + changelog[end:].lstrip("\n") if end < len(changelog) else "\n"
-    return changelog[:match.end()] + new_body + tail
+    return release_ledger.mark_changelog_not_shipped(changelog, old_version, new_version)
 
 
-def _release_commit_hint(version):
+def _release_commit_hint(version, ticket):
     try:
         return git("rev-parse", "--short", f"refs/tags/v{version}^{{commit}}")
     except ValueError:
-        return "<commit>"
+        found = release_guard.find_release_commit(ROOT, ticket, version, git_fn=git)
+        return found or "<commit>"
 
 
-def check_unrecorded_release(ticket, origin_records, branch_records):
+def check_recorded_release(row, origin_records, branch_records):
+    ticket = row["id"]
+    issue_version = row["version"]
     matches = []
     for source_zh, source_en, records in (
         ("origin/main", "origin/main", origin_records),
@@ -409,120 +383,39 @@ def check_unrecorded_release(ticket, origin_records, branch_records):
         ),
     )
     recorded_version = latest["version"]
-    commit_hint = _release_commit_hint(recorded_version)
+    if issue_version == recorded_version:
+        return
+    if (
+        issue_version != "-"
+        and SEMVER.fullmatch(issue_version)
+        and (
+            not SEMVER.fullmatch(recorded_version)
+            or not tickets.older(issue_version, recorded_version)
+        )
+    ):
+        return
+    commit_hint = _release_commit_hint(recorded_version, ticket)
     command = f"python3 scripts/tickets.py mark-released {ticket} {recorded_version} {commit_hint}"
     raise ValueError(
-        f"{ticket} 在 {source_zh} 的交付紀錄已有未標記未上線的版本 {recorded_version}，"
+        f"{ticket} 在 {source_zh} 的交付紀錄已有未標記未上線的版本 {recorded_version}"
+        f"（票單目前為 {issue_version}），"
         f"代表該次發布更新票單失敗，拒絕再次發布；請先執行：{command} / "
         f"{ticket} is already named in {source_en} delivery records for version {recorded_version} "
-        f"(not marked not_shipped); the issue update of that release failed; run: {command}"
+        f"(not marked not_shipped; issue has {issue_version}); "
+        f"the issue update of that release failed; run: {command}"
     )
 
 
 def read_tagged_delivery_work_ids(old_version, superseded_tickets):
-    scope = ", ".join(superseded_tickets)
-    old_tag = f"v{old_version}"
-    try:
-        old_commit = git("rev-parse", "--verify", f"refs/tags/{old_tag}^{{commit}}")
-    except ValueError:
-        raise ValueError(f"{scope} 找不到舊版本標籤 {old_tag} / Tag {old_tag} not found") from None
-    tagged_text = release_guard.read_git_blob(
-        ROOT,
-        old_commit,
-        "docs/development/deliveries.md",
-        scope,
-        source_zh=f"標籤 {old_tag}",
-        source_en=f"tag {old_tag}",
-    )
-    parsed = parse_delivery_blocks(
-        tagged_text,
-        f"標籤 {old_tag} 的 docs/development/deliveries.md",
-        f"tag {old_tag} docs/development/deliveries.md",
-        scope,
-    )
-    matches = [record for _, record in parsed if record["version"] == old_version]
-    if not matches:
-        raise ValueError(
-            f"標籤 {old_tag} 的交付紀錄找不到舊版本 {old_version}（票號：{scope}） / "
-            f"tag {old_tag} deliveries.md missing old version {old_version} for {scope}"
-        )
-    if len(matches) > 1:
-        involved = ", ".join(dict.fromkeys([
-            *superseded_tickets,
-            *(ticket_id for record in matches for ticket_id in record["work_ids"]),
-        ]))
-        raise ValueError(
-            f"標籤 {old_tag} 的交付紀錄有 {len(matches)} 筆舊版本 {old_version}（票號：{involved}），拒絕重標 / "
-            f"tag {old_tag} deliveries.md has {len(matches)} records for old version {old_version} ({involved})"
-        )
-    return matches[0]["work_ids"]
+    return release_ledger.read_tagged_delivery_work_ids(ROOT, git, old_version, superseded_tickets)
 
 
 def mark_delivery_not_shipped(
     deliveries, old_version, superseded_tickets, release_tickets=None, tagged_work_ids=None,
 ):
-    if release_tickets is None:
-        release_tickets = superseded_tickets
-    scope = ", ".join(superseded_tickets)
-    parsed = parse_delivery_blocks(
-        deliveries,
-        "docs/development/deliveries.md",
-        "docs/development/deliveries.md",
-        scope,
+    return release_ledger.mark_delivery_not_shipped(
+        deliveries, old_version, superseded_tickets, release_tickets, tagged_work_ids=tagged_work_ids,
     )
-    matches = [(match, record) for match, record in parsed if record["version"] == old_version]
-    if not matches:
-        raise ValueError(
-            f"交付紀錄找不到舊版本 {old_version}（票號：{scope}） / "
-            f"deliveries.md missing old version {old_version} for {scope}"
-        )
-    if len(matches) > 1:
-        involved = ", ".join(dict.fromkeys([
-            *superseded_tickets,
-            *(ticket_id for _, record in matches for ticket_id in record["work_ids"]),
-        ]))
-        raise ValueError(
-            f"交付紀錄有 {len(matches)} 筆舊版本 {old_version}（票號：{involved}），拒絕重標 / "
-            f"deliveries.md has {len(matches)} records for old version {old_version} ({involved})"
-        )
-    target_match, target_record = matches[0]
-    branch_work_ids = target_record["work_ids"]
-    if tagged_work_ids is not None:
-        if set(branch_work_ids) != set(tagged_work_ids):
-            branch_text = ", ".join(dict.fromkeys(branch_work_ids)) or "無"
-            tagged_text = ", ".join(dict.fromkeys(tagged_work_ids)) or "無"
-            raise ValueError(
-                f"分支交付紀錄的舊版本 {old_version} 票號（{branch_text}）"
-                f"與標籤 v{old_version} 紀錄（{tagged_text}）不符，拒絕取代 / "
-                f"Branch deliveries.md record for {old_version} ({branch_text}) does not match "
-                f"tag v{old_version} record ({tagged_text}); supersede refused"
-            )
-        work_ids = tagged_work_ids
-    else:
-        work_ids = branch_work_ids
-    missing = [ticket_id for ticket_id in superseded_tickets if ticket_id not in work_ids]
-    if missing:
-        missing_text = ", ".join(missing)
-        recorded_text = ", ".join(dict.fromkeys(work_ids)) or "無"
-        raise ValueError(
-            f"交付紀錄的舊版本 {old_version} 未包含被取代票號 {missing_text}（紀錄內為：{recorded_text}） / "
-            f"deliveries.md record for {old_version} is missing superseded tickets {missing_text} "
-            f"(has {recorded_text})"
-        )
-    release_set = set(release_tickets)
-    extra = list(dict.fromkeys(ticket_id for ticket_id in work_ids if ticket_id not in release_set))
-    if extra:
-        extra_text = ", ".join(extra)
-        release_text = ", ".join(release_tickets)
-        raise ValueError(
-            f"交付紀錄的舊版本 {old_version} 包含未在本次發布中的票號 {extra_text}（本次發布：{release_text}），"
-            f"否則該票號會保留未上線版本 / "
-            f"deliveries.md record for {old_version} also names tickets not in this release: "
-            f"{extra_text} (release has {release_text})"
-        )
-    target_record["not_shipped"] = True
-    replacement = "```json\n" + json.dumps(target_record, ensure_ascii=False, indent=2) + "\n```"
-    return deliveries[:target_match.start()] + replacement + deliveries[target_match.end():]
 
 
 def plan_release(args):
@@ -531,8 +424,26 @@ def plan_release(args):
     scope = ", ".join(args.ticket)
     staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
-        raise ValueError(f"Release files have staged changes: {', '.join(staged)}")
+        restore_files = " ".join(FILES)
+        raise ValueError(
+            f"{scope} 發布檔案有尚未提交的暫存變更（{', '.join(staged)}），未自動復原；"
+            f"若為未完成發布請先復原三個發布檔案：git checkout -- {restore_files} / "
+            f"Release files have staged changes: {', '.join(staged)}"
+        )
     require_regular_release_files(args.ticket)
+    rows = tickets.read_tickets()
+    selected = [tickets.lookup(rows, key) for key in args.ticket]
+    tickets.require_complete(rows)
+    dirty_release = check_version.git_nul(git, "diff", "--no-renames", "--name-only", "--", *FILES)
+    if dirty_release:
+        dirty_names = ", ".join(dirty_release)
+        restore_files = " ".join(FILES)
+        raise ValueError(
+            f"{scope} 發布檔案有未提交的變更（{dirty_names}），未寫入任何檔案、也未自動復原；"
+            f"請先復原三個發布檔案：git checkout -- {restore_files} / "
+            f"Release files have uncommitted changes ({dirty_names}); nothing written and not restored automatically; "
+            f"restore the three release files first: git checkout -- {restore_files}"
+        )
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
     previous = old["VERSION"].strip()
     if not SEMVER.fullmatch(previous):
@@ -546,11 +457,7 @@ def plan_release(args):
             f"Tag v{version} already exists; nothing written; run release again to take the next version number"
         )
 
-    rows = tickets.read_tickets()
-    selected = [tickets.lookup(rows, key) for key in args.ticket]
-    tickets.require_complete(rows)
     require_clean_product_files(args.ticket)
-    review = require_branch_reviews(args.ticket)
     origin_main = release_guard.resolve_origin_main(ROOT, scope, fetch=True, git_fn=git)
     origin_state = release_guard.read_origin_main_state(ROOT, origin_main, scope)
     _, _, origin_records = origin_state
@@ -563,17 +470,18 @@ def plan_release(args):
             scope,
         )
     ]
+    for row in selected:
+        if row["status"] not in tickets.ACTIVE:
+            raise ValueError(f"{row['id']} is closed")
+        check_recorded_release(row, origin_records, branch_records)
+    review = require_branch_reviews(args.ticket)
     bullets = []
     superseded_versions = set()
     superseded_tickets = []
     for row in selected:
         ticket = row["id"]
-        if row["status"] not in tickets.ACTIVE:
-            raise ValueError(f"{ticket} is closed")
         if row["version"] != "-" and not tickets.older(row["version"], version):
             raise ValueError(f"{ticket} has version {row['version']}, which is not older than {version}")
-        if row["version"] == "-":
-            check_unrecorded_release(ticket, origin_records, branch_records)
         if not tickets.releasable(row):
             verify_supersede(
                 ticket,
@@ -711,6 +619,18 @@ def compare_plans(ticket_ids, first, second):
         )
 
 
+def _print_recovery(plan, commit, exc):
+    ids = " ".join(row["id"] for row in plan.selected)
+    print(
+        f"版本 {plan.version} 已建立，但後續步驟失敗：{exc} / "
+        f"Release {plan.version} exists, but a later step failed: {exc}\n"
+        f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
+        f"python3 scripts/tickets.py mark-released RIV-NNN {plan.version} {commit}\n"
+        f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {plan.version}' -- TODOS.md",
+        file=sys.stderr,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ticket", action="append", required=True, type=lambda value: value if TICKET.fullmatch(value) else parser.error("ticket must be RIV-NNN"))
@@ -765,10 +685,21 @@ def main():
             )
             release_commit = parse_commit_hash(commit_output)
             verify_release_commit(args.ticket, release_commit, second_plan.review.commit)
-            git("tag", "-a", f"v{second_plan.version}", "-m", f"{second_plan.version} — {args.title}", release_commit)
-        # From here the release commit and the tag exist. Each failure below gives
-        # the recovery commands and exit 3; the release must not run again.
-        commit = release_commit[:7] or f"v{second_plan.version}"  # the tag names the commit if the lookup below fails
+            tag_error = None
+            try:
+                git("tag", "-a", f"v{second_plan.version}", "-m", f"{second_plan.version} — {args.title}", release_commit)
+            except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
+                tag_error = exc
+        # From here the release commit exists. Each failure below (including tag creation)
+        # gives the recovery commands and exit 3; the release must not run again.
+        commit = release_commit[:7] or f"v{second_plan.version}"
+        if tag_error is not None:
+            try:
+                commit = git("rev-parse", "--short", release_commit)
+            except (tickets.TicketsUnreadable, OSError, ValueError):
+                commit = release_commit[:7]
+            _print_recovery(second_plan, commit, tag_error)
+            return 3
         try:
             commit = git("rev-parse", "--short", release_commit)
             for row in second_plan.selected:
@@ -777,13 +708,7 @@ def main():
             if check_version.git_nul(git, "status", "--porcelain", "--no-renames", "--", "TODOS.md"):
                 git("commit", "--only", "-m", f"docs: ticket snapshot after {second_plan.version}", "--", "TODOS.md")
         except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
-            ids = " ".join(row["id"] for row in second_plan.selected)
-            print(f"版本 {second_plan.version} 已建立，但後續步驟失敗：{exc} / "
-                  f"Release {second_plan.version} exists, but a later step failed: {exc}\n"
-                  f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
-                  f"python3 scripts/tickets.py mark-released RIV-NNN {second_plan.version} {commit}\n"
-                  f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {second_plan.version}' -- TODOS.md",
-                  file=sys.stderr)
+            _print_recovery(second_plan, commit, exc)
             return 3
         print(f"已建立版本 {second_plan.version} / Created release {second_plan.version}")
         return 0
