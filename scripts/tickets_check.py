@@ -19,6 +19,7 @@ else:
     import ticket_form
 
 FINDING_NAMES: dict[str, str] = {
+    "rivendell-title-format": "Rivendell 標題格式錯誤",
     "title-missing": "標題空白或換行",
     "title-no-sentence": "標題缺少說明句子",
     "header-format": "標頭格式錯誤",
@@ -98,6 +99,7 @@ def fetch_all_open_issues(repo_path: str, tickets) -> list[dict]:
 
 
 def check_issues(repo_label: str, issues: list[dict]) -> dict:
+    rivendell = repo_label == "current-repo" or repo_label.rsplit("/", 1)[-1].lower() == "rivendell"
     ok_count = 0
     invalid_count = 0
     warn_count = 0
@@ -112,6 +114,7 @@ def check_issues(repo_label: str, issues: list[dict]) -> dict:
             issue["body"] or "",
             labels=labels,
             issue_type=issue_type,
+            rivendell=rivendell,
         )
         is_ok = not ticket_form.has_errors(findings)
         if is_ok:
@@ -250,7 +253,7 @@ def prepare_new_body(args) -> str:
         or not re.fullmatch(r"[^\r\n;,]+", args.module)
         or re.search(r"[\r\n]", args.zh + args.title)
     ):
-        raise ValueError("Invalid slug, module or zh")
+        raise ValueError("代碼、模組或標題格式錯誤")
     content = body_text.rstrip("\n")
     if args.note:
         content = f"{content}\n\n{args.note}" if content else args.note

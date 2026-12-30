@@ -756,6 +756,81 @@ else:
         self.assertIn("RIV-080 FIX:   ", todos_text)
         self.assertIn("RIV-081 ", self.command(*self.new_cmd))
 
+    def test_rivendell_title_check_read_and_export(self):
+        from scripts import tickets_check
+
+        for title, outcome in (
+            ("RIV-099 讓使用者查詢", "invalid"),
+            ("RIV-099 [BE]: 讓使用者查詢", "invalid"),
+            ("RIV-099: 讓使用者查詢", "invalid"),
+            ("RIV-099 FIX: 讓使用者查詢", "valid"),
+            ("RIV-099 [BE] 讓使用者查詢", "valid"),
+            ("討論 RIV-099 讓使用者查詢", "outside"),
+            ("OTHER-099 讓使用者查詢", "outside"),
+        ):
+            with self.subTest(title=title):
+                item = dict(issue(42, title), body=VALID_BODY, type=dict(name="Feature"))
+                invalid = outcome == "invalid"
+                for repo in ("owner/rivendell", "current-repo", "owner/other"):
+                    report = tickets_check.check_issues(repo, [item])
+                    errors = [f["code"] for f in report["tickets"][0]["findings"] if f["severity"] == "error"]
+                    expected = invalid and repo != "owner/other"
+                    self.assertEqual(errors, ["rivendell-title-format"] if expected else [])
+                    self.assertEqual(report["invalid"], int(expected))
+
+                data = json.loads(self.db.read_text())
+                data["issues"] = [item]
+                self.db.write_text(json.dumps(data))
+                self.todos.write_text("sentinel")
+                rows = json.loads(self.command("list", "--json"))
+                self.assertEqual([r["id"] for r in rows], ["RIV-099"] if outcome == "valid" else [])
+                if invalid:
+                    for args in (("show", "RIV-099"), ("export",)):
+                        error = self.command(*args, code=1)
+                        self.assertIn("#42 RIV-099", error)
+                        self.assertIn("標題格式", error)
+                    self.assertEqual(self.todos.read_text(), "sentinel")
+                else:
+                    self.command("export")
+                    self.assertEqual(title in self.todos.read_text(), outcome == "valid")
+
+    def test_new_round_trip_or_no_write(self):
+        from scripts import ticket_form
+
+        initial = self.db.read_text()
+        defaults = dict(slug="TEST", title="查詢資料", zh="查詢", module="test")
+        for field in (*defaults, "body", "note"):
+            for value in ("<!--", "-->", "\n", "", "   ", "### 目的分類", "```", " TEST", "TEST ", "A<!--x-->B"):
+                with self.subTest(field=field, value=value):
+                    self.db.write_text(initial)
+                    fields = defaults.copy()
+                    if field in fields:
+                        fields[field] = value
+                    content = VALID_BODY.rstrip("\n")
+                    if field == "body":
+                        content = value + "\n" + content
+                    self.valid_body.write_text(content)
+                    args = ["new", "--body-file", str(self.valid_body)]
+                    args.extend(f"--{name}={text}" for name, text in fields.items())
+                    if field == "note" and value:
+                        args.append("--note=" + value)
+                        content += "\n\n" + value
+                    result = subprocess.run(
+                        [sys.executable, self.cli, *args], cwd=self.root, text=True, capture_output=True,
+                        env=dict(os.environ, SK_GH_BIN=str(self.binary)),
+                    )
+                    self.assertNotIn("Traceback", result.stderr)
+                    if result.returncode:
+                        self.assertIn(result.returncode, (1, 2))
+                        self.assertEqual(self.db.read_text(), initial)
+                        continue
+                    created = json.loads(self.db.read_text())["issues"][-1]
+                    findings = ticket_form.check_ticket(created["title"], created["body"])
+                    self.assertFalse(ticket_form.has_errors(findings), findings)
+                    row, = json.loads(self.command("list", "--json"))
+                    expected = dict(fields, id="RIV-001", version="-", note=content)
+                    self.assertEqual({key: row[key] for key in expected}, expected)
+
     def test_new_number_protects_against_unreadable_open_and_closed_titles(self):
         data = json.loads(self.db.read_text())
         data["issues"].extend([

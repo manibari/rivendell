@@ -168,6 +168,8 @@ MAX_CRITERIA = 7
 DEFAULT_MODULE = "-"
 RIVENDELL_HEADER_KEYS: tuple[str, str, str] = ("zh", "module", "version")
 RIVENDELL_TITLE_RE = re.compile(r"^(RIV-\d+) ([A-Z0-9-]+(?=: )|\[[^\]]+\](?= )):? (.+)$")
+RIVENDELL_NUMBER_RE = re.compile(r"^RIV-(\d+)")
+RIVENDELL_TITLE_ERROR = "標題格式應為 RIV-票號 SLUG: 說明或 RIV-票號 [AREA] 說明"
 RIVENDELL_HEADER_LINE_RE = re.compile(r"^(?:zh|module|version):")
 RIVENDELL_HEADER_ERROR = "格式錯誤，zh、module、version 要依序放在最前面三行，正文前要空一行"
 
@@ -617,9 +619,12 @@ def _check_section_structure(parsed: list[ParsedSection]) -> tuple[list[Finding]
 
 def check_ticket(
     title: str | None, text: str | None, *, labels: Iterable[str] = (), issue_type: str | None = None, kind: str | None = None,
+    rivendell: bool = True,
 ) -> list[Finding]:
     """Validate ticket title and markdown body against the unified form."""
     findings = list(check_title(title))
+    if rivendell and RIVENDELL_NUMBER_RE.match(title or "") and not RIVENDELL_TITLE_RE.fullmatch(title):
+        findings.append(Finding("rivendell-title-format", "標題", RIVENDELL_TITLE_ERROR))
     parts = _split_rivendell_body(text)
     if parts.malformed:
         findings.append(Finding("header-format", "標頭", RIVENDELL_HEADER_ERROR))

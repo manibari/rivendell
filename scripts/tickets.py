@@ -22,7 +22,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/development/deliveries.md"
 TITLE = ticket_form.RIVENDELL_TITLE_RE
-TITLE_NUMBER = re.compile(r"^RIV-(\d+)")
+TITLE_NUMBER = ticket_form.RIVENDELL_NUMBER_RE
 BLOCK = re.compile(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
 MARK = {"open": " ", "in-progress": "~", "review": "r", "done": "x", "dropped": "-"}
 ACTIVE = ("open", "in-progress", "review")
@@ -62,7 +62,7 @@ def write_issue(path="", **fields):
 def title_fields(title):
     match = TITLE.fullmatch(title)
     if not match:
-        raise ValueError("Expected RIV-NNN SLUG: title or RIV-NNN [AREA] title")
+        raise ValueError(ticket_form.RIVENDELL_TITLE_ERROR)
     return dict(zip(("id", "slug", "title"), match.groups()))
 
 
@@ -105,15 +105,14 @@ def read_tickets(*, reported=(), created=None):
             raise TicketsUnreadable(f"未判讀：{exc}") from exc
         assert checked is not None
         prefix = TITLE_NUMBER.match(checked["title"])
-        if prefix:
-            rows.max_number = max(rows.max_number, int(prefix.group(1)))
-        if not TITLE.fullmatch(checked["title"]):
+        if not prefix:
             continue
-        fields = title_fields(checked["title"])
-        key = fields["id"]
+        rows.max_number = max(rows.max_number, int(prefix.group(1)))
+        key = prefix.group(0)
         rows.ids[key] += 1
         labels = [item["name"] for item in checked["labels"]]
         try:
+            fields = title_fields(checked["title"])
             zh, module, version, note = parse_body(checked["body"], labels=labels, default_zh=fields["title"])
         except ValueError as exc:
             message = f"#{checked['number']} {key}：{exc}"
@@ -172,6 +171,23 @@ def labels_for(row):
     if row["status"] in ("in-progress", "review"):
         labels.append("status:" + row["status"])
     return labels
+
+
+def validate_new(row):
+    title, text, labels = heading(row), body(row), labels_for(row)
+    try:
+        fields = title_fields(title)
+        zh, module, version, note = parse_body(text, labels=labels, default_zh=fields["title"])
+        fields.update(zh=zh, module=module, version=version, note=note)
+        if any(row[name] != value for name, value in fields.items()):
+            raise ValueError("讀回的票單內容與輸入不符")
+    except ValueError as exc:
+        print(f"未建立票單：{exc}", file=sys.stderr)
+        raise ticket_form.FormRejected() from exc
+    findings = ticket_form.check_ticket(title, text, labels=labels)
+    if ticket_form.has_errors(findings):
+        print(ticket_form.format_findings(findings), file=sys.stderr)
+        raise ticket_form.FormRejected()
 
 
 def create(row):
@@ -371,8 +387,9 @@ def run(args):
         rows = read_tickets()
         number = next_ticket_number(rows)
         key = f"RIV-{number:03}"
-        row = dict(title_fields(f"{key} {args.slug}: {args.title}"), zh=args.zh,
+        row = dict(id=key, slug=args.slug, title=args.title, zh=args.zh,
                    module=args.module, version="-", note=content, status="open")
+        validate_new(row)
         ensure_labels(labels_for(row))
         create(row)
         print(key, lookup(read_tickets(reported=rows.skipped.values(), created=key), key)["url"])
