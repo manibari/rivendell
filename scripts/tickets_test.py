@@ -419,6 +419,35 @@ else:
         self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["version"], "1.0.0")
         self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
 
+    def test_mark_released_accepts_only_recorded_supersede(self):
+        self.seed(None, "COMPLETED")
+        self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+        self.ledger.write_text('```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n')
+        self.assertIn("already has version", self.command("mark-released", "RIV-001", "1.0.1", "def5678", code=1))
+
+        self.ledger.write_text(
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        self.assertIn("already has version", self.command("mark-released", "RIV-001", "1.0.1", "def5678", code=1))
+
+        self.ledger.write_text(
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-002"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        self.assertIn("already has version", self.command("mark-released", "RIV-001", "1.0.1", "def5678", code=1))
+
+        self.ledger.write_text(
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        self.command("mark-released", "RIV-001", "1.0.1", "def5678")
+        row = json.loads(self.command("show", "RIV-001", "--json"))
+        self.assertEqual((row["version"], row["status"]), ("1.0.1", "review"))
+        self.assertEqual(json.loads(self.db.read_text())["comments"][-1], "released in 1.0.1 (def5678)")
+
+        self.assertIn("is closed", self.command("mark-released", "RIV-002", "1.0.1", "def5678", code=1))
+
     def test_unreadable(self):
         for args in [("list",), ("show", "RIV-001"), NEW, ("set-status", "RIV-001", "open"),
                      ("export",), ("sync-accepted",)]:

@@ -16,6 +16,7 @@ from scripts import release
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(release.release_safety, "require_pass"))
+        self.enterContext(patch.object(release, "require_branch_reviews"))
 
     def test_partial_snapshot_stops_before_release(self):
         from scripts.tickets_test import install_fake, issue
@@ -231,3 +232,433 @@ class SafetyGateTests(unittest.TestCase):
         self.suite("pass")
         self.guard.unlink()
         self.refused("找不到需求助理安全測試檔案 platform/console/drafter_guard_test.py")
+
+
+FAKE_GH_SCRIPT = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+path = Path(__file__).with_name("fake.json")
+data = json.loads(path.read_text())
+
+if os.environ.get("FAKE_GH_FAIL") == "all":
+    sys.exit(1)
+if os.environ.get("FAKE_GH_FAIL") == "pr_list" and args[:2] == ["pr", "list"]:
+    sys.exit(1)
+if os.environ.get("FAKE_GH_BAD_JSON") == "pr_list" and args[:2] == ["pr", "list"]:
+    print(json.dumps({"not": "a list"}))
+    sys.exit(0)
+if os.environ.get("FAKE_GH_BAD_JSON") == "comments" and args[:1] == ["api"] and args[1].endswith("/comments"):
+    print(json.dumps([[{"body": 123, "created_at": "bad"}]]))
+    sys.exit(0)
+
+if args[:2] == ["issue", "list"]:
+    print(json.dumps(data["issues"]))
+elif args[:2] == ["label", "list"]:
+    print(json.dumps([{"name": name} for name in data["labels"]]))
+elif args[:2] == ["pr", "list"]:
+    head = args[args.index("--head") + 1] if "--head" in args else None
+    prs = [pr for pr in data["prs"] if (head is None or pr.get("head") == head) and pr.get("state") == "OPEN"]
+    print(json.dumps([{"number": pr["number"]} for pr in prs]))
+elif args[:2] == ["pr", "view"]:
+    number = int(args[2])
+    if args[-1] == "mergeCommit":
+        print(json.dumps({"mergeCommit": {"oid": "merged-sha"}}))
+    else:
+        pr = next(item for item in data["prs"] if item["number"] == number)
+        print(json.dumps({"state": pr["state"], "body": pr["body"], "headRefOid": pr["headRefOid"]}))
+elif args[:2] == ["pr", "merge"]:
+    data["merged"].append(args)
+    path.write_text(json.dumps(data))
+elif args[:1] == ["api"] and len(args) > 1 and args[1].endswith("/commits"):
+    print(json.dumps([data["pr_commits"]]))
+elif args[:1] == ["api"] and len(args) > 1 and args[1].endswith("/comments") and "--method" not in args:
+    print(json.dumps([data["pr_comments"]]))
+else:
+    data["writes"].append(args)
+    if args[:2] == ["label", "create"]:
+        data["labels"].append(args[2])
+        path.write_text(json.dumps(data))
+    else:
+        fields = json.load(sys.stdin)
+        suffix = args[3].split("repos/{owner}/{repo}/issues")[1]
+        if "labels" in fields:
+            fields["labels"] = [{"name": name} for name in fields["labels"]]
+        row = next(item for item in data["issues"] if item["number"] == int(suffix.split("/")[1]))
+        if suffix.endswith("/comments"):
+            data["comments"].append(fields["body"])
+        else:
+            row.update(fields)
+        path.write_text(json.dumps(data))
+        print(json.dumps(row))
+"""
+
+
+class ReleaseReviewOrderTests(unittest.TestCase):
+    def setUp(self):
+        from scripts import check_version, pr_flow
+        from scripts.tickets_test import issue
+
+        self.pr_flow = pr_flow
+        self.check_version = check_version
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.origin = self.temp / "origin.git"
+        self.root = self.temp / "work"
+        self.root.mkdir()
+        self.run_git(self.temp, "init", "--bare", "-q", "-b", "main", str(self.origin))
+        self.run_git(self.root, "init", "-q", "-b", "main")
+        self.run_git(self.root, "config", "user.name", "Test")
+        self.run_git(self.root, "config", "user.email", "test@example.org")
+        self.run_git(self.root, "config", "commit.gpgSign", "false")
+        self.run_git(self.root, "remote", "add", "origin", str(self.origin))
+
+        (self.root / "docs/development").mkdir(parents=True)
+        (self.root / "scripts").mkdir(parents=True)
+        (self.root / "VERSION").write_text("0.31.0\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## Unreleased\n\n## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n",
+            encoding="utf-8",
+        )
+        (self.root / "docs/development/deliveries.md").write_text(
+            '# Deliveries\n\n```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+            '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n',
+            encoding="utf-8",
+        )
+        (self.root / "TODOS.md").write_text("# Snapshot\n", encoding="utf-8")
+        (self.root / "scripts/feature.py").write_text("value = 1\n", encoding="utf-8")
+        self.run_git(self.root, "add", ".")
+        self.run_git(self.root, "commit", "-qm", "base")
+        self.run_git(self.root, "tag", "-a", "v0.31.0", "-m", "0.31.0 — Base")
+        self.run_git(self.root, "push", "-qu", "origin", "main", "--tags")
+
+        self.run_git(self.root, "checkout", "-qb", "feat/riv-092")
+        self.commit_sha = self.commit_file("scripts/feature.py", "value = 2\n",
+                                           "RIV-092 work\n\nWritten by: claude (m)")
+
+        self.binary = self.root / "fake-gh"
+        self.binary.write_text(FAKE_GH_SCRIPT, encoding="utf-8")
+        self.binary.chmod(0o755)
+        self.db = self.root / "fake.json"
+        self.save_db({
+            "issues": [issue(137, "RIV-092 ORDER: Release order")],
+            "labels": [],
+            "comments": [],
+            "writes": [],
+            "merged": [],
+            "prs": [{
+                "number": 138,
+                "head": "feat/riv-092",
+                "state": "OPEN",
+                "body": "Ticket: RIV-092, refs #137.\n\n## Who wrote it\nclaude (m)\n",
+                "headRefOid": self.commit_sha,
+            }],
+            "pr_commits": [self.pr_commit_entry(self.commit_sha, "2026-12-29T01:00:00Z")],
+            "pr_comments": [self.review_comment("codex", "2026-12-29T02:00:00Z")],
+        })
+
+        self.enterContext(patch.dict(os.environ, SK_GH_BIN=str(self.binary)))
+        self.enterContext(patch.object(release, "ROOT", self.root))
+        self.enterContext(patch.object(release.tickets, "ROOT", self.root))
+        self.enterContext(patch.object(release.tickets, "LEDGER", self.root / "docs/development/deliveries.md"))
+        self.enterContext(patch.object(self.check_version, "ROOT", self.root))
+        self.enterContext(patch.object(self.pr_flow, "current_repo", return_value=self.pr_flow.RIVENDELL))
+        self.safety = self.enterContext(patch.object(release.release_safety, "require_pass"))
+
+    def run_git(self, cwd, *args):
+        result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def commit_file(self, relative, content, message):
+        target = self.root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        self.run_git(self.root, "add", relative)
+        self.run_git(self.root, "commit", "-qm", message)
+        return self.run_git(self.root, "rev-parse", "HEAD")
+
+    def pr_commit_entry(self, sha, date_iso):
+        message = self.run_git(self.root, "log", "-1", "--format=%B", sha)
+        return {"sha": sha, "commit": {"message": message, "committer": {"date": date_iso}}}
+
+    def review_comment(self, reviewer, created_at, verdict="pass"):
+        items = "".join(f"- [pass] {item} — scripts/release.py:1\n" for item in sorted(self.pr_flow.REQUIRED))
+        if verdict != "pass":
+            items = items.replace("- [pass] scope", "- [fail] scope", 1)
+        return {
+            "body": f"Reviewer: {reviewer} (m)\n{items}Verdict: {verdict}",
+            "created_at": created_at,
+        }
+
+    def load_db(self):
+        return json.loads(self.db.read_text(encoding="utf-8"))
+
+    def save_db(self, data):
+        self.db.write_text(json.dumps(data), encoding="utf-8")
+
+    def snapshot(self):
+        files = {name: (self.root / name).read_bytes() for name in (*release.FILES, "TODOS.md")}
+        tags = {}
+        for tag in self.run_git(self.root, "tag", "--list").splitlines():
+            if tag:
+                tags[tag] = self.run_git(self.root, "rev-parse", f"{tag}^{{commit}}")
+        commits = self.run_git(self.root, "rev-list", "--all").splitlines()
+        db = self.load_db()
+        return files, tags, commits, db["writes"], db["comments"]
+
+    def run_release(self, *extra, env=None):
+        argv = ["release", "--ticket", "RIV-092", "--kind", "feature", "--title", "Release order", *extra]
+        stderr = StringIO()
+        with patch("sys.argv", argv), patch.dict(os.environ, env or {}), redirect_stderr(stderr):
+            code = release.main()
+        return code, stderr.getvalue()
+
+    def assert_refused(self, expected_code, expected_parts, *extra, env=None):
+        before = self.snapshot()
+        code, stderr = self.run_release(*extra, env=env)
+        self.assertEqual(code, expected_code, stderr)
+        for part in expected_parts:
+            self.assertIn(part, stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_missing_review_refuses_before_safety_and_writes(self):
+        data = self.load_db()
+        data["pr_comments"] = []
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "codex", "gemini", "qwen"])
+        self.safety.assert_not_called()
+        self.assert_refused(1, ["RIV-092", "codex"], "--dry-run")
+        self.safety.assert_not_called()
+
+    def test_two_writers_one_review_refuses_and_names_missing_reviewers(self):
+        sha = self.commit_file("scripts/feature.py", "value = 3\n",
+                               "RIV-092 part two\n\nWritten by: gemini (m)\nChanged in review by: codex (m)")
+        data = self.load_db()
+        data["prs"][0]["body"] = "Ticket: RIV-092, refs #137.\n\n## Who wrote it\ngemini (m), codex (m)\n"
+        data["prs"][0]["headRefOid"] = sha
+        data["pr_commits"] = [self.pr_commit_entry(sha, "2026-12-29T01:00:00Z")]
+        data["pr_comments"] = [self.review_comment("codex", "2026-12-29T02:00:00Z")]
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "已有：codex", "claude", "gemini", "qwen"])
+        self.safety.assert_not_called()
+
+    def test_review_changes_needed_refuses(self):
+        data = self.load_db()
+        data["pr_comments"] = [self.review_comment("codex", "2026-12-29T02:00:00Z", verdict="changes needed")]
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "codex", "審查要求修改"])
+        self.safety.assert_not_called()
+
+    def test_stale_review_refuses(self):
+        data = self.load_db()
+        data["pr_comments"] = [self.review_comment("codex", "2026-12-29T01:00:00Z")]
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "codex", "審查已過期"])
+        self.safety.assert_not_called()
+
+    def test_github_unreadable_refuses_with_exit_2(self):
+        self.assert_refused(2, ["RIV-092"], env={"FAKE_GH_FAIL": "pr_list"})
+        self.assert_refused(2, ["RIV-092"], env={"FAKE_GH_BAD_JSON": "pr_list"})
+        self.assert_refused(2, ["RIV-092"], env={"FAKE_GH_BAD_JSON": "comments"})
+        self.safety.assert_not_called()
+
+    def test_no_open_pull_request_refuses(self):
+        data = self.load_db()
+        data["prs"] = []
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "沒有開啟中的 PR"])
+        self.safety.assert_not_called()
+
+    def test_passing_reviews_allow_release_and_merge(self):
+        from types import SimpleNamespace
+
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+        self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertEqual(errors, [])
+
+        release_sha = self.run_git(self.root, "rev-parse", "v0.32.0^{commit}")
+        head_sha = self.run_git(self.root, "rev-parse", "HEAD")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = head_sha
+        data["pr_commits"].append(self.pr_commit_entry(release_sha, "2026-12-29T03:00:00Z"))
+        if head_sha != release_sha:
+            data["pr_commits"].append(self.pr_commit_entry(head_sha, "2026-12-29T03:01:00Z"))
+        self.save_db(data)
+
+        from contextlib import chdir
+        with chdir(self.root), patch("builtins.print"):
+            self.pr_flow.merge(SimpleNamespace(ticket=["RIV-092"], pr=138, dry_run=False))
+        self.assertEqual(len(self.load_db()["merged"]), 1)
+
+    def test_unmerged_ticket_with_product_change_gets_superseding_version(self):
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        old_tag_commit = self.run_git(self.root, "rev-parse", "v0.32.0^{commit}")
+
+        fix_sha = self.commit_file("scripts/feature.py", "value = 4\n",
+                                   "RIV-092 fix after review\n\nWritten by: claude (m)")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = fix_sha
+        data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+
+        code, stderr = self.run_release("--kind", "fix", "--title", "Release order fix")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.1\n")
+        self.assertEqual(self.run_git(self.root, "rev-parse", "v0.32.0^{commit}"), old_tag_commit)
+        self.assertIn("v0.32.1", self.run_git(self.root, "tag", "--list").splitlines())
+
+        changelog = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## 0.32.1 — Release order fix", changelog)
+        self.assertIn("## 0.32.0 — Release order", changelog)
+        self.assertIn("此版本未上線，由 0.32.1 取代。", changelog)
+
+        deliveries_text = (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+        records = [json.loads(match[1]) for match in release.tickets.BLOCK.finditer(deliveries_text)]
+        old_record = next(rec for rec in records if rec.get("version") == "0.32.0")
+        new_record = next(rec for rec in records if rec.get("version") == "0.32.1")
+        self.assertIs(old_record.get("not_shipped"), True)
+        self.assertEqual(new_record["release"].get("supersedes"), "0.32.0")
+        self.assertNotIn("not_shipped", new_record)
+
+        issue_body = self.load_db()["issues"][0]["body"]
+        self.assertIn("version: 0.32.1", issue_body)
+        errors, _ = self.check_version.check(since_tag=True)
+        self.assertEqual(errors, [])
+
+        rows = release.tickets.read_tickets()
+        release.tickets.review_ages(rows)
+        self.assertIsNotNone(rows[0]["age_days"])
+        rows[0]["status"] = "done"
+        rows[0]["closedAt"] = "2026-12-30T01:00:00Z"
+        with patch("builtins.print"):
+            release.tickets.sync_accepted(rows)
+        synced = [json.loads(match[1]) for match in release.tickets.BLOCK.finditer(
+            (self.root / "docs/development/deliveries.md").read_text(encoding="utf-8")
+        )]
+        self.assertIsNone(next(rec for rec in synced if rec.get("version") == "0.32.0")["verified_on"])
+        self.assertIsNotNone(next(rec for rec in synced if rec.get("version") == "0.32.1")["verified_on"])
+
+    def test_old_version_in_origin_main_refuses(self):
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        self.run_git(self.root, "push", "-q", "origin", "feat/riv-092:main")
+
+        fix_sha = self.commit_file("scripts/feature.py", "value = 5\n",
+                                   "RIV-092 late change\n\nWritten by: claude (m)")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = fix_sha
+        data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+
+        self.assert_refused(1, ["RIV-092", "已合併至 main"], "--kind", "fix", "--title", "Should refuse")
+
+    def test_no_product_change_after_old_tag_refuses(self):
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        release_sha = self.run_git(self.root, "rev-parse", "v0.32.0^{commit}")
+        head_sha = self.run_git(self.root, "rev-parse", "HEAD")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = head_sha
+        data["pr_commits"].append(self.pr_commit_entry(release_sha, "2026-12-29T03:00:00Z"))
+        if head_sha != release_sha:
+            data["pr_commits"].append(self.pr_commit_entry(head_sha, "2026-12-29T03:01:00Z"))
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "沒有產品程式碼變更"], "--kind", "fix", "--title", "No change")
+
+        doc_sha = self.commit_file("docs/notes.md", "doc only\n",
+                                   "RIV-092 docs only\n\nWritten by: claude (m)")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = doc_sha
+        data["pr_commits"].append(self.pr_commit_entry(doc_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+        self.assert_refused(1, ["RIV-092", "沒有產品程式碼變更"], "--kind", "fix", "--title", "Doc only")
+
+    def test_failed_fetch_refuses_supersede(self):
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        fix_sha = self.commit_file("scripts/feature.py", "value = 6\n",
+                                   "RIV-092 fix\n\nWritten by: claude (m)")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = fix_sha
+        data["pr_commits"].append(self.pr_commit_entry(fix_sha, "2026-12-29T04:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T05:00:00Z"))
+        self.save_db(data)
+        self.run_git(self.root, "remote", "set-url", "origin", str(self.temp / "missing.git"))
+        self.assert_refused(1, ["RIV-092", "無法同步 origin/main"], "--kind", "fix", "--title", "Offline")
+
+    def test_check_version_validates_not_shipped_and_supersedes(self):
+        (self.root / "VERSION").write_text("0.32.0\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## Unreleased\n\n## 0.32.0 — Unshipped — 2026-12-29\n",
+            encoding="utf-8",
+        )
+        (self.root / "docs/development/deliveries.md").write_text(
+            '```json\n{"version": "0.32.0", "not_shipped": true, "work_ids": ["RIV-092"]}\n```\n',
+            encoding="utf-8",
+        )
+        errors, _ = self.check_version.check()
+        self.assertTrue(any("deliveries.md needs version 0.32.0" in err for err in errors))
+
+    def test_unpushed_local_commit_refuses(self):
+        self.commit_file("scripts/feature.py", "value = 3\n",
+                         "RIV-092 unpushed local work\n\nWritten by: claude (m)")
+        expected = ["RIV-092", "請先推送或更新分支", "push or update the branch first"]
+        self.assert_refused(1, expected)
+        self.safety.assert_not_called()
+        self.assert_refused(1, expected, "--dry-run")
+        self.safety.assert_not_called()
+
+    def test_branch_behind_pull_request_refuses(self):
+        remote_sha = self.commit_file("scripts/feature.py", "value = 3\n",
+                                      "RIV-092 remote work\n\nWritten by: claude (m)")
+        self.run_git(self.root, "push", "-q", "origin", "feat/riv-092")
+        data = self.load_db()
+        data["prs"][0]["headRefOid"] = remote_sha
+        data["pr_commits"].append(self.pr_commit_entry(remote_sha, "2026-12-29T03:00:00Z"))
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T04:00:00Z"))
+        self.save_db(data)
+        self.run_git(self.root, "reset", "--hard", "-q", self.commit_sha)
+        expected = ["RIV-092", "請先推送或更新分支", "push or update the branch first"]
+        self.assert_refused(1, expected)
+        self.safety.assert_not_called()
+        self.assert_refused(1, expected, "--dry-run")
+        self.safety.assert_not_called()
+
+    def test_uncommitted_product_file_refuses(self):
+        target = self.root / "scripts/feature.py"
+        target.write_text("value = 99\n", encoding="utf-8")
+        self.assert_refused(1, ["RIV-092", "scripts/feature.py"])
+        self.safety.assert_not_called()
+        self.assert_refused(1, ["RIV-092", "scripts/feature.py"], "--dry-run")
+        self.safety.assert_not_called()
+        self.assertEqual(target.read_text(encoding="utf-8"), "value = 99\n")
+
+        self.run_git(self.root, "add", "scripts/feature.py")
+        self.assert_refused(1, ["RIV-092", "scripts/feature.py"])
+        self.safety.assert_not_called()
+        self.assert_refused(1, ["RIV-092", "scripts/feature.py"], "--dry-run")
+        self.safety.assert_not_called()
+        self.assertEqual(target.read_text(encoding="utf-8"), "value = 99\n")
+
+    def test_matching_head_and_clean_product_files_allow_release(self):
+        (self.root / "TODOS.md").write_text("# Snapshot\nlocal note\n", encoding="utf-8")
+        before = self.snapshot()
+        with patch("builtins.print"):
+            code, stderr = self.run_release("--dry-run")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(self.snapshot(), before)
+
+        self.run_git(self.root, "checkout", "--", "TODOS.md")
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+        self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())

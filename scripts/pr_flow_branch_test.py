@@ -234,3 +234,25 @@ class BranchTests(unittest.TestCase):
         self.refused("malformed")
         self.pr["body"] = BODY + "\nTicket: RIV-070"
         self.refused("Duplicate")
+
+    def test_require_reviews_shared_checks(self):
+        from scripts import pr_flow_branch
+
+        self.assertEqual(pr_flow_branch.require_reviews(flow, 7, [A, B]), "bbbbbbb")
+
+        self.entries[0] = commit(A, "gemini", "aaaaaaa")
+        self.entries[0]["commit"]["message"] += "\nChanged in review by: codex (m)"
+        with self.assertRaises(ValueError) as ctx:
+            pr_flow_branch.require_reviews(flow, 7, [A, B])
+        self.assertIn(A, str(ctx.exception))
+        self.assertIn("已有：codex", str(ctx.exception))
+        self.assertIn("gemini", str(ctx.exception))
+
+        self.comments.append(review(A, "gemini", 3))
+        self.comments[-1]["body"] = self.comments[-1]["body"].replace("Verdict: pass", "Verdict: changes needed")
+        with self.assertRaisesRegex(ValueError, f"{A}.*gemini"):
+            pr_flow_branch.require_reviews(flow, 7, [A, B])
+
+        self.comments = [{"body": 123, "created_at": "bad"}]
+        with self.assertRaises(tickets.TicketsUnreadable):
+            pr_flow_branch.require_reviews(flow, 7, [A, B])
