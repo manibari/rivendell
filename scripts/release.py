@@ -335,15 +335,20 @@ def parse_origin_deliveries(text, origin_version, ticket):
     return [record for _, record in parsed]
 
 
-def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD"):
-    if not fetched:
+def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origin_main=None):
+    if origin_main is None:
+        if not fetched:
+            try:
+                git("fetch", "origin", "+refs/heads/main:refs/remotes/origin/main")
+            except ValueError as exc:
+                raise ValueError(f"{ticket} 無法同步 origin/main，不能重標版本：{exc} / Failed to fetch origin/main: {exc}") from None
         try:
-            git("fetch", "origin", "main")
-        except ValueError as exc:
-            raise ValueError(f"{ticket} 無法同步 origin/main，不能重標版本：{exc} / Failed to fetch origin/main: {exc}") from None
+            origin_main = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
+        except ValueError:
+            raise ValueError(f"{ticket} 找不到 origin/main，不能確認舊版本是否已合併 / Missing origin/main") from None
     old_tag = f"v{old_version}"
     try:
-        old_commit = git("rev-parse", "--verify", f"{old_tag}^{{commit}}")
+        old_commit = git("rev-parse", "--verify", f"refs/tags/{old_tag}^{{commit}}")
     except ValueError:
         raise ValueError(f"{ticket} 找不到舊版本標籤 {old_tag} / Tag {old_tag} not found") from None
     in_branch = subprocess.run(
@@ -352,10 +357,6 @@ def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD"):
     )
     if in_branch.returncode != 0:
         raise ValueError(f"{ticket} 舊版本 {old_tag} 不在目前分支上 / Tag {old_tag} is not on the current branch")
-    try:
-        origin_main = git("rev-parse", "--verify", "origin/main^{commit}")
-    except ValueError:
-        raise ValueError(f"{ticket} 找不到 origin/main，不能確認舊版本是否已合併 / Missing origin/main") from None
     in_main = subprocess.run(
         ["git", "merge-base", "--is-ancestor", old_commit, origin_main],
         cwd=ROOT, text=True, capture_output=True,
@@ -400,6 +401,7 @@ def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD"):
             f"{ticket} 在舊版本 {old_tag} 之後沒有產品程式碼變更 / "
             f"No product file changed after {old_tag}"
         )
+    return origin_main
 
 
 def parse_commit_hash(commit_output):
@@ -525,7 +527,7 @@ def prepare(args):
     require_clean_product_files(args.ticket)
     review = require_branch_reviews(args.ticket)
     bullets = []
-    fetched = False
+    origin_main = None
     superseded_versions = set()
     superseded_tickets = []
     for row in selected:
@@ -535,8 +537,9 @@ def prepare(args):
         if row["version"] != "-" and not tickets.older(row["version"], version):
             raise ValueError(f"{ticket} has version {row['version']}, which is not older than {version}")
         if not tickets.releasable(row):
-            verify_supersede(ticket, row["version"], fetched, review.commit)
-            fetched = True
+            origin_main = verify_supersede(
+                ticket, row["version"], origin_main is not None, review.commit, origin_main=origin_main,
+            )
             superseded_versions.add(row["version"])
             superseded_tickets.append(ticket)
         short_hash = ticket_hash(row["note"], ticket)

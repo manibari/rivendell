@@ -2011,3 +2011,48 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         head_committed = set(self.run_git(self.root, "show", "--name-only", "--format=", "HEAD").splitlines())
         self.assertEqual(head_committed, {"TODOS.md"})
         self.assert_no_temp_files()
+
+    def test_restricted_refspec_remote_main_with_old_version_refuses(self):
+        self.prepare_supersede_candidate()
+        base_main = self.run_git(self.root, "rev-parse", "refs/remotes/origin/main")
+        old_commit = self.run_git(self.root, "rev-parse", "refs/tags/v0.32.0^{commit}")
+        self.run_git(
+            self.root, "config", "remote.origin.fetch",
+            "+refs/heads/feat/riv-092:refs/remotes/origin/feat/riv-092",
+        )
+        self.run_git(self.root, "push", "-q", "origin", "refs/tags/v0.32.0^{commit}:refs/heads/main")
+        self.assertEqual(self.run_git(self.root, "rev-parse", "refs/remotes/origin/main"), base_main)
+        self.assertEqual(self.run_git(self.origin, "rev-parse", "refs/heads/main"), old_commit)
+
+        self.assert_refused(
+            1, ["RIV-092", "已合併至 main"],
+            "--kind", "fix", "--title", "Restricted refspec",
+        )
+        self.assertEqual(self.run_git(self.root, "rev-parse", "refs/remotes/origin/main"), old_commit)
+
+    def test_local_branch_named_origin_main_has_no_effect(self):
+        self.prepare_supersede_candidate()
+        base_main = self.run_git(self.root, "rev-parse", "refs/remotes/origin/main")
+        old_commit = self.run_git(self.root, "rev-parse", "refs/tags/v0.32.0^{commit}")
+        self.run_git(self.root, "branch", "origin/main", base_main)
+        self.run_git(self.root, "push", "-q", "origin", "refs/tags/v0.32.0^{commit}:refs/heads/main")
+        self.assertEqual(self.run_git(self.root, "rev-parse", "refs/heads/origin/main"), base_main)
+        self.assertEqual(self.run_git(self.root, "rev-parse", "refs/remotes/origin/main"), old_commit)
+
+        self.assert_refused(
+            1, ["RIV-092", "已合併至 main"],
+            "--kind", "fix", "--title", "Local origin/main branch",
+        )
+        self.assertEqual(self.run_git(self.root, "rev-parse", "refs/heads/origin/main"), base_main)
+        self.assertEqual(self.run_git(self.root, "rev-parse", "refs/remotes/origin/main"), old_commit)
+
+    def test_local_branch_cannot_masquerade_as_old_tag(self):
+        self.prepare_supersede_candidate()
+        old_commit = self.run_git(self.root, "rev-parse", "refs/tags/v0.32.0^{commit}")
+        self.run_git(self.root, "branch", "v0.32.0", old_commit)
+        self.run_git(self.root, "tag", "-d", "v0.32.0")
+
+        self.assert_refused(
+            1, ["RIV-092", "找不到舊版本標籤 v0.32.0"],
+            "--kind", "fix", "--title", "Branch not tag",
+        )
