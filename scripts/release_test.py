@@ -40,10 +40,22 @@ class ReleaseTests(unittest.TestCase):
     def fake_git(self):
         committed = {"done": False}
 
-        def run(op, *args):
+        def run(op, *args, **_kwargs):
             if op == "branch":
                 return "feat/test"
-            if op == "commit":
+            if op == "ls-tree":
+                return "\0".join(f"100644 blob oldblob\t{name}" for name in release.FILES) + "\0"
+            if op == "hash-object":
+                return "newblob1234567890"
+            if op == "write-tree":
+                return "tree1234567890"
+            if op == "commit-tree":
+                return "abc1234"
+            if op == "var":
+                return "Test <test@example.org> 1700000000 +0000"
+            if op == "mktag":
+                return "tag1234567890"
+            if op == "update-ref":
                 committed["done"] = True
                 return ""
             if op == "rev-parse":
@@ -104,8 +116,16 @@ class ReleaseTests(unittest.TestCase):
         delivery = json.loads(ledger.split("```json")[1].split("```")[0])
         self.assertEqual(delivery["work_ids"], ids)
         self.assertEqual(delivery["version"], "1.3.0")
-        self.assertEqual([c for c in git.call_args_list if c.args[0] == "tag"],
-                         [call("tag", "-a", "v1.3.0", "-m", "1.3.0 — Together", "abc1234")])
+        mktag_calls = [c for c in git.call_args_list if c.args[0] == "mktag"]
+        self.assertEqual(len(mktag_calls), 1)
+        self.assertIn("tag v1.3.0\n", mktag_calls[0].kwargs["input_text"])
+        self.assertIn("1.3.0 — Together\n", mktag_calls[0].kwargs["input_text"])
+        update_calls = [c for c in git.call_args_list if c.args[0] == "update-ref"]
+        self.assertEqual(len(update_calls), 1)
+        self.assertEqual(
+            update_calls[0].kwargs["input_text"],
+            "create refs/tags/v1.3.0 tag1234567890\nupdate refs/heads/feat/test abc1234 base123\n",
+        )
         self.assertEqual(mark.call_args_list, [call(row, "1.3.0", "abc1234") for row in rows])
 
     def released_again(self, status, version="1.2.3"):
@@ -1082,164 +1102,6 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         temp_untracked = [entry for entry in untracked if ".release-" in entry or entry.endswith(".tmp")]
         self.assertEqual(temp_untracked, [], f"Untracked temp files: {temp_untracked}")
 
-    @staticmethod
-    def is_release_payload(target_name, data):
-        if target_name == "VERSION":
-            return data == "0.32.0\n"
-        if target_name == "CHANGELOG.md":
-            return data.startswith("# Changelog") and "## 0.32.0" in data
-        if target_name == "docs/development/deliveries.md":
-            return data.startswith("# Deliveries") and '"version": "0.32.0"' in data
-        return False
-
-    @staticmethod
-    def write_direct(real_open, target, content):
-        with real_open(target, "w", encoding="utf-8") as handle:
-            handle.write(content)
-
-    @staticmethod
-    def wrap_io_open_for_writes(real_open, on_write):
-        class WriteProxy:
-            def __init__(self, inner):
-                self._inner = inner
-
-            def write(self, data):
-                return on_write(self._inner, data)
-
-            def __enter__(self):
-                self._inner.__enter__()
-                return self
-
-            def __exit__(self, exc_type, exc, tb):
-                return self._inner.__exit__(exc_type, exc, tb)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-        def patched_open(file, mode="r", *args, **kwargs):
-            handle = real_open(file, mode, *args, **kwargs)
-            if isinstance(mode, str) and "w" in mode:
-                return WriteProxy(handle)
-            return handle
-
-        return patched_open
-
-    def test_failed_second_write_restores_only_written_file_and_keeps_other_edit(self):
-        real_replace = os.replace
-        first = self.root / release.FILES[0]
-        second = self.root / release.FILES[1]
-        third = self.root / release.FILES[2]
-        first_original = first.read_text(encoding="utf-8")
-        second_original = second.read_text(encoding="utf-8")
-        third_edited = third.read_text(encoding="utf-8") + "\n<!-- edited by another process -->\n"
-        failed = {"done": False}
-
-        def failing_replace(src, dst, *args, **kwargs):
-            if Path(dst) == second and not failed["done"]:
-                failed["done"] = True
-                third.write_text(third_edited, encoding="utf-8")
-                raise OSError("simulated disk full")
-            return real_replace(src, dst, *args, **kwargs)
-
-        with patch.object(os, "replace", failing_replace):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertIn("docs/development/deliveries.md", stderr)
-        self.assertEqual(first.read_text(encoding="utf-8"), first_original)
-        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
-        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
-        self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), self.commit_sha)
-        self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
-        self.assert_no_temp_files()
-
-    def test_failed_write_keeps_concurrent_edits_in_written_and_partial_files(self):
-        real_open = io.open
-        first = self.root / release.FILES[0]
-        second = self.root / release.FILES[1]
-        third = self.root / release.FILES[2]
-        second_original = second.read_text(encoding="utf-8")
-        first_edited = "9.9.9\n"
-        second_partial = "# partial write\n"
-        third_edited = third.read_text(encoding="utf-8") + "\n<!-- concurrent third edit -->\n"
-        failed = {"done": False}
-
-        def on_write(inner, data):
-            if self.is_release_payload("CHANGELOG.md", data) and not failed["done"]:
-                failed["done"] = True
-                inner.write(second_partial)
-                inner.flush()
-                self.write_direct(real_open, first, first_edited)
-                self.write_direct(real_open, third, third_edited)
-                raise OSError("simulated short write")
-            return inner.write(data)
-
-        with patch("io.open", self.wrap_io_open_for_writes(real_open, on_write)):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertEqual(first.read_text(encoding="utf-8"), first_edited)
-        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
-        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
-        self.assert_no_temp_files()
-
-    def test_commit_between_last_check_and_release_commit_refuses(self):
-        before_tags = self.run_git(self.root, "tag", "--list").splitlines()
-        real_git = release.git
-        injected = {}
-
-        def racing_git(op, *args):
-            if op == "commit" and not injected:
-                injected["sneak"] = self.commit_file("docs/sneak.md", "sneak\n", "sneak commit")
-            return real_git(op, *args)
-
-        with patch.object(release, "git", side_effect=racing_git):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        release_sha = self.run_git(self.root, "rev-parse", "HEAD")
-        self.assertNotEqual(release_sha, injected["sneak"])
-        parents = self.run_git(self.root, "rev-list", "--parents", "-n", "1", release_sha).split()[1:]
-        self.assertEqual(parents, [injected["sneak"]])
-        self.assertIn("RIV-092", stderr)
-        self.assertIn(release_sha, stderr)
-        self.assertIn(self.commit_sha[:7], stderr)
-        self.assertEqual(self.run_git(self.root, "tag", "--list").splitlines(), before_tags)
-        db = self.load_db()
-        self.assertEqual(db["writes"], [])
-        self.assertEqual(db["comments"], [])
-        self.assertEqual((self.root / "TODOS.md").read_text(encoding="utf-8"), "# Snapshot\n")
-
-    def test_second_commit_after_release_commit_before_tag_tags_release_commit(self):
-        for stage in ("after_commit", "before_tag"):
-            with self.subTest(stage=stage):
-                self.setUp()
-                real_git = release.git
-                state = {}
-
-                def racing_git(op, *args):
-                    if stage == "before_tag" and op == "tag" and "extra" not in state:
-                        state["release"] = self.run_git(self.root, "rev-parse", "HEAD")
-                        state["extra"] = self.commit_file("docs/after.md", "after\n", "second commit")
-                    result = real_git(op, *args)
-                    if stage == "after_commit" and op == "commit" and "extra" not in state:
-                        state["release"] = self.run_git(self.root, "rev-parse", "HEAD")
-                        state["extra"] = self.commit_file("docs/after.md", "after\n", "second commit")
-                    return result
-
-                with patch.object(release, "git", side_effect=racing_git), patch("builtins.print"):
-                    code, stderr = self.run_release()
-                self.assertEqual(code, 0, stderr)
-                tagged_sha = self.run_git(self.root, "rev-parse", "v0.32.0^{commit}")
-                self.assertEqual(tagged_sha, state["release"])
-                self.assertNotEqual(tagged_sha, state["extra"])
-                parents = self.run_git(self.root, "rev-list", "--parents", "-n", "1", tagged_sha).split()[1:]
-                self.assertEqual(parents, [self.commit_sha])
-                release_short = self.run_git(self.root, "rev-parse", "--short", tagged_sha)
-                extra_short = self.run_git(self.root, "rev-parse", "--short", state["extra"])
-                db = self.load_db()
-                self.assertEqual(len(db["comments"]), 1)
-                self.assertIn(f"released in 0.32.0 ({release_short})", db["comments"][0])
-                self.assertNotIn(extra_short, db["comments"][0])
-                self.assertIn("version: 0.32.0", db["issues"][0]["body"])
-
     def review_comment_for(self, reviewer, created_at, ticket_id=None, verdict="pass"):
         comment = self.review_comment(reviewer, created_at, verdict=verdict)
         if ticket_id:
@@ -1630,368 +1492,15 @@ class ReleaseReviewOrderTests(unittest.TestCase):
         target.write_text("value = 2\n", encoding="utf-8")
         self.assert_refused(1, ["RIV-092", "scripts/測試.py", "尚未提交的產品檔案變更"])
 
-    def test_mid_write_stop_leaves_complete_old_text_for_each_file(self):
-        for target_name in release.FILES:
-            for silent in (False, True):
-                with self.subTest(file=target_name, silent=silent):
-                    self.setUp()
-                    real_open = io.open
-                    before = {name: (self.root / name).read_text(encoding="utf-8") for name in release.FILES}
-                    other_name = next(name for name in release.FILES if name != target_name)
-                    other_edited = before[other_name] + "\n# concurrent edit during mid-write\n"
-                    if other_name == "VERSION":
-                        other_edited = "9.9.9\n"
-                    state = {"triggered": False}
-
-                    def on_write(inner, data, target=target_name, other=other_name, edited=other_edited,
-                                 quiet=silent, box=state):
-                        if self.is_release_payload(target, data) and not box["triggered"]:
-                            box["triggered"] = True
-                            partial = data[:max(1, len(data) // 2)]
-                            written = inner.write(partial)
-                            inner.flush()
-                            self.write_direct(real_open, self.root / other, edited)
-                            if quiet:
-                                return written
-                            raise OSError("simulated mid-write stop")
-                        return inner.write(data)
-
-                    with patch("io.open", self.wrap_io_open_for_writes(real_open, on_write)):
-                        code, stderr = self.run_release()
-                    self.assertTrue(state["triggered"])
-                    self.assertEqual(code, 1, stderr)
-                    self.assertEqual((self.root / target_name).read_text(encoding="utf-8"), before[target_name])
-                    self.assertEqual((self.root / other_name).read_text(encoding="utf-8"), other_edited)
-                    for name in release.FILES:
-                        if name not in (target_name, other_name):
-                            self.assertEqual((self.root / name).read_text(encoding="utf-8"), before[name])
-                    self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), self.commit_sha)
-                    self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
-                    self.assert_no_temp_files()
-
-    def test_full_disk_on_write_or_fsync_keeps_old_files_and_concurrent_edit(self):
-        for stage in ("write", "fsync"):
-            for index, target_name in enumerate(release.FILES):
-                with self.subTest(stage=stage, file=target_name):
-                    self.setUp()
-                    real_open = io.open
-                    real_fsync = os.fsync
-                    before = {name: (self.root / name).read_text(encoding="utf-8") for name in release.FILES}
-                    other_name = release.FILES[(index + 1) % len(release.FILES)]
-                    other_edited = "8.8.8\n" if other_name == "VERSION" else before[other_name] + "\n# concurrent\n"
-                    state = {"count": 0, "triggered": False}
-
-                    if stage == "write":
-                        def on_write(inner, data, target=target_name, other=other_name, edited=other_edited, box=state):
-                            if self.is_release_payload(target, data) and not box["triggered"]:
-                                box["triggered"] = True
-                                self.write_direct(real_open, self.root / other, edited)
-                                raise OSError(errno.ENOSPC, "No space left on device")
-                            return inner.write(data)
-
-                        with patch("io.open", self.wrap_io_open_for_writes(real_open, on_write)):
-                            code, stderr = self.run_release()
-                    else:
-                        def failing_fsync(fd, fail_at=index + 1, other=other_name, edited=other_edited, box=state):
-                            box["count"] += 1
-                            if box["count"] == fail_at and not box["triggered"]:
-                                box["triggered"] = True
-                                (self.root / other).write_text(edited, encoding="utf-8")
-                                raise OSError(errno.ENOSPC, "No space left on device")
-                            return real_fsync(fd)
-
-                        with patch.object(os, "fsync", failing_fsync):
-                            code, stderr = self.run_release()
-
-                    self.assertTrue(state["triggered"])
-                    self.assertEqual(code, 1, stderr)
-                    self.assertEqual((self.root / target_name).read_text(encoding="utf-8"), before[target_name])
-                    self.assertEqual((self.root / other_name).read_text(encoding="utf-8"), other_edited)
-                    for name in release.FILES:
-                        if name not in (target_name, other_name):
-                            self.assertEqual((self.root / name).read_text(encoding="utf-8"), before[name])
-                    self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), self.commit_sha)
-                    self.assertNotIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
-                    self.assert_no_temp_files()
-
-    def test_failed_second_and_third_replacement_restores_atomically_and_keeps_modes(self):
-        modes = {"VERSION": 0o640, "CHANGELOG.md": 0o600, "docs/development/deliveries.md": 0o664}
-        for fail_index in (1, 2):
-            with self.subTest(fail_index=fail_index):
-                self.setUp()
-                for name, mode in modes.items():
-                    os.chmod(self.root / name, mode)
-                before = {name: (self.root / name).read_text(encoding="utf-8") for name in release.FILES}
-                fail_target = self.root / release.FILES[fail_index]
-                real_replace = os.replace
-                replace_calls = []
-                failed = {"done": False}
-
-                def tracking_replace(src, dst, *args, target=fail_target, box=failed, log=replace_calls, **kwargs):
-                    src_path = Path(src)
-                    dst_path = Path(dst)
-                    log.append((src_path, dst_path))
-                    if dst_path == target and not box["done"]:
-                        box["done"] = True
-                        raise OSError("simulated replace failure")
-                    return real_replace(src, dst, *args, **kwargs)
-
-                with patch.object(os, "replace", tracking_replace):
-                    code, stderr = self.run_release()
-                self.assertEqual(code, 1, stderr)
-                for name in release.FILES:
-                    target = self.root / name
-                    self.assertEqual(target.read_text(encoding="utf-8"), before[name])
-                    self.assertEqual(stat.S_IMODE(os.lstat(target).st_mode), modes[name])
-                # Initial replacements up to fail_index + restore replacements for the fail_index replaced files.
-                self.assertEqual(len(replace_calls), (fail_index + 1) + fail_index)
-                for src_path, dst_path in replace_calls:
-                    self.assertEqual(src_path.parent, dst_path.parent)
-                self.assert_no_temp_files()
-
-    def test_failed_second_and_third_replacement_keeps_concurrent_edits_and_names_left_files(self):
-        # Failed 2nd replacement: concurrent edits to 1st (already replaced) and 3rd (not replaced).
-        first = self.root / release.FILES[0]
-        second = self.root / release.FILES[1]
-        third = self.root / release.FILES[2]
-        second_original = second.read_text(encoding="utf-8")
-        first_edited = "9.9.9\n"
-        third_edited = third.read_text(encoding="utf-8") + "\n<!-- edit during 2nd replace -->\n"
-        real_replace = os.replace
-        failed = {"done": False}
-
-        def fail_second(src, dst, *args, **kwargs):
-            if Path(dst) == second and not failed["done"]:
-                failed["done"] = True
-                first.write_text(first_edited, encoding="utf-8")
-                third.write_text(third_edited, encoding="utf-8")
-                raise OSError("simulated 2nd replace failure")
-            return real_replace(src, dst, *args, **kwargs)
-
-        with patch.object(os, "replace", fail_second):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertIn("VERSION", stderr)
-        self.assertIn("docs/development/deliveries.md", stderr)
-        self.assertNotIn("CHANGELOG.md", stderr)
-        self.assertEqual(first.read_text(encoding="utf-8"), first_edited)
-        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
-        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
-        self.assert_no_temp_files()
-
-        # Failed 3rd replacement: concurrent edits to 1st and 3rd; 2nd (still new text) is restored.
-        self.setUp()
-        first = self.root / release.FILES[0]
-        second = self.root / release.FILES[1]
-        third = self.root / release.FILES[2]
-        second_original = second.read_text(encoding="utf-8")
-        first_edited = "7.7.7\n"
-        third_edited = third.read_text(encoding="utf-8") + "\n<!-- edit during 3rd replace -->\n"
-        failed = {"done": False}
-
-        def fail_third(src, dst, *args, **kwargs):
-            if Path(dst) == third and not failed["done"]:
-                failed["done"] = True
-                first.write_text(first_edited, encoding="utf-8")
-                third.write_text(third_edited, encoding="utf-8")
-                raise OSError("simulated 3rd replace failure")
-            return real_replace(src, dst, *args, **kwargs)
-
-        with patch.object(os, "replace", fail_third):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertIn("VERSION", stderr)
-        self.assertIn("docs/development/deliveries.md", stderr)
-        self.assertNotIn("CHANGELOG.md", stderr)
-        self.assertEqual(first.read_text(encoding="utf-8"), first_edited)
-        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
-        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
-        self.assert_no_temp_files()
-
-    def test_rollback_edit_or_mid_write_stop_never_truncates_and_names_left_file(self):
-        # Concurrent edit to VERSION while restore_written_files writes VERSION's restore temp file.
-        first = self.root / release.FILES[0]
-        second = self.root / release.FILES[1]
-        third = self.root / release.FILES[2]
-        second_original = second.read_text(encoding="utf-8")
-        third_original = third.read_text(encoding="utf-8")
-        first_edited = "6.6.6\n"
-        real_replace = os.replace
-        real_write_temp = release.write_temp_file
-        state = {"failed_third": False, "edited_during_restore": False}
-
-        def fail_third(src, dst, *args, **kwargs):
-            if Path(dst) == third and not state["failed_third"]:
-                state["failed_third"] = True
-                raise OSError("simulated 3rd replace failure")
-            return real_replace(src, dst, *args, **kwargs)
-
-        def racing_restore_temp(target, content, label):
-            tmp_path = real_write_temp(target, content, label)
-            if state["failed_third"] and label == "VERSION" and not state["edited_during_restore"]:
-                state["edited_during_restore"] = True
-                first.write_text(first_edited, encoding="utf-8")
-            return tmp_path
-
-        with patch.object(os, "replace", fail_third), patch.object(release, "write_temp_file", racing_restore_temp):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertTrue(state["edited_during_restore"])
-        self.assertIn("VERSION", stderr)
-        self.assertEqual(first.read_text(encoding="utf-8"), first_edited)
-        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
-        self.assertEqual(third.read_text(encoding="utf-8"), third_original)
-        self.assert_no_temp_files()
-
-        # Mid-write stop while restoring VERSION leaves complete new text (not truncated) and restores CHANGELOG.md.
-        self.setUp()
-        first = self.root / release.FILES[0]
-        second = self.root / release.FILES[1]
-        third = self.root / release.FILES[2]
-        second_original = second.read_text(encoding="utf-8")
-        third_original = third.read_text(encoding="utf-8")
-        real_open = io.open
-        state = {"failed_third": False, "stopped_restore": False}
-
-        def fail_third_again(src, dst, *args, **kwargs):
-            if Path(dst) == third and not state["failed_third"]:
-                state["failed_third"] = True
-                raise OSError("simulated 3rd replace failure")
-            return real_replace(src, dst, *args, **kwargs)
-
-        def stop_restore_write(inner, data):
-            if state["failed_third"] and data == "0.31.0\n" and not state["stopped_restore"]:
-                state["stopped_restore"] = True
-                inner.write("0.3")
-                inner.flush()
-                raise OSError("simulated restore mid-write stop")
-            return inner.write(data)
-
-        with patch.object(os, "replace", fail_third_again), \
-                patch("io.open", self.wrap_io_open_for_writes(real_open, stop_restore_write)):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertTrue(state["stopped_restore"])
-        self.assertIn("VERSION", stderr)
-        self.assertEqual(first.read_text(encoding="utf-8"), "0.32.0\n")
-        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
-        self.assertEqual(third.read_text(encoding="utf-8"), third_original)
-        self.assert_no_temp_files()
-
-    def test_temp_files_written_before_local_checks_and_only_replaces_after(self):
-        from scripts import pr_flow_branch
-
-        events = []
-        real_reviews = pr_flow_branch.require_reviews
-        real_write_temp = release.write_temp_file
-        real_local = release.verify_local_before_write
-        real_replace = os.replace
-        real_git = release.git
-        review_calls = {"count": 0}
-
-        def track_reviews(*args, **kwargs):
-            review_calls["count"] += 1
-            if review_calls["count"] == 2:
-                events.append("reviews_second")
-            return real_reviews(*args, **kwargs)
-
-        def track_write_temp(target, content, label):
-            tmp_path = real_write_temp(target, content, label)
-            self.assertEqual(tmp_path.parent, target.parent)
-            events.append(f"temp:{label}")
-            return tmp_path
-
-        def track_local(*args, **kwargs):
-            events.append("local_checks_start")
-            result = real_local(*args, **kwargs)
-            events.append("local_checks_end")
-            return result
-
-        def track_replace(src, dst, *args, **kwargs):
-            if "git:commit" not in events:
-                events.append(f"replace:{Path(dst).relative_to(self.root).as_posix()}")
-            return real_replace(src, dst, *args, **kwargs)
-
-        def track_git(*args, **kwargs):
-            if "local_checks_end" in events and not any(item == "git:commit" for item in events):
-                events.append(f"git:{args[0]}")
-            return real_git(*args, **kwargs)
-
-        with patch.object(pr_flow_branch, "require_reviews", side_effect=track_reviews), \
-                patch.object(release, "write_temp_file", side_effect=track_write_temp), \
-                patch.object(release, "verify_local_before_write", side_effect=track_local), \
-                patch.object(os, "replace", side_effect=track_replace), \
-                patch.object(release, "git", side_effect=track_git), \
-                patch("builtins.print"):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual(
-            events,
-            [
-                "reviews_second",
-                "temp:VERSION",
-                "temp:CHANGELOG.md",
-                "temp:docs/development/deliveries.md",
-                "local_checks_start",
-                "local_checks_end",
-                "replace:VERSION",
-                "replace:CHANGELOG.md",
-                "replace:docs/development/deliveries.md",
-                "git:commit",
-            ],
-        )
-        self.assert_no_temp_files()
-
-        # An edit by another process while staging temp files is caught by local checks and leaves no temp files.
-        self.setUp()
-        third = self.root / release.FILES[2]
-        third_edited = third.read_text(encoding="utf-8") + "\n<!-- edited during temp write -->\n"
-        before = {name: (self.root / name).read_text(encoding="utf-8") for name in release.FILES}
-        replaces = []
-
-        def edit_during_temp(target, content, label):
-            tmp_path = real_write_temp(target, content, label)
-            if label == "CHANGELOG.md":
-                third.write_text(third_edited, encoding="utf-8")
-            return tmp_path
-
-        def record_replace(src, dst, *args, **kwargs):
-            replaces.append(dst)
-            return real_replace(src, dst, *args, **kwargs)
-
-        with patch.object(release, "write_temp_file", side_effect=edit_during_temp), \
-                patch.object(os, "replace", side_effect=record_replace):
-            code, stderr = self.run_release()
-        self.assertEqual(code, 1, stderr)
-        self.assertIn("docs/development/deliveries.md", stderr)
-        self.assertEqual(replaces, [])
-        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), before["VERSION"])
-        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), before["CHANGELOG.md"])
-        self.assertEqual(third.read_text(encoding="utf-8"), third_edited)
-        self.assert_no_temp_files()
-
     def test_symlink_target_refuses_before_first_write(self):
         for target_name in release.FILES:
-            for timing in ("before_start", "during_safety", "during_temp_write"):
+            for timing in ("before_start", "during_safety"):
                 with self.subTest(file=target_name, timing=timing):
                     self.setUp()
                     target = self.root / target_name
                     original_text = target.read_text(encoding="utf-8")
                     external = self.temp / f"external-{target.name}"
                     external.write_text(original_text, encoding="utf-8")
-                    real_mkstemp = tempfile.mkstemp
-                    real_replace = os.replace
-                    real_write_temp = release.write_temp_file
-                    mkstemp_calls = []
-                    replace_calls = []
-
-                    def spy_mkstemp(*args, **kwargs):
-                        mkstemp_calls.append(kwargs.get("dir"))
-                        return real_mkstemp(*args, **kwargs)
-
-                    def spy_replace(src, dst, *args, **kwargs):
-                        replace_calls.append(dst)
-                        return real_replace(src, dst, *args, **kwargs)
 
                     def make_symlink():
                         target.unlink()
@@ -1999,30 +1508,13 @@ class ReleaseReviewOrderTests(unittest.TestCase):
 
                     if timing == "before_start":
                         make_symlink()
-                        with patch.object(tempfile, "mkstemp", side_effect=spy_mkstemp), \
-                                patch.object(os, "replace", side_effect=spy_replace):
-                            code, stderr = self.run_release()
-                        self.assertEqual(mkstemp_calls, [])
-                    elif timing == "during_safety":
-                        self.safety.side_effect = lambda *_args, **_kwargs: make_symlink()
-                        with patch.object(tempfile, "mkstemp", side_effect=spy_mkstemp), \
-                                patch.object(os, "replace", side_effect=spy_replace):
-                            code, stderr = self.run_release()
-                        self.assertEqual(mkstemp_calls, [])
+                        code, stderr = self.run_release()
                     else:
-                        def swap_after_staging(path_arg, content, label):
-                            tmp_path = real_write_temp(path_arg, content, label)
-                            if label == release.FILES[-1]:
-                                make_symlink()
-                            return tmp_path
-
-                        with patch.object(release, "write_temp_file", side_effect=swap_after_staging), \
-                                patch.object(os, "replace", side_effect=spy_replace):
-                            code, stderr = self.run_release()
+                        self.safety.side_effect = lambda *_args, **_kwargs: make_symlink()
+                        code, stderr = self.run_release()
 
                     self.assertEqual(code, 1, stderr)
                     self.assertIn(target_name, stderr)
-                    self.assertEqual(replace_calls, [])
                     self.assertTrue(target.is_symlink())
                     self.assertEqual(external.read_text(encoding="utf-8"), original_text)
                     self.assert_no_temp_files()

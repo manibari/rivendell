@@ -177,32 +177,47 @@ class ReleaseRecoveryTests(unittest.TestCase):
             pass
 
     def _stop_at_step(self, step, extra_args):
-        real_replace = os.replace
         real_git = release.git
+        real_open = os.open
+        real_build = release._build_release_objects
+        real_publish = release._publish_release_refs
         real_write_issue = tickets.write_issue
         real_released = tickets.released
         real_export = tickets.export
-        counts = {"replace": 0}
+        counts = {"worktree_writes": 0}
+        state = {}
 
-        def stop_replace(src, dst):
-            result = real_replace(src, dst)
-            if Path(dst).parent in (self.root, self.root / "docs/development") and Path(dst).name in (
-                "VERSION", "CHANGELOG.md", "deliveries.md",
-            ):
-                counts["replace"] += 1
-                if step == f"replace_{counts['replace']}":
-                    raise _SimulatedKill(step)
+        def stop_build(*args, **kwargs):
+            result = real_build(*args, **kwargs)
+            if step == "after_a":
+                raise _SimulatedKill(step)
             return result
 
-        def stop_git(*args):
-            result = real_git(*args)
-            if step == "after_release_commit" and args[:2] == ("commit", "--only") and "VERSION" in args:
+        def stop_publish(ticket_ids, plan, title, release_commit, tag_object):
+            if step == "in_c_tag_exists":
+                state["race_target"] = self.run_git(self.root, "rev-parse", "main")
+                self.run_git(self.root, "tag", "-a", f"v{plan.version}", "-m", "race", state["race_target"])
+            elif step == "in_c_branch_moved":
+                state["moved_sha"] = self.commit_file("docs/moved.md", "moved\n", "moved branch")
+            result = real_publish(ticket_ids, plan, title, release_commit, tag_object)
+            if step == "after_c":
                 raise _SimulatedKill(step)
-            if step == "after_tag" and args[:2] == ("tag", "-a"):
-                raise _SimulatedKill(step)
+            return result
+
+        def stop_git(*args, **kwargs):
+            result = real_git(*args, **kwargs)
             if step == "after_todos_commit" and args[:2] == ("commit", "--only") and "TODOS.md" in args:
                 raise _SimulatedKill(step)
             return result
+
+        def stop_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if step == "in_d" and Path(path) in {self.root / name for name in release.FILES}:
+                counts["worktree_writes"] += 1
+                if counts["worktree_writes"] == 2:
+                    os.close(fd)
+                    raise _SimulatedKill(step)
+            return fd
 
         def stop_write_issue(path="", **fields):
             result = real_write_issue(path, **fields)
@@ -222,21 +237,29 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 raise _SimulatedKill(step)
             return result
 
-        with patch.object(os, "replace", side_effect=stop_replace), \
+        with patch.object(release, "_build_release_objects", side_effect=stop_build), \
+                patch.object(release, "_publish_release_refs", side_effect=stop_publish), \
+                patch.object(os, "open", side_effect=stop_open), \
                 patch.object(release, "git", side_effect=stop_git), \
                 patch.object(tickets, "write_issue", side_effect=stop_write_issue), \
                 patch.object(tickets, "released", side_effect=stop_released), \
                 patch.object(tickets, "export", side_effect=stop_export):
-            with self.assertRaises(_SimulatedKill):
-                self.run_release(*extra_args)
+            if step in ("in_c_tag_exists", "in_c_branch_moved"):
+                code, stderr = self.run_release(*extra_args)
+                state["code"] = code
+                state["stderr"] = stderr
+            else:
+                with self.assertRaises(_SimulatedKill):
+                    self.run_release(*extra_args)
+        return state
 
     def test_every_main_step_blocks_next_release_and_recovers_cleanly(self):
         steps = (
-            "replace_1",
-            "replace_2",
-            "replace_3",
-            "after_release_commit",
-            "after_tag",
+            "after_a",
+            "in_c_tag_exists",
+            "in_c_branch_moved",
+            "after_c",
+            "in_d",
             "after_issue_comment",
             "after_issue_update",
             "after_export",
@@ -246,36 +269,101 @@ class ReleaseRecoveryTests(unittest.TestCase):
             ("normal", (), "0.32.0", "Release order", None),
             ("supersede", ("--kind", "fix", "--title", "Supersede fix"), "0.32.1", "Supersede fix", "0.32.0"),
         )
+        restore_cmd = "git restore --source=HEAD --staged --worktree -- VERSION CHANGELOG.md docs/development/deliveries.md"
         for mode, extra_args, version, title, superseded in modes:
             for step in steps:
                 with self.subTest(mode=mode, step=step):
                     self.setUp()
                     if mode == "supersede":
                         self.prepare_supersede()
-                    self._stop_at_step(step, extra_args)
+                    before_head = self.run_git(self.root, "rev-parse", "HEAD")
+                    before_tags = self.run_git(self.root, "tag", "--list").splitlines()
+                    step_state = self._stop_at_step(step, extra_args)
                     stopped_snapshot = self.snapshot()
+
+                    if step == "after_a":
+                        self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), before_head)
+                        self.assertEqual(self.run_git(self.root, "tag", "--list").splitlines(), before_tags)
+                        self.assertEqual(
+                            self.run_git(self.root, "status", "--porcelain", "--", *release.FILES, "TODOS.md"),
+                            "",
+                        )
+                        code, stderr = self.run_release(*extra_args)
+                        self.assertEqual(code, 0, stderr)
+                        after_complete = self.snapshot()
+                        short_commit = self.run_git(self.root, "rev-parse", "--short", f"v{version}^{{commit}}")
+                        code, err = self.run_mark_released("RIV-092", version, short_commit)
+                        self.assertEqual(code, 0, err)
+                        self.assertEqual(self.snapshot(), after_complete)
+                        self.assert_release_complete(version, title, superseded=superseded)
+                        continue
+
+                    if step in ("in_c_tag_exists", "in_c_branch_moved"):
+                        self.assertEqual(step_state["code"], 1, step_state["stderr"])
+                        if step == "in_c_tag_exists":
+                            self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), before_head)
+                            self.assertEqual(
+                                self.run_git(self.root, "rev-parse", f"v{version}^{{commit}}"),
+                                step_state["race_target"],
+                            )
+                        else:
+                            self.assertEqual(self.run_git(self.root, "rev-parse", "HEAD"), step_state["moved_sha"])
+                            self.assertNotIn(f"v{version}", self.run_git(self.root, "tag", "--list").splitlines())
+                        self.assertEqual(
+                            self.run_git(self.root, "status", "--porcelain", "--", *release.FILES, "TODOS.md"),
+                            "",
+                        )
+                        code, stderr = self.run_release(*extra_args)
+                        self.assertEqual(code, 1, stderr)
+                        self.assertEqual(self.snapshot(), stopped_snapshot)
+                        if step == "in_c_tag_exists":
+                            self.run_git(self.root, "tag", "-d", f"v{version}")
+                        else:
+                            self.run_git(self.root, "reset", "--hard", "-q", before_head)
+                        code, stderr = self.run_release(*extra_args)
+                        self.assertEqual(code, 0, stderr)
+                        after_complete = self.snapshot()
+                        short_commit = self.run_git(self.root, "rev-parse", "--short", f"v{version}^{{commit}}")
+                        code, err = self.run_mark_released("RIV-092", version, short_commit)
+                        self.assertEqual(code, 0, err)
+                        self.assertEqual(self.snapshot(), after_complete)
+                        self.assert_release_complete(version, title, superseded=superseded)
+                        continue
 
                     code, stderr = self.run_release(*extra_args)
                     self.assertEqual(code, 1, stderr)
                     self.assertEqual(self.snapshot(), stopped_snapshot)
 
-                    if step in ("replace_1", "replace_2", "replace_3"):
-                        for name in release.FILES:
-                            self.assertIn(name, stderr)
-                        self.assertIn("git checkout -- VERSION CHANGELOG.md docs/development/deliveries.md", stderr)
-                        self.run_git(self.root, "checkout", "--", *release.FILES)
+                    if step in ("after_c", "in_d"):
+                        self.assertIn(f"v{version}", self.run_git(self.root, "tag", "--list").splitlines())
+                        self.assertEqual(
+                            self.run_git(self.root, "rev-parse", f"v{version}^{{commit}}"),
+                            self.run_git(self.root, "rev-parse", "HEAD"),
+                        )
+                        self.assertIn(restore_cmd, stderr)
+                        self.run_git(self.root, "restore", "--source=HEAD", "--staged", "--worktree", "--", *release.FILES)
                         after_restore = self.snapshot()
-                        self.run_git(self.root, "checkout", "--", *release.FILES)
+                        self.run_git(self.root, "restore", "--source=HEAD", "--staged", "--worktree", "--", *release.FILES)
                         self.assertEqual(self.snapshot(), after_restore)
+                        short_commit = self.run_git(self.root, "rev-parse", "--short", "HEAD")
                         code, stderr = self.run_release(*extra_args)
-                        self.assertEqual(code, 0, stderr)
-                    elif step in ("after_release_commit", "after_tag", "after_issue_comment", "after_issue_update"):
+                        self.assertEqual(code, 1, stderr)
+                        self.assertIn(f"mark-released RIV-092 {version} {short_commit}", stderr)
+                        code, err = self.run_mark_released("RIV-092", version, short_commit)
+                        self.assertEqual(code, 0, err)
+                        after_first_repair = self.snapshot()
+                        code, err = self.run_mark_released("RIV-092", version, short_commit)
+                        self.assertEqual(code, 0, err)
+                        self.assertEqual(self.snapshot(), after_first_repair)
+                        self.run_git(
+                            self.root, "commit", "--only", "-m",
+                            f"docs: ticket snapshot after {version}", "--", "TODOS.md",
+                        )
+                    elif step in ("after_issue_comment", "after_issue_update"):
                         short_commit = self.run_git(self.root, "rev-parse", "--short", "HEAD")
                         if step != "after_issue_update":
                             self.assertIn(version, stderr)
                             self.assertIn(f"mark-released RIV-092 {version} {short_commit}", stderr)
-                        if step == "after_release_commit":
-                            self.assertNotIn(f"v{version}", self.run_git(self.root, "tag", "--list").splitlines())
                         code, err = self.run_mark_released("RIV-092", version, short_commit)
                         self.assertEqual(code, 0, err)
                         after_first_repair = self.snapshot()
@@ -356,3 +444,49 @@ class ReleaseRecoveryTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), after_repair)
         self.run_git(self.root, "commit", "--only", "-m", "docs: ticket snapshot after 0.32.0", "--", "TODOS.md")
         self.assert_release_complete("0.32.0", "Release order", tickets_expected=("RIV-092", "RIV-093"))
+
+    def test_step_d_keeps_person_edit_and_symlink_and_exits_3_with_recovery(self):
+        # Case 1: person edits VERSION after local checks (before step d).
+        real_publish = release._publish_release_refs
+        edited_version = "9.9.9\n"
+
+        def edit_after_c(*args, **kwargs):
+            result = real_publish(*args, **kwargs)
+            (self.root / "VERSION").write_text(edited_version, encoding="utf-8")
+            return result
+
+        with patch.object(release, "_publish_release_refs", side_effect=edit_after_c):
+            code, stderr = self.run_release()
+        short_commit = self.run_git(self.root, "rev-parse", "--short", "v0.32.0^{commit}")
+        self.assertEqual(code, 3, stderr)
+        self.assertIn("VERSION", stderr)
+        self.assertIn(f"mark-released RIV-NNN 0.32.0 {short_commit}", stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), edited_version)
+        self.assertIn("## 0.32.0 — Release order", (self.root / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.run_git(self.root, "diff", "--cached", "--name-only", "--", *release.FILES), "")
+        code, err = self.run_mark_released("RIV-092", "0.32.0", short_commit)
+        self.assertEqual(code, 0, err)
+        after_repair = self.snapshot()
+        code, err = self.run_mark_released("RIV-092", "0.32.0", short_commit)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.snapshot(), after_repair)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), edited_version)
+
+        # Case 2: person replaces CHANGELOG.md with a symlink after local checks (before step d).
+        self.setUp()
+        external = self.temp / "external-changelog.md"
+        external.write_text("keep external\n", encoding="utf-8")
+
+        def symlink_after_c(*args, **kwargs):
+            result = real_publish(*args, **kwargs)
+            target = self.root / "CHANGELOG.md"
+            target.unlink()
+            target.symlink_to(external)
+            return result
+
+        with patch.object(release, "_publish_release_refs", side_effect=symlink_after_c):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 3, stderr)
+        self.assertIn("CHANGELOG.md", stderr)
+        self.assertEqual(external.read_text(encoding="utf-8"), "keep external\n")
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")

@@ -65,29 +65,20 @@ def ledger_records_supersede(ledger_text, ticket, old_version, version):
     return old_marked and new_supersedes
 
 
-def verify_release_commit(root, ticket_ids, release_commit, reviewed_commit=None, *, git_fn=None):
+def verify_release_commit(root, ticket_ids, release_commit, reviewed_commit, *, git_fn=None):
     runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
     scope = ", ".join(ticket_ids)
     parent_parts = runner("rev-list", "--parents", "-n", "1", release_commit).split()
     parents = parent_parts[1:] if len(parent_parts) > 1 else []
-    if reviewed_commit is not None:
-        if not parent_parts or parent_parts[0] != release_commit or parents != [reviewed_commit]:
-            parent_desc = ", ".join(parent[:7] for parent in parents) if parents else "none"
-            raise ValueError(
-                f"{scope} 發布提交 {release_commit[:7]} ({release_commit}) 的父提交為 {parent_desc}，"
-                f"不是已審查提交 {reviewed_commit[:7]}；未建立標籤、未寫入 GitHub、也未移動分支，"
-                f"請檢查提交 {release_commit} / "
-                f"Release commit {release_commit[:7]} ({release_commit}) has parent {parent_desc}, "
-                f"not reviewed commit {reviewed_commit[:7]}; no tag created, nothing written to GitHub, "
-                f"branch not moved; inspect commit {release_commit}"
-            )
-    elif not parent_parts or parent_parts[0] != release_commit or len(parents) != 1:
+    if not parent_parts or parent_parts[0] != release_commit or parents != [reviewed_commit]:
         parent_desc = ", ".join(parent[:7] for parent in parents) if parents else "none"
         raise ValueError(
-            f"{scope} 提交 {release_commit[:7]} ({release_commit}) 的父提交為 {parent_desc}，"
-            f"不是單一父提交的發布提交；未建立標籤、未寫入 GitHub / "
-            f"Commit {release_commit[:7]} ({release_commit}) has parents ({parent_desc}), expected 1; "
-            f"not a release commit; no tag created, nothing written to GitHub"
+            f"{scope} 發布提交 {release_commit[:7]} ({release_commit}) 的父提交為 {parent_desc}，"
+            f"不是已審查提交 {reviewed_commit[:7]}；未建立標籤、未寫入 GitHub、也未移動分支，"
+            f"請檢查提交 {release_commit} / "
+            f"Release commit {release_commit[:7]} ({release_commit}) has parent {parent_desc}, "
+            f"not reviewed commit {reviewed_commit[:7]}; no tag created, nothing written to GitHub, "
+            f"branch not moved; inspect commit {release_commit}"
         )
     output = runner(
         "diff-tree", "-z", "--no-commit-id", "--name-only", "--no-renames", "-r", release_commit,
@@ -344,40 +335,45 @@ def check_old_version_not_in_origin_main(
     return origin_main
 
 
-def read_supersede_ledger(root, ticket, old_version, version, commit):
+def _tag_prefixes(ticket, old_version):
+    if old_version:
+        return (
+            f"{ticket} 已有版本 {old_version}，",
+            f"{ticket} already has version {old_version}: ",
+        )
+    return f"{ticket} ", f"{ticket} "
+
+
+def verify_tagged_release(root, ticket, version, commit, *, old_version=None):
+    zh_prefix, en_prefix = _tag_prefixes(ticket, old_version)
     if not version or not SEMVER.fullmatch(version):
         raise ValueError(
-            f"{ticket} 已有版本 {old_version}，版本號無效：{version!r} / "
-            f"{ticket} already has version {old_version}: invalid version {version!r}"
+            f"{zh_prefix}版本號無效：{version!r} / {en_prefix}invalid version {version!r}"
         )
     tag = f"v{version}"
     try:
         tag_commit = git_run(root, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
     except ValueError:
         raise ValueError(
-            f"{ticket} 已有版本 {old_version}，找不到標籤 {tag} / "
-            f"{ticket} already has version {old_version}: tag {tag} not found"
+            f"{zh_prefix}找不到標籤 {tag} / {en_prefix}tag {tag} not found"
         ) from None
     if not commit or commit.startswith("-"):
         raise ValueError(
-            f"{ticket} 已有版本 {old_version}，提交編號無效：{commit!r} / "
-            f"{ticket} already has version {old_version}: invalid commit {commit!r}"
+            f"{zh_prefix}提交編號無效：{commit!r} / {en_prefix}invalid commit {commit!r}"
         )
     try:
         given_commit = git_run(root, "rev-parse", "--verify", f"{commit}^{{commit}}")
     except ValueError:
         raise ValueError(
-            f"{ticket} 已有版本 {old_version}，找不到提交 {commit} / "
-            f"{ticket} already has version {old_version}: commit {commit} not found"
+            f"{zh_prefix}找不到提交 {commit} / {en_prefix}commit {commit} not found"
         ) from None
     if given_commit != tag_commit:
         raise ValueError(
-            f"{ticket} 已有版本 {old_version}，提交 {commit}（{given_commit[:7]}）與標籤 {tag}（{tag_commit[:7]}）不符 / "
-            f"{ticket} already has version {old_version}: commit {commit} ({given_commit[:7]}) "
+            f"{zh_prefix}提交 {commit}（{given_commit[:7]}）與標籤 {tag}（{tag_commit[:7]}）不符 / "
+            f"{en_prefix}commit {commit} ({given_commit[:7]}) "
             f"does not match tag {tag} ({tag_commit[:7]})"
         )
-    check_old_version_not_in_origin_main(root, ticket, old_version, replacement_version=version)
-    return read_git_blob(
+    deliveries = read_git_blob(
         root,
         tag_commit,
         "docs/development/deliveries.md",
@@ -385,6 +381,25 @@ def read_supersede_ledger(root, ticket, old_version, version, commit):
         source_zh=f"標籤 {tag}",
         source_en=f"tag {tag}",
     )
+    parsed = parse_delivery_blocks(
+        deliveries,
+        f"標籤 {tag} 的 docs/development/deliveries.md",
+        f"tag {tag} docs/development/deliveries.md",
+        ticket,
+    )
+    matching = [record for _, record in parsed if record["version"] == version]
+    if len(matching) != 1 or ticket not in matching[0]["work_ids"] or matching[0].get("not_shipped") is True:
+        raise ValueError(
+            f"{zh_prefix}標籤 {tag} 的交付紀錄未包含版本 {version} 的有效紀錄（票號 {ticket}） / "
+            f"{en_prefix}tag {tag} delivery record does not name {ticket} for version {version}"
+        )
+    return deliveries
+
+
+def read_supersede_ledger(root, ticket, old_version, version, commit):
+    deliveries = verify_tagged_release(root, ticket, version, commit, old_version=old_version)
+    check_old_version_not_in_origin_main(root, ticket, old_version, replacement_version=version)
+    return deliveries
 
 
 def resolve_lock_path(root, git_fn=None):
@@ -481,230 +496,3 @@ def acquire_release_lock(root, ticket_ids, *, timeout=None, poll_interval=LOCK_P
             except OSError:
                 pass
         os.close(lock_fd)
-
-
-def _tag_prefixes(ticket, old_version):
-    if old_version:
-        return (
-            f"{ticket} 已有版本 {old_version}，",
-            f"{ticket} already has version {old_version}: ",
-        )
-    return f"{ticket} ", f"{ticket} "
-
-
-def _tag_ref_status(root, tag, zh_prefix, en_prefix):
-    probe = subprocess.run(
-        ["git", "show-ref", "--verify", "--quiet", f"refs/tags/{tag}"],
-        cwd=root,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-    )
-    if probe.returncode == 0:
-        return "exists"
-    if probe.returncode == 1:
-        return "missing"
-    detail = probe.stderr.strip() or "git show-ref failed"
-    raise ValueError(
-        f"{zh_prefix}無法檢查標籤 {tag}：{detail} / "
-        f"{en_prefix}cannot check tag {tag}: {detail}"
-    )
-
-
-def _is_ancestor(root, ancestor, descendant, zh_prefix, en_prefix, tag):
-    probe = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
-        cwd=root,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-    )
-    if probe.returncode == 0:
-        return True
-    if probe.returncode == 1:
-        return False
-    detail = probe.stderr.strip() or "git merge-base failed"
-    raise ValueError(
-        f"{zh_prefix}無法檢查標籤 {tag} 的提交位置：{detail} / "
-        f"{en_prefix}cannot check branch ancestry for tag {tag}: {detail}"
-    )
-
-
-def _commit_on_branch_or_origin_main(root, full_commit, zh_prefix, en_prefix, tag, *, git_fn=None):
-    runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
-    branch = runner("branch", "--show-current")
-    if branch and _is_ancestor(root, full_commit, f"refs/heads/{branch}", zh_prefix, en_prefix, tag):
-        return True
-    origin_probe = subprocess.run(
-        ["git", "rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
-        cwd=root,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-    )
-    if origin_probe.returncode == 0:
-        if _is_ancestor(root, full_commit, "refs/remotes/origin/main", zh_prefix, en_prefix, tag):
-            return True
-    return False
-
-
-def verify_release_commit_for_tag(root, ticket, version, commit, *, old_version=None, git_fn=None):
-    runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
-    zh_prefix, en_prefix = _tag_prefixes(ticket, old_version)
-    if not version or not SEMVER.fullmatch(version):
-        raise ValueError(
-            f"{zh_prefix}版本號無效：{version!r} / {en_prefix}invalid version {version!r}"
-        )
-    tag = f"v{version}"
-    if not commit or commit.startswith("-"):
-        raise ValueError(
-            f"{zh_prefix}找不到標籤 {tag}，且提交編號無效：{commit!r} / "
-            f"{en_prefix}tag {tag} not found and invalid commit {commit!r}"
-        )
-    try:
-        full_commit = runner("rev-parse", "--verify", f"{commit}^{{commit}}")
-    except ValueError:
-        raise ValueError(
-            f"{zh_prefix}找不到標籤 {tag}，且找不到提交 {commit} / "
-            f"{en_prefix}tag {tag} not found and commit {commit} not found"
-        ) from None
-    try:
-        verify_release_commit(root, [ticket], full_commit, reviewed_commit=None, git_fn=runner)
-    except ValueError as exc:
-        raise ValueError(
-            f"{zh_prefix}無法補建標籤 {tag}：{exc} / "
-            f"{en_prefix}cannot create tag {tag}: {exc}"
-        ) from None
-    subject = runner("show", "-s", "--format=%s", full_commit)
-    expected_prefix = f"release: {version} — "
-    if not subject.startswith(expected_prefix) or not subject[len(expected_prefix):].strip():
-        raise ValueError(
-            f"{zh_prefix}提交 {full_commit[:7]} 主旨不符發布格式（預期 release: {version} — <標題>），"
-            f"拒絕補建標籤 {tag} / "
-            f"{en_prefix}commit {full_commit[:7]} subject does not match 'release: {version} — <title>'; "
-            f"refused to create tag {tag}"
-        )
-    title = subject[len(expected_prefix):]
-    commit_version = read_git_blob(
-        root, full_commit, "VERSION", ticket,
-        source_zh=f"提交 {full_commit[:7]}", source_en=f"commit {full_commit[:7]}",
-    ).strip()
-    if commit_version != version:
-        raise ValueError(
-            f"{zh_prefix}提交 {full_commit[:7]} 的 VERSION 為 {commit_version!r}，與 {version} 不符，"
-            f"拒絕補建標籤 {tag} / "
-            f"{en_prefix}commit {full_commit[:7]} VERSION is {commit_version!r}, expected {version}; "
-            f"refused to create tag {tag}"
-        )
-    commit_changelog = read_git_blob(
-        root, full_commit, "CHANGELOG.md", ticket,
-        source_zh=f"提交 {full_commit[:7]}", source_en=f"commit {full_commit[:7]}",
-    )
-    if not re.search(rf"(?m)^## {re.escape(version)}(?:\s|$)", commit_changelog):
-        raise ValueError(
-            f"{zh_prefix}提交 {full_commit[:7]} 的 CHANGELOG.md 缺少 ## {version}，拒絕補建標籤 {tag} / "
-            f"{en_prefix}commit {full_commit[:7]} CHANGELOG.md missing ## {version}; "
-            f"refused to create tag {tag}"
-        )
-    commit_deliveries = read_git_blob(
-        root, full_commit, "docs/development/deliveries.md", ticket,
-        source_zh=f"提交 {full_commit[:7]}", source_en=f"commit {full_commit[:7]}",
-    )
-    parsed = parse_delivery_blocks(
-        commit_deliveries,
-        f"提交 {full_commit[:7]} 的 docs/development/deliveries.md",
-        f"commit {full_commit[:7]} docs/development/deliveries.md",
-        ticket,
-    )
-    matching = [record for _, record in parsed if record["version"] == version]
-    if len(matching) != 1 or ticket not in matching[0]["work_ids"] or matching[0].get("not_shipped") is True:
-        raise ValueError(
-            f"{zh_prefix}提交 {full_commit[:7]} 的交付紀錄未包含版本 {version} 的有效紀錄（票號 {ticket}），"
-            f"拒絕補建標籤 {tag} / "
-            f"{en_prefix}commit {full_commit[:7]} delivery record does not name {ticket} for version {version}; "
-            f"refused to create tag {tag}"
-        )
-    if not _commit_on_branch_or_origin_main(root, full_commit, zh_prefix, en_prefix, tag, git_fn=runner):
-        raise ValueError(
-            f"{zh_prefix}提交 {full_commit[:7]} 不在目前分支或 origin/main 上，拒絕補建標籤 {tag} / "
-            f"{en_prefix}commit {full_commit[:7]} is not on the current branch or in origin/main; "
-            f"refused to create tag {tag}"
-        )
-    return full_commit, title, commit_deliveries
-
-
-def ensure_release_tag(
-    root, ticket, version, commit, *, old_version=None, before_tag_check=None, git_fn=None,
-):
-    runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
-    zh_prefix, en_prefix = _tag_prefixes(ticket, old_version)
-    if not version or not SEMVER.fullmatch(version):
-        raise ValueError(
-            f"{zh_prefix}版本號無效：{version!r} / {en_prefix}invalid version {version!r}"
-        )
-    tag = f"v{version}"
-    if _tag_ref_status(root, tag, zh_prefix, en_prefix) == "exists":
-        return False
-    full_commit, title, commit_deliveries = verify_release_commit_for_tag(
-        root, ticket, version, commit, old_version=old_version, git_fn=runner,
-    )
-    if before_tag_check is not None:
-        before_tag_check(commit_deliveries)
-    with acquire_release_lock(root, [ticket], git_fn=runner):
-        if _tag_ref_status(root, tag, zh_prefix, en_prefix) == "exists":
-            tag_commit = runner("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
-            if tag_commit != full_commit:
-                raise ValueError(
-                    f"{zh_prefix}標籤 {tag} 已存在於 {tag_commit[:7]}，與提交 {full_commit[:7]} 不符，不會移動既有標籤 / "
-                    f"{en_prefix}tag {tag} already exists at {tag_commit[:7]}, does not match {full_commit[:7]}; "
-                    f"existing tag will not be moved"
-                )
-            return False
-        if not _commit_on_branch_or_origin_main(root, full_commit, zh_prefix, en_prefix, tag, git_fn=runner):
-            raise ValueError(
-                f"{zh_prefix}提交 {full_commit[:7]} 不在目前分支或 origin/main 上，拒絕補建標籤 {tag} / "
-                f"{en_prefix}commit {full_commit[:7]} is not on the current branch or in origin/main; "
-                f"refused to create tag {tag}"
-            )
-        runner("tag", "-a", tag, "-m", f"{version} — {title}", full_commit)
-    return True
-
-
-def find_release_commit(root, ticket, version, *, git_fn=None):
-    if not version or not SEMVER.fullmatch(version):
-        return None
-    runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
-    prefix = f"release: {version} — "
-    refs = []
-    try:
-        branch = runner("branch", "--show-current")
-    except ValueError:
-        branch = ""
-    if branch:
-        refs.append(f"refs/heads/{branch}")
-    origin_probe = subprocess.run(
-        ["git", "rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
-        cwd=root,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-    )
-    if origin_probe.returncode == 0:
-        refs.append("refs/remotes/origin/main")
-    seen = set()
-    for ref in refs:
-        try:
-            output = runner("log", "--fixed-strings", f"--grep={prefix}", "--format=%H %s", ref)
-        except ValueError:
-            continue
-        for line in output.splitlines():
-            full_hash, _, subject = line.partition(" ")
-            if not full_hash or full_hash in seen or not subject.startswith(prefix):
-                continue
-            seen.add(full_hash)
-            try:
-                verify_release_commit_for_tag(root, ticket, version, full_hash, git_fn=runner)
-                return runner("rev-parse", "--short", full_hash)
-            except ValueError:
-                continue
-    return None

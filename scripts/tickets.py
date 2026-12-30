@@ -495,24 +495,24 @@ def released(row, version, commit):
 
 
 def mark_released(row, version, commit):
-    """Complete a release on a ticket, creating the missing annotated tag first if needed."""
+    """Record a verified tagged release on a ticket."""
     guard = _load_release_guard()
     fresh, raw_body = read_current_ticket(row)
     old_version = fresh["version"] if needs_supersede_evidence(fresh, version) else None
+    if fresh["status"] not in ACTIVE:
+        raise ValueError(f"{fresh['id']} is closed")
     if not version or not guard.SEMVER.fullmatch(version):
         raise ValueError(f"{fresh['id']} 版本號無效：{version!r} / {fresh['id']} invalid version {version!r}")
     if old_version is None:
         check_released(fresh, version, "")
     elif not older(old_version, version):
         raise ValueError(f"{fresh['id']} already has version {old_version}")
+    deliveries = guard.verify_tagged_release(ROOT, fresh["id"], version, commit, old_version=old_version)
+    if old_version is not None:
+        guard.check_old_version_not_in_origin_main(ROOT, fresh["id"], old_version, replacement_version=version)
+    if not check_released(fresh, version, deliveries if old_version is not None else ""):
+        return
     replace_version_line(raw_body, fresh, version)
-
-    def validate_before_tag(commit_deliveries):
-        if old_version is not None:
-            guard.check_old_version_not_in_origin_main(ROOT, fresh["id"], old_version, replacement_version=version)
-        check_released(fresh, version, commit_deliveries if old_version is not None else "")
-
-    guard.ensure_release_tag(ROOT, fresh["id"], version, commit, old_version=old_version, before_tag_check=validate_before_tag)
     released(fresh, version, commit)
 
 

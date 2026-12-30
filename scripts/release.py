@@ -3,11 +3,11 @@
 import argparse
 from dataclasses import dataclass
 from datetime import datetime
+import errno
 import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -48,9 +48,13 @@ class ReleasePlan:
     superseded_versions: tuple
 
 
-def git(*args):
+def git(*args, input_text=None, env=None):
     timeout = tickets.remaining_deadline()
     run_kwargs = {"timeout": timeout} if timeout is not None else {}
+    if input_text is not None:
+        run_kwargs["input"] = input_text
+    if env is not None:
+        run_kwargs["env"] = env
     try:
         result = subprocess.run(
             ["git", *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True, **run_kwargs,
@@ -96,15 +100,21 @@ def find_open_pr(ticket_ids):
     return branch, entry["number"]
 
 
-def require_clean_product_files(ticket_ids, ignore_paths=()):
-    ignored = set(ignore_paths)
+def validate_title(title):
+    if not isinstance(title, str) or not title.strip() or title.splitlines() != [title]:
+        raise ValueError(
+            "標題不可為空白或包含換行 / Title must not be empty, whitespace-only, or contain line breaks"
+        )
+
+
+def require_clean_product_files(ticket_ids):
     dirty = set()
     for extra in ((), ("--cached",)):
         for path in check_version.git_nul(git, "diff", *extra, "--no-renames", "--name-only"):
-            if path not in ignored and check_version.is_product_file(path):
+            if check_version.is_product_file(path):
                 dirty.add(path)
     for path in check_version.git_nul(git, "ls-files", "--others", "--exclude-standard"):
-        if path not in ignored and check_version.is_product_file(path):
+        if check_version.is_product_file(path):
             dirty.add(path)
     if dirty:
         scope = ", ".join(ticket_ids)
@@ -152,54 +162,6 @@ def require_regular_release_files(ticket_ids):
             )
 
 
-def unlink_quietly(path):
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
-def cleanup_temp_files(paths):
-    for path in list(paths):
-        unlink_quietly(path)
-
-
-def write_temp_file(target, text, label):
-    target_stat = os.lstat(target)
-    if stat.S_ISLNK(target_stat.st_mode):
-        raise ValueError(
-            f"發布檔案 {label} 是符號連結，拒絕寫入 / "
-            f"Release file {label} is a symbolic link; write refused"
-        )
-    mode = stat.S_IMODE(target_stat.st_mode)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target.name}.release-",
-        suffix=".tmp",
-        dir=target.parent,
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        try:
-            handle = os.fdopen(fd, "w", encoding="utf-8")
-        except BaseException:
-            os.close(fd)
-            raise
-        with handle:
-            handle.write(text)
-            handle.flush()
-            os.fchmod(handle.fileno(), mode)
-            os.fsync(handle.fileno())
-        if tmp_path.read_text(encoding="utf-8") != text:
-            raise ValueError(
-                f"發布檔案暫存寫入驗證失敗：{label} / "
-                f"Write verification failed: {label}"
-            )
-        return tmp_path
-    except BaseException:
-        unlink_quietly(tmp_path)
-        raise
-
-
 def _check_selected_body(rows, row, version):
     raw_bodies = getattr(rows, "raw_bodies", None)
     if raw_bodies is None and ("zh" not in row or "module" not in row):
@@ -208,7 +170,7 @@ def _check_selected_body(rows, row, version):
     tickets.replace_version_line(raw_body, row, version)
 
 
-def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_paths=()):
+def verify_local_before_write(ticket_ids, review, old, *, version=None):
     scope = ", ".join(ticket_ids)
     if version is not None and subprocess.run(
         ["git", "show-ref", "--verify", "--quiet", f"refs/tags/v{version}"],
@@ -232,7 +194,7 @@ def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_p
             f"拒絕發布 / Local HEAD changed from reviewed commit {review.commit[:7]} "
             f"to {current_head[:7]}"
         )
-    require_clean_product_files(ticket_ids, ignore_paths=ignore_paths)
+    require_clean_product_files(ticket_ids)
     staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
         names = ", ".join(staged)
@@ -256,8 +218,81 @@ def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_p
             )
 
 
-def restore_written_files(written, old, new):
+def _read_tree_modes(reviewed_commit, ticket_ids):
+    scope = ", ".join(ticket_ids)
+    output = git("ls-tree", "-z", reviewed_commit, "--", *FILES)
+    modes = {}
+    for entry in output.split("\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition("\t")
+        parts = meta.split()
+        if len(parts) != 3 or parts[1] != "blob" or parts[0] not in ("100644", "100755"):
+            raise ValueError(
+                f"{scope} 已審查提交中的發布檔案 {path} 不是一般檔案 / "
+                f"Release file {path} in reviewed commit is not a regular file"
+            )
+        modes[path] = parts[0]
+    missing = [name for name in FILES if name not in modes]
+    if missing:
+        names = ", ".join(missing)
+        raise ValueError(
+            f"{scope} 已審查提交缺少發布檔案：{names} / "
+            f"Reviewed commit is missing release files: {names}"
+        )
+    return modes
+
+
+def _build_release_objects(ticket_ids, plan, title):
+    reviewed = plan.review.commit
+    modes = _read_tree_modes(reviewed, ticket_ids)
+    blobs = {
+        name: git("hash-object", "-w", "--stdin", input_text=plan.new[name])
+        for name in FILES
+    }
+    with tempfile.TemporaryDirectory(prefix="rivendell-release-index-") as tmpdir:
+        index_env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpdir, "index")}
+        git("read-tree", reviewed, env=index_env)
+        for name in FILES:
+            git("update-index", "--cacheinfo", f"{modes[name]},{blobs[name]},{name}", env=index_env)
+        tree_sha = git("write-tree", env=index_env)
+    commit_msg = f"release: {plan.version} — {title}\n"
+    release_commit = git("commit-tree", tree_sha, "-p", reviewed, input_text=commit_msg)
+    tagger = git("var", "GIT_COMMITTER_IDENT")
+    tag_text = (
+        f"object {release_commit}\n"
+        f"type commit\n"
+        f"tag v{plan.version}\n"
+        f"tagger {tagger}\n"
+        f"\n"
+        f"{plan.version} — {title}\n"
+    )
+    tag_object = git("mktag", input_text=tag_text)
+    verify_release_commit(ticket_ids, release_commit, reviewed)
+    return release_commit, tag_object, modes, blobs
+
+
+def _publish_release_refs(ticket_ids, plan, title, release_commit, tag_object):
+    transaction = (
+        f"create refs/tags/v{plan.version} {tag_object}\n"
+        f"update refs/heads/{plan.review.branch} {release_commit} {plan.review.commit}\n"
+    )
+    try:
+        git("update-ref", "-m", f"release: {plan.version} — {title}", "--stdin", input_text=transaction)
+    except ValueError as exc:
+        scope = ", ".join(ticket_ids)
+        raise ValueError(
+            f"{scope} 無法原子建立標籤 v{plan.version} 與更新分支 {plan.review.branch}，未寫入任何變更：{exc} / "
+            f"Atomic ref transaction failed for tag v{plan.version} and branch {plan.review.branch}; "
+            f"nothing written: {exc}"
+        ) from None
+
+
+def _sync_release_worktree(ticket_ids, old, new, modes, blobs):
+    for name in FILES:
+        git("update-index", "--cacheinfo", f"{modes[name]},{blobs[name]},{name}")
     kept = []
+    open_flags = os.O_WRONLY | os.O_TRUNC | (os.O_NOFOLLOW if hasattr(os, "O_NOFOLLOW") else 0)
     for name in FILES:
         path = ROOT / name
         if path.is_symlink():
@@ -268,27 +303,30 @@ def restore_written_files(written, old, new):
         except (OSError, UnicodeDecodeError):
             kept.append(name)
             continue
-        if name in written and current_text == new[name]:
-            tmp_path = None
-            try:
-                tmp_path = write_temp_file(path, old[name], name)
-                if path.is_symlink():
-                    kept.append(name)
-                else:
-                    latest_text = path.read_text(encoding="utf-8")
-                    if latest_text == new[name]:
-                        os.replace(tmp_path, path)
-                        tmp_path = None
-                    elif latest_text != old[name]:
-                        kept.append(name)
-            except (OSError, UnicodeDecodeError, ValueError):
-                kept.append(name)
-            finally:
-                if tmp_path is not None:
-                    unlink_quietly(tmp_path)
-        elif current_text != old[name]:
+        if current_text != old[name]:
             kept.append(name)
-    return kept
+            continue
+        try:
+            fd = os.open(path, open_flags)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                kept.append(name)
+                continue
+            raise
+        try:
+            handle = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(new[name])
+    if kept:
+        scope = ", ".join(ticket_ids)
+        names = ", ".join(kept)
+        raise ValueError(
+            f"{scope} 發布檔案在本地檢查後已變更，未覆寫：{names} / "
+            f"Release files changed after local checks; left untouched: {names}"
+        )
 
 
 def read_git_blob(rev, path, ticket):
@@ -335,14 +373,6 @@ def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origi
     return origin_main
 
 
-def parse_commit_hash(commit_output):
-    first_line = commit_output.splitlines()[0] if commit_output else ""
-    match = re.match(r"^\[.*?\s([0-9a-f]{7,40})\] release:", first_line)
-    if match:
-        return git("rev-parse", "--verify", f"{match.group(1)}^{{commit}}")
-    return git("rev-parse", "HEAD")
-
-
 def verify_release_commit(ticket_ids, release_commit, reviewed_commit):
     return release_guard.verify_release_commit(
         ROOT, ticket_ids, release_commit, reviewed_commit, git_fn=git,
@@ -353,12 +383,11 @@ def mark_changelog_not_shipped(changelog, old_version, new_version):
     return release_ledger.mark_changelog_not_shipped(changelog, old_version, new_version)
 
 
-def _release_commit_hint(version, ticket):
+def _release_commit_hint(version):
     try:
         return git("rev-parse", "--short", f"refs/tags/v{version}^{{commit}}")
     except ValueError:
-        found = release_guard.find_release_commit(ROOT, ticket, version, git_fn=git)
-        return found or "<commit>"
+        return "<commit>"
 
 
 def check_recorded_release(row, origin_records, branch_records):
@@ -394,7 +423,7 @@ def check_recorded_release(row, origin_records, branch_records):
         )
     ):
         return
-    commit_hint = _release_commit_hint(recorded_version, ticket)
+    commit_hint = _release_commit_hint(recorded_version)
     command = f"python3 scripts/tickets.py mark-released {ticket} {recorded_version} {commit_hint}"
     raise ValueError(
         f"{ticket} 在 {source_zh} 的交付紀錄已有未標記未上線的版本 {recorded_version}"
@@ -419,6 +448,7 @@ def mark_delivery_not_shipped(
 
 
 def plan_release(args):
+    validate_title(args.title)
     if len(set(args.ticket)) != len(args.ticket):
         raise ValueError("Duplicate ticket ID")
     scope = ", ".join(args.ticket)
@@ -427,8 +457,10 @@ def plan_release(args):
         restore_files = " ".join(FILES)
         raise ValueError(
             f"{scope} 發布檔案有尚未提交的暫存變更（{', '.join(staged)}），未自動復原；"
-            f"若為未完成發布請先復原三個發布檔案：git checkout -- {restore_files} / "
-            f"Release files have staged changes: {', '.join(staged)}"
+            f"若為未完成發布請先復原三個發布檔案：git restore --source=HEAD --staged --worktree -- {restore_files} / "
+            f"Release files have staged changes: {', '.join(staged)}; "
+            f"if from an unfinished release, restore them first: "
+            f"git restore --source=HEAD --staged --worktree -- {restore_files}"
         )
     require_regular_release_files(args.ticket)
     rows = tickets.read_tickets()
@@ -440,9 +472,9 @@ def plan_release(args):
         restore_files = " ".join(FILES)
         raise ValueError(
             f"{scope} 發布檔案有未提交的變更（{dirty_names}），未寫入任何檔案、也未自動復原；"
-            f"請先復原三個發布檔案：git checkout -- {restore_files} / "
+            f"請先復原三個發布檔案：git restore --source=HEAD --staged --worktree -- {restore_files} / "
             f"Release files have uncommitted changes ({dirty_names}); nothing written and not restored automatically; "
-            f"restore the three release files first: git checkout -- {restore_files}"
+            f"restore the three release files first: git restore --source=HEAD --staged --worktree -- {restore_files}"
         )
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
     previous = old["VERSION"].strip()
@@ -640,65 +672,41 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
+        validate_title(args.title)
         plan = plan_release(args)
         release_safety.require_pass(ROOT, git)
         if args.dry_run:
             print(plan.version, plan.section, plan.block, sep="\n\n")
             return 0
+        post_ref_error = None
         with release_guard.acquire_release_lock(ROOT, args.ticket, git_fn=git):
             second_plan = plan_release_in_lock(args)
             compare_plans(args.ticket, plan, second_plan)
-            require_regular_release_files(args.ticket)
-            staged_temps = {}
-            try:
-                for name in FILES:
-                    staged_temps[name] = write_temp_file(ROOT / name, second_plan.new[name], name)
-                temp_relpaths = tuple(path.relative_to(ROOT).as_posix() for path in staged_temps.values())
-                verify_local_before_write(
-                    args.ticket,
-                    second_plan.review,
-                    plan.old,
-                    version=second_plan.version,
-                    ignore_paths=temp_relpaths,
-                )
-                replaced = set()
-                try:
-                    for name in FILES:
-                        os.replace(staged_temps[name], ROOT / name)
-                        staged_temps.pop(name, None)
-                        replaced.add(name)
-                except OSError as exc:
-                    cleanup_temp_files(staged_temps.values())
-                    staged_temps.clear()
-                    kept = restore_written_files(replaced, plan.old, second_plan.new)
-                    if kept:
-                        names = ", ".join(kept)
-                        raise ValueError(
-                            f"{exc}；下列檔案內容已變更或無法復原，未覆寫：{names} / "
-                            f"{exc}; left files untouched because content differed or could not be restored: {names}"
-                        ) from None
-                    raise
-            finally:
-                cleanup_temp_files(staged_temps.values())
-            commit_output = git(
-                "commit", "--only", "-m", f"release: {second_plan.version} — {args.title}", "--", *FILES,
+            verify_local_before_write(
+                args.ticket,
+                second_plan.review,
+                plan.old,
+                version=second_plan.version,
             )
-            release_commit = parse_commit_hash(commit_output)
-            verify_release_commit(args.ticket, release_commit, second_plan.review.commit)
-            tag_error = None
+            release_commit, tag_object, modes, blobs = _build_release_objects(
+                args.ticket, second_plan, args.title,
+            )
+            _publish_release_refs(
+                args.ticket, second_plan, args.title, release_commit, tag_object,
+            )
             try:
-                git("tag", "-a", f"v{second_plan.version}", "-m", f"{second_plan.version} — {args.title}", release_commit)
+                _sync_release_worktree(args.ticket, plan.old, second_plan.new, modes, blobs)
             except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
-                tag_error = exc
-        # From here the release commit exists. Each failure below (including tag creation)
-        # gives the recovery commands and exit 3; the release must not run again.
+                post_ref_error = exc
+        # From here the release commit and its tag exist together.
+        # Each failure below gives the recovery commands and exit 3; the release must not run again.
         commit = release_commit[:7] or f"v{second_plan.version}"
-        if tag_error is not None:
+        if post_ref_error is not None:
             try:
                 commit = git("rev-parse", "--short", release_commit)
             except (tickets.TicketsUnreadable, OSError, ValueError):
                 commit = release_commit[:7]
-            _print_recovery(second_plan, commit, tag_error)
+            _print_recovery(second_plan, commit, post_ref_error)
             return 3
         try:
             commit = git("rev-parse", "--short", release_commit)
