@@ -33,6 +33,37 @@ class MarkdownBlockTests(unittest.TestCase):
             ("    ~~~\n- [ ] ok", 1, False, False, False),
             ("~~~\n    ~~~\n- [ ] ok", 0, False, False, False),
         ]
+        hidden = "\n### 背景與目的\n- [ ] example\n資料流：沒碰\n- 權限：碰到\n不做：匯出"
+        for start, end in (
+            ("<pre>", "</pre>"), ("<PRE class='a'>", "</Pre>"),
+            ("<script", "</script>"), ("<style>", "</style>"),
+            ("<textarea>", "</textarea>"), ("<!--", "-->"),
+            ("<?xml", "?>"), ("<!DOCTYPE", ">"), ("<![CDATA[", "]]>"),
+            ("<details>", ""), ("</div>", ""), ("<hr/>", ""),
+            ('<custom-tag data-x="a b">', ""), ("</span>", ""),
+        ):
+            block = start + hidden + "\n" + end
+            self.assertFalse(form.has_form_sections(block), start)
+            cases.append((block, 0, False, False, False))
+            cases.append((block + "\n- [ ] ok", 1, False, False, False))
+        for prefix in (
+            "<details>\n<summary>內容</summary>\n\n",
+            "| A | B |\n|---|---|\n| c | d |\n",
+            "```\n- [ ] example\n```\n",
+            "- parent\n  - child\n    ",
+            "text\n<span>\n", "<i>text</i>\n", "[ref]: /url\n",
+        ):
+            cases.append((prefix + "- [ ] ok", 1, False, False, False))
+        for suffix in (r"\- [ ] x", r"- \[ ] x", "&#45; [ ] x", "> > - [ ] x",
+                       "<pre>\n\n- [ ] x", "<details>\n</details>\n- [ ] x"):
+            cases.append((suffix, 0, False, False, False))
+        for suffix in (
+            "- [ ] <br>", "- [ ] `code`", "- [ ] ![image](/url)", "- [ ] [](/url)",
+            "[ref]:\n資料流：沒碰", "[ref]: /url 'title\n不做：匯出\n'",
+            '<a href="foo\n資料流：沒碰\nbar">', "<!--\n-->- [ ] x",
+            "<!-- note --> - [ ] x", "text\n<pre>\n- [ ] x",
+        ):
+            cases.append((suffix, 0, False, False, False))
         for indent in ("    ", "     ", "      ", "       ", "        ", "\t"):
             for content in ("- [ ] ok", "資料流：沒碰", "- 權限：碰到", "不做：匯出", "- 不做：下載"):
                 cases.append((indent + content, 0, False, False, False))

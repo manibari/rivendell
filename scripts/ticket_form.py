@@ -335,24 +335,76 @@ _RULE = re.compile(r"(?:-(?: *-){2,}|\*(?: *\*){2,}|_(?: *_){2,}) *$")
 _SETEXT = re.compile(r"(?:=+|-+) *$")
 
 
+# CommonMark HTML blocks 1-5 have explicit terminators. Types 6 and 7
+# consume nonblank lines, even after a closing tag.
+_RAW_TAG = r"(?:pre|script|style|textarea)"
+_RAW_END = re.compile(r"</" + _RAW_TAG + ">", re.I | re.ASCII)
+_HTML_STARTS = (
+    (re.compile("<" + _RAW_TAG + r"(?=\s|>|$)", re.I | re.ASCII), _RAW_END),
+    (re.compile("<!--"), re.compile("-->")),
+    (re.compile(r"<\?"), re.compile(r"\?>")),
+    (re.compile("<![A-Za-z]"), re.compile(">")),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+)
+_BLANK = re.compile("^$")
+_BLOCK_TAG = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|"
+    r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|"
+    r"h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|"
+    r"ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|"
+    r"title|tr|track|ul)(?=\s|/?>|$)", re.I | re.ASCII,
+)
+_TAG_NAME = r"[A-Za-z][A-Za-z0-9-]*"
+_ATTRIBUTE = r""" +[A-Za-z_:][A-Za-z0-9:._-]*(?: *= *(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?"""
+_COMPLETE_TAG = re.compile(r"(?:</" + _TAG_NAME + r" *>|<" + _TAG_NAME + "(?:" + _ATTRIBUTE + r")* */?>) *$")
+
+
+def _html_end(body: str, paragraph: bool) -> re.Pattern | None:
+    if body.startswith("<"):
+        for start, end in _HTML_STARTS:
+            if start.match(body):
+                return end
+        if _BLOCK_TAG.match(body) or (not paragraph and _COMPLETE_TAG.fullmatch(body)):
+            return _BLANK
+    return None
+
+
 def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
     """Track block indentation relative to the current list item."""
     margins = [0]
     fence = quote_fence = ""
     comment = paragraph = quoted_text = False
+    quote_indented = False
+    html = None
+    inline_end = ""
     table = previous_pipe = False
     for raw in normalize_newlines(text).split("\n"):
+        # Ordinary prose at the root cannot open a block. Avoid running
+        # every block matcher on each field of a long form.
+        if (len(margins) == 1 and not (html or fence or comment or quoted_text or inline_end or table)
+                and raw and raw[0].isalpha() and "<!--" not in raw):
+            paragraph = True
+            previous_pipe = "|" in raw
+            quote_fence = ""
+            yield "text", raw
+            continue
         expanded = raw.expandtabs(4)
         body = expanded.lstrip(" ")
         indent = len(expanded) - len(body)
         # Unmarked text may still belong to the preceding quote.
-        plain = (body and not _RULE.fullmatch(body) and not FENCE_RE.match(body)
+        in_paragraph = paragraph or (quoted_text and not quote_indented)
+        plain = ((quoted_text or indent < margins[-1]) and body and not _html_end(body, in_paragraph)
+                 and not _RULE.fullmatch(body) and not FENCE_RE.match(body)
                  and not body.startswith((">", "<!--")) and not re.match(r"^#{1,6}(?: |$)", body))
         deep_quote = quoted_text and body and indent >= margins[-1] + 4
         if (deep_quote and not body.startswith(">")) or (quoted_text and plain and not _LIST.match(body)):
+            quote_indented = quote_indented or deep_quote
             yield "literal", _visible_line(raw, False)[0]
             continue
+        quote_indented = False
         quoted_text = False
+        if not paragraph or not body:
+            inline_end = ""
         if body and indent < margins[-1]:
             # Plain continuation lines do not close the enclosing item.
             if paragraph and plain and ((indent >= 4 and len(margins) == 2) or not _LIST.match(body)):
@@ -362,6 +414,7 @@ def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
             while margins[-1] > indent:
                 margins.pop()
                 fence = ""
+                html = None
                 comment = table = False
         offset = indent - margins[-1]
         if not body.startswith(">"):
@@ -373,9 +426,15 @@ def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
             else:
                 yield "code", raw
             continue
+        if html and (body or html is not _BLANK):
+            if html.search(body):
+                html = None
+            yield "literal", raw
+            continue
+        html = None
         if comment:
             line, comment = _visible_line(raw, True)
-            yield "text", line
+            yield "literal", line
             continue
         if not body:
             paragraph = table = False
@@ -400,6 +459,7 @@ def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
                 pos += 1
             padding = pos - item.end()
             margins.append(item.end() + (padding if 1 <= padding <= 4 else 1))
+            inline_end = ""
             paragraph = table = False
             if padding > 4:
                 break
@@ -426,11 +486,41 @@ def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
                 quote_fence = marker[1]
                 yield "fence", raw
             else:
-                quoted_text = bool(quoted)
+                quoted_text = bool(quoted) and not deep_quote
                 yield "literal", raw
             continue
+        # A definition can span a label, a destination and a quoted title.
+        if not paragraph and body.startswith("[") and re.match(r"\[[^\[\]]+\]:", body):
+            rest = body.partition("]:")[2].strip()
+            tail = rest.split(maxsplit=1)
+            if not rest:
+                inline_end = "\n"
+            elif len(tail) == 2 and tail[1][0] in "\"'(":
+                closer = ")" if tail[1][0] == "(" else tail[1][0]
+                if closer not in tail[1][1:]:
+                    inline_end = closer
+            paragraph = bool(inline_end)
+            yield "literal", raw
+            continue
+        if not paragraph and body.startswith("[") and re.fullmatch(r"\[[^\[\]]*", body):
+            inline_end = "]"
+        if body.startswith("<") and re.match(r"<[A-Za-z][A-Za-z0-9-]* [^>]*$", body):
+            inline_end = ">"
+        end = _html_end(body, paragraph)
+        if end and not body.startswith("<!--"):
+            paragraph = table = False
+            html = None if end.search(body) else end
+            yield "literal", raw
+            continue
         line, comment = _visible_line(raw, False)
-        if body.startswith("<!--") or re.match(r"^#{1,6}(?: |$)", body):
+        if body.startswith("<!--"):
+            paragraph = table = False
+            # Preserve the form's inline annotations attached to a field.
+            # Standalone comments and multiline closing lines stay literal.
+            attached = re.match(r"\S", body.partition("-->")[2])
+            yield ("text" if attached and not comment else "literal"), line
+            continue
+        if re.match(r"^#{1,6}(?: |$)", body):
             paragraph = table = False
         elif paragraph and _SETEXT.fullmatch(body):
             paragraph = False
@@ -449,7 +539,13 @@ def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
         else:
             paragraph = bool(body) and not table
         previous_pipe = "|" in body
-        yield "text", line
+        if inline_end and paragraph:
+            if inline_end in body or inline_end == "\n":
+                inline_end = ""
+                paragraph = False
+            yield "literal", line
+        else:
+            yield "text", line
 
 
 def _iter_lines_with_code_flag(
@@ -462,9 +558,13 @@ def _iter_lines_with_code_flag(
         if kind == "continuation":
             rows[i] = ("literal" if TASK_BOX_ANY_RE.match(line) else "text", line)
             continue
+        # Require plain text when markup could consume the whole label.
+        if kind == "text" and "[" in line and (box := TASK_BOX_TEXT_RE.match(line)):
+            if box[1].startswith(("<", "`", "![", "[![", "[]")):
+                rows[i] = ("literal", line)
         if kind == "underline" and pending is not None:
             rows[pending] = ("literal", rows[pending][1])
-        if kind != "text" or not line.strip() or _LIST.match(line.lstrip()) or parse_heading(line):
+        if kind != "text" or not line.strip() or _LIST.match(line.lstrip()) or line.startswith("#") and parse_heading(line):
             pending = i if kind == "text" and TASK_BOX_ANY_RE.match(line) else None
     for number, (kind, line) in enumerate(rows, 1):
         if kind in ("rule", "underline"):
@@ -484,7 +584,9 @@ def iter_non_code_lines(text: str) -> Iterator[tuple[int, str]]:
 
 
 def iter_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Iterator[tuple[int, int, str]]:
-    for line_no, line in iter_non_code_lines(text):
+    for line_no, line, kind in _iter_lines_with_code_flag(text, distinguish_fences=True):
+        if kind != "text":
+            continue
         heading = parse_heading(line)
         if heading is not None and min_level <= heading[0] <= max_level:
             yield line_no, heading[0], heading[1]
@@ -516,8 +618,8 @@ def parse_sections(text: str) -> list[ParsedSection]:
             cur_spec, cur_lines = None, []
 
     source = normalize_newlines(text).split("\n")
-    for line_no, line, in_code in _iter_lines_with_code_flag(text):
-        if not in_code and (heading := parse_heading(line)) is not None:
+    for line_no, line, kind in _iter_lines_with_code_flag(text, distinguish_fences=True):
+        if kind == "text" and (heading := parse_heading(line)) is not None:
             level, title = heading
             spec = match_section_spec(title) if 2 <= level <= 3 else None
             if spec is not None:
@@ -588,10 +690,14 @@ def missing_flow_answers(text: str) -> list[str]:
 
 
 def has_non_goal(text: str) -> bool:
+    return _match_non_goal(line for kind, line in _iter_section_tokens(text) if kind == "text")
+
+
+def _match_non_goal(lines: Iterable[str]) -> bool:
     line_re = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?不做[：:][ \t]*")
     return any(
-        kind == "text" and (match := line_re.match(line)) and not is_placeholder_value(line[match.end() :])
-        for kind, line in _iter_section_tokens(text)
+        (match := line_re.match(line)) and not is_placeholder_value(line[match.end() :])
+        for line in lines
     )
 
 
@@ -757,11 +863,11 @@ def check_ticket(
         spec_text = valid["規格說明"].text
         spec_lines = [line for kind, line in _iter_section_tokens(spec_text) if kind == "text"]
         if not _match_flow_answer(spec_lines, "資料流"):
-            findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請另起一行靠左寫「資料流：碰到（說明）」或「資料流：沒碰」。"))
+            findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請空一行後靠左寫「資料流：碰到（說明）」或「資料流：沒碰」。"))
         if not _match_flow_answer(spec_lines, "權限"):
-            findings.append(Finding("flow-permission", "規格說明", "「規格說明」缺少有效回答，請另起一行靠左寫「權限：碰到（說明）」或「權限：沒碰」。"))
-        if not has_non_goal(spec_text):
-            findings.append(Finding("non-goal", "規格說明", "「規格說明」缺少「不做：」說明，請另起一行靠左寫「不做：」及範圍。"))
+            findings.append(Finding("flow-permission", "規格說明", "「規格說明」缺少有效回答，請空一行後靠左寫「權限：碰到（說明）」或「權限：沒碰」。"))
+        if not _match_non_goal(spec_lines):
+            findings.append(Finding("non-goal", "規格說明", "「規格說明」缺少「不做：」說明，請空一行後靠左寫「不做：」及範圍。"))
 
     if "驗收標準" in valid:
         boxes = [
