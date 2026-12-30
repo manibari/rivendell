@@ -178,8 +178,8 @@ FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 HEADING_PREFIX_RE = re.compile(r"^(#{1,6})([ \t]+)")
 LEGACY_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+")
 LEGACY_TASK_BOX_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
-TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+(\S.*)$")
-TASK_BOX_ANY_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\](?:[ \t]|$)")
+TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+\[[ xX]\][ \t]+(\S.*)$")
+TASK_BOX_ANY_RE = re.compile(r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+\[[ xX]\](?:[ \t]|$)")
 LIST_MARK_RE = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))?")
 _BUG_FIELD_ALT = "|".join(re.escape(field) for field in BUG_FIELDS)
 BUG_LABEL_RE = re.compile(
@@ -330,34 +330,146 @@ def _visible_line(line: str, in_comment: bool) -> tuple[str, bool]:
     return "".join(parts), False
 
 
+_LIST = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?= |$)")
+_RULE = re.compile(r"(?:-(?: *-){2,}|\*(?: *\*){2,}|_(?: *_){2,}) *$")
+_SETEXT = re.compile(r"(?:=+|-+) *$")
+
+
+def _markdown_lines(text: str) -> Iterator[tuple[str, str]]:
+    """Track block indentation relative to the current list item."""
+    margins = [0]
+    fence = quote_fence = ""
+    comment = paragraph = quoted_text = False
+    table = previous_pipe = False
+    for raw in normalize_newlines(text).split("\n"):
+        expanded = raw.expandtabs(4)
+        body = expanded.lstrip(" ")
+        indent = len(expanded) - len(body)
+        # Unmarked text may still belong to the preceding quote.
+        plain = (body and not _RULE.fullmatch(body) and not FENCE_RE.match(body)
+                 and not body.startswith((">", "<!--")) and not re.match(r"^#{1,6}(?: |$)", body))
+        deep_quote = quoted_text and body and indent >= margins[-1] + 4
+        if (deep_quote and not body.startswith(">")) or (quoted_text and plain and not _LIST.match(body)):
+            yield "literal", _visible_line(raw, False)[0]
+            continue
+        quoted_text = False
+        if body and indent < margins[-1]:
+            # Plain continuation lines do not close the enclosing item.
+            if paragraph and plain and ((indent >= 4 and len(margins) == 2) or not _LIST.match(body)):
+                yield "continuation", _visible_line(raw, False)[0]
+                continue
+            paragraph = False
+            while margins[-1] > indent:
+                margins.pop()
+                fence = ""
+                comment = table = False
+        offset = indent - margins[-1]
+        if not body.startswith(">"):
+            quote_fence = ""
+        if fence:
+            if offset < 4 and body.startswith(fence) and not body.rstrip(" ").strip(fence[0]):
+                fence = ""
+                yield "fence", raw
+            else:
+                yield "code", raw
+            continue
+        if comment:
+            line, comment = _visible_line(raw, True)
+            yield "text", line
+            continue
+        if not body:
+            paragraph = table = False
+            yield "text", raw
+            continue
+        if offset >= 4 and not deep_quote:
+            table = False
+            yield ("continuation", _visible_line(raw, False)[0]) if paragraph else ("code", raw)
+            continue
+
+        # A list marker sets the column for its child blocks.
+        marker = _LIST.match(body)
+        if paragraph and marker and marker[0][0].isdigit() and int(marker[0][:-1]) != 1:
+            yield "continuation", _visible_line(raw, False)[0]
+            continue
+        pos = indent
+        while item := _LIST.match(expanded, pos):
+            if pos == indent and _RULE.fullmatch(expanded, pos):
+                break
+            pos = item.end()
+            while pos < len(expanded) and expanded[pos] == " ":
+                pos += 1
+            padding = pos - item.end()
+            margins.append(item.end() + (padding if 1 <= padding <= 4 else 1))
+            paragraph = table = False
+            if padding > 4:
+                break
+        body = expanded[pos:]
+        if pos - margins[-1] >= 4 and not deep_quote:
+            yield "code", raw
+            continue
+        match = FENCE_RE.match(body)
+        if match and not (match[1][0] == "`" and "`" in body[match.end():]):
+            fence = match[1]
+            paragraph = table = False
+            yield "fence", raw
+            continue
+        if body.startswith(">"):
+            paragraph = table = False
+            quoted = body[1:].lstrip(" ")
+            if quote_fence:
+                if quoted.startswith(quote_fence) and not quoted.rstrip().strip(quote_fence[0]):
+                    quote_fence = ""
+                    yield "fence", raw
+                else:
+                    yield "code", raw
+            elif marker := FENCE_RE.match(quoted):
+                quote_fence = marker[1]
+                yield "fence", raw
+            else:
+                quoted_text = bool(quoted)
+                yield "literal", raw
+            continue
+        line, comment = _visible_line(raw, False)
+        if body.startswith("<!--") or re.match(r"^#{1,6}(?: |$)", body):
+            paragraph = table = False
+        elif paragraph and _SETEXT.fullmatch(body):
+            paragraph = False
+            yield "underline", raw
+            continue
+        elif _RULE.fullmatch(body):
+            paragraph = table = False
+            yield "rule", raw
+            continue
+        elif paragraph and previous_pipe and "|" in body and all(
+            re.fullmatch(r" *:?-+:? *", cell) for cell in body.rstrip().strip("|").split("|")
+        ):
+            table, paragraph = True, False
+            yield "rule", raw
+            continue
+        else:
+            paragraph = bool(body) and not table
+        previous_pipe = "|" in body
+        yield "text", line
+
+
 def _iter_lines_with_code_flag(
     text: str, *, distinguish_fences: bool = False
 ) -> Iterator[tuple[int, str, bool | str]]:
-    """Yield source line numbers and visible text. Field readers skip fence markers."""
-    fence_flag = "fence" if distinguish_fences else True
-    code_flag = "code" if distinguish_fences else True
-    text_flag = "text" if distinguish_fences else False
-    fence_char, fence_len = "", 0
-    in_comment = False
-    for line_no, line in enumerate(normalize_newlines(text).splitlines(), 1):
-        if fence_char:
-            match = FENCE_RE.match(line)
-            if (match and match[1][0] == fence_char and len(match[1]) >= fence_len
-                    and not line[match.end():].strip()):
-                fence_char, fence_len = "", 0
-                yield line_no, line, fence_flag
-            else:
-                yield line_no, line, code_flag
+    """A setext underline can turn a pending task paragraph into a heading."""
+    rows = list(_markdown_lines(text))
+    pending = None
+    for i, (kind, line) in enumerate(rows):
+        if kind == "continuation":
+            rows[i] = ("literal" if TASK_BOX_ANY_RE.match(line) else "text", line)
             continue
-
-        line, in_comment = _visible_line(line, in_comment)
-        match = FENCE_RE.match(line)
-        if match and not (match[1][0] == "`" and "`" in line[match.end():]):
-            in_comment = False
-            fence_char, fence_len = match[1][0], len(match[1])
-            yield line_no, line, fence_flag
-        else:
-            yield line_no, line, text_flag
+        if kind == "underline" and pending is not None:
+            rows[pending] = ("literal", rows[pending][1])
+        if kind != "text" or not line.strip() or _LIST.match(line.lstrip()) or parse_heading(line):
+            pending = i if kind == "text" and TASK_BOX_ANY_RE.match(line) else None
+    for number, (kind, line) in enumerate(rows, 1):
+        if kind in ("rule", "underline"):
+            line = ""
+        yield number, line, kind if distinguish_fences else kind in ("code", "fence")
 
 
 def _iter_section_tokens(text: str) -> Iterator[tuple[str, str]]:
@@ -403,6 +515,7 @@ def parse_sections(text: str) -> list[ParsedSection]:
             sections.append(ParsedSection(cur_spec, cur_heading, cur_level, cur_line, tuple(cur_lines)))
             cur_spec, cur_lines = None, []
 
+    source = normalize_newlines(text).split("\n")
     for line_no, line, in_code in _iter_lines_with_code_flag(text):
         if not in_code and (heading := parse_heading(line)) is not None:
             level, title = heading
@@ -415,7 +528,7 @@ def parse_sections(text: str) -> list[ParsedSection]:
                 flush()
                 continue
         if cur_spec is not None:
-            cur_lines.append(line)
+            cur_lines.append(source[line_no - 1])
     flush()
     return sections
 
@@ -443,7 +556,7 @@ def _tokens_have_content(tokens: Iterable[tuple[str, str]]) -> bool:
         if kind == "code":
             if line.strip():
                 return True
-        elif kind == "text" and _text_line_has_content(line):
+        elif kind in ("text", "literal") and _text_line_has_content(line):
             return True
     return False
 
@@ -484,7 +597,9 @@ def has_non_goal(text: str) -> bool:
 
 def _iter_section_lines(text: str, heading_prefix: str) -> Iterator[str]:
     section_level: int | None = None
-    for _, line in iter_non_code_lines(text):
+    for kind, line in _iter_section_tokens(text):
+        if kind != "text":
+            continue
         if (heading := parse_heading(line)) is not None:
             level, title = heading
             if section_level is None:
@@ -515,7 +630,7 @@ def has_criteria(text: str, heading: str = "驗收標準") -> bool:
 
 
 def count_criteria(text: str, *, heading_prefix: str = "驗收") -> int:
-    return sum(1 for line in _iter_section_lines(text, heading_prefix) if TASK_BOX_ANY_RE.match(line))
+    return sum(1 for line in _iter_section_lines(text, heading_prefix) if TASK_BOX_TEXT_RE.match(line))
 
 
 def is_rivendell_candidate(title: str) -> bool:
@@ -613,7 +728,7 @@ def _check_section_structure(parsed: list[ParsedSection]) -> tuple[list[Finding]
         sec = first_by_key.get(spec.key)
         if sec is None:
             if spec.required:
-                findings.append(Finding("section-missing", spec.label, f"缺少必填章節「{spec.label}」，請補上「### {spec.label}」與內容。"))
+                findings.append(Finding("section-missing", spec.label, f"缺少必填章節「{spec.label}」，請靠左寫「### {spec.label}」並補上內容。"))
         elif is_placeholder_section(sec.text):
             if spec.required:
                 findings.append(Finding("section-empty", spec.label, f"「{spec.label}」沒有實質內容或僅留範本字樣，請補上具體說明。"))
@@ -642,11 +757,11 @@ def check_ticket(
         spec_text = valid["規格說明"].text
         spec_lines = [line for kind, line in _iter_section_tokens(spec_text) if kind == "text"]
         if not _match_flow_answer(spec_lines, "資料流"):
-            findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請補上「資料流：碰到（說明）」或「資料流：沒碰」。"))
+            findings.append(Finding("flow-data", "規格說明", "「規格說明」缺少有效回答，請另起一行靠左寫「資料流：碰到（說明）」或「資料流：沒碰」。"))
         if not _match_flow_answer(spec_lines, "權限"):
-            findings.append(Finding("flow-permission", "規格說明", "「規格說明」缺少有效回答，請補上「權限：碰到（說明）」或「權限：沒碰」。"))
+            findings.append(Finding("flow-permission", "規格說明", "「規格說明」缺少有效回答，請另起一行靠左寫「權限：碰到（說明）」或「權限：沒碰」。"))
         if not has_non_goal(spec_text):
-            findings.append(Finding("non-goal", "規格說明", "「規格說明」缺少「不做：」說明，請補上本票明確不做的範圍。"))
+            findings.append(Finding("non-goal", "規格說明", "「規格說明」缺少「不做：」說明，請另起一行靠左寫「不做：」及範圍。"))
 
     if "驗收標準" in valid:
         boxes = [
@@ -655,7 +770,7 @@ def check_ticket(
             if kind == "text" and (match := TASK_BOX_TEXT_RE.match(line)) and not is_placeholder_value(match.group(1))
         ]
         if not boxes:
-            findings.append(Finding("no-criteria", "驗收標準 (AC)", "「驗收標準 (AC)」缺少有文字的核取方塊，請補上至少 1 項「- [ ] ...」。"))
+            findings.append(Finding("no-criteria", "驗收標準 (AC)", "「驗收標準 (AC)」缺少有文字的核取方塊，請空一行後靠左寫「- [ ] 具體驗收條件」。"))
         elif len(boxes) > MAX_CRITERIA:
             findings.append(
                 Finding("too-many-criteria", "驗收標準 (AC)", f"「驗收標準 (AC)」有 {len(boxes)} 項核取方塊（超過 {MAX_CRITERIA} 項上限），建議拆成多張票。", severity="warning")
