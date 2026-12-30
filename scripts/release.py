@@ -13,9 +13,10 @@ import sys
 import tempfile
 
 if __package__:
-    from . import check_version, release_safety, tickets
+    from . import check_version, release_guard, release_safety, tickets
 else:
     import check_version
+    import release_guard
     import release_safety
     import tickets
 
@@ -191,8 +192,16 @@ def verify_reviews_before_write(ticket_ids, review):
         )
 
 
-def verify_local_before_write(ticket_ids, review, old, ignore_paths=()):
+def verify_local_before_write(ticket_ids, review, old, *, version=None, ignore_paths=()):
     scope = ", ".join(ticket_ids)
+    if version is not None and subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/tags/v{version}"],
+        cwd=ROOT,
+    ).returncode == 0:
+        raise ValueError(
+            f"{scope} 標籤 v{version} 已存在，未寫入任何檔案；請重新執行發布以取得下一個版本號 / "
+            f"Tag v{version} already exists; nothing written; run release again to take the next version number"
+        )
     current_branch = git("branch", "--show-current")
     if current_branch != review.branch:
         raise ValueError(
@@ -272,80 +281,20 @@ def restore_written_files(written, old, new):
 
 
 def read_git_blob(rev, path, ticket):
-    result = subprocess.run(
-        ["git", "cat-file", "blob", f"{rev}:{path}"],
-        cwd=ROOT, capture_output=True,
-    )
-    if result.returncode != 0:
-        detail = result.stderr.decode("utf-8", errors="replace").strip() or "git cat-file failed"
-        raise ValueError(
-            f"{ticket} 無法讀取 origin/main 的 {path}：{detail} / "
-            f"Cannot read {path} from origin/main: {detail}"
-        )
-    try:
-        return result.stdout.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 {path}：{exc} / "
-            f"Cannot decode {path} from origin/main: {exc}"
-        ) from None
+    return release_guard.read_git_blob(ROOT, rev, path, ticket)
 
 
 def parse_delivery_blocks(text, label_zh, label_en, scope):
-    open_fences = len(re.findall(r"(?m)^```json\b", text))
-    blocks = list(tickets.BLOCK.finditer(text))
-    if open_fences != len(blocks):
-        raise ValueError(
-            f"{scope} 無法解析 {label_zh}：JSON 區塊未完整封閉 / "
-            f"Cannot parse {label_en}: malformed JSON fence"
-        )
-    parsed = []
-    for match in blocks:
-        try:
-            record = json.loads(match[1])
-        except json.JSONDecodeError as exc:
-            raise ValueError(
-                f"{scope} 無法解析 {label_zh}：{exc} / "
-                f"Cannot parse {label_en}: {exc}"
-            ) from None
-        if (not isinstance(record, dict)
-                or not isinstance(record.get("version"), str)
-                or not isinstance(record.get("work_ids"), list)
-                or not all(isinstance(item, str) for item in record["work_ids"])):
-            raise ValueError(
-                f"{scope} 無法解析 {label_zh}：紀錄格式錯誤 / "
-                f"Cannot parse {label_en}: invalid record format"
-            )
-        parsed.append((match, record))
-    return parsed
+    return release_guard.parse_delivery_blocks(text, label_zh, label_en, scope)
 
 
 def parse_origin_deliveries(text, origin_version, ticket):
-    parsed = parse_delivery_blocks(
-        text,
-        "origin/main 的 docs/development/deliveries.md",
-        "origin/main docs/development/deliveries.md",
-        ticket,
-    )
-    if not parsed and tuple(map(int, origin_version.split("."))) > (0, 3, 0):
-        raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 docs/development/deliveries.md：缺少交付紀錄 / "
-            f"Cannot parse origin/main docs/development/deliveries.md: no delivery records"
-        )
-    return [record for _, record in parsed]
+    return release_guard.parse_origin_deliveries(text, origin_version, ticket)
 
 
 def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origin_main=None):
     if origin_main is None:
-        if not fetched:
-            try:
-                git("fetch", "origin", "+refs/heads/main:refs/remotes/origin/main")
-            except ValueError as exc:
-                raise ValueError(f"{ticket} 無法同步 origin/main，不能重標版本：{exc} / Failed to fetch origin/main: {exc}") from None
-        try:
-            origin_main = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
-        except ValueError:
-            raise ValueError(f"{ticket} 找不到 origin/main，不能確認舊版本是否已合併 / Missing origin/main") from None
+        origin_main = release_guard.resolve_origin_main(ROOT, ticket, fetch=not fetched, git_fn=git)
     old_tag = f"v{old_version}"
     try:
         old_commit = git("rev-parse", "--verify", f"refs/tags/{old_tag}^{{commit}}")
@@ -357,44 +306,9 @@ def verify_supersede(ticket, old_version, fetched, reviewed_commit="HEAD", origi
     )
     if in_branch.returncode != 0:
         raise ValueError(f"{ticket} 舊版本 {old_tag} 不在目前分支上 / Tag {old_tag} is not on the current branch")
-    in_main = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", old_commit, origin_main],
-        cwd=ROOT, text=True, capture_output=True,
+    release_guard.check_old_version_not_in_origin_main(
+        ROOT, ticket, old_version, old_commit=old_commit, origin_main=origin_main, git_fn=git,
     )
-    if in_main.returncode == 0:
-        raise ValueError(
-            f"{ticket} 已有版本 {old_version} 且已合併至 main / "
-            f"{ticket} already has version {old_version} in origin/main"
-        )
-    if in_main.returncode != 1:
-        raise ValueError(f"{ticket} 無法檢查 {old_tag} 是否已合併至 origin/main / Failed to check origin/main")
-    origin_version = read_git_blob(origin_main, "VERSION", ticket).strip()
-    if not SEMVER.fullmatch(origin_version):
-        raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 VERSION：{origin_version!r} / "
-            f"Cannot parse origin/main VERSION: {origin_version!r}"
-        )
-    origin_changelog = read_git_blob(origin_main, "CHANGELOG.md", ticket)
-    if not re.search(r"(?m)^## Unreleased\s*$", origin_changelog):
-        raise ValueError(
-            f"{ticket} 無法解析 origin/main 的 CHANGELOG.md：缺少 ## Unreleased / "
-            f"Cannot parse origin/main CHANGELOG.md: missing ## Unreleased"
-        )
-    origin_deliveries = read_git_blob(origin_main, "docs/development/deliveries.md", ticket)
-    origin_records = parse_origin_deliveries(origin_deliveries, origin_version, ticket)
-    evidence = []
-    if origin_version == old_version:
-        evidence.append("VERSION")
-    if re.search(rf"(?m)^## {re.escape(old_version)}(?:\s|$)", origin_changelog):
-        evidence.append("CHANGELOG.md")
-    if any(rec["version"] == old_version and ticket in rec["work_ids"] for rec in origin_records):
-        evidence.append("docs/development/deliveries.md")
-    if evidence:
-        sources = ", ".join(evidence)
-        raise ValueError(
-            f"{ticket} 已有版本 {old_version} 且已合併至 main（origin/main 的 {sources} 已記錄） / "
-            f"{ticket} already has version {old_version} in origin/main ({sources})"
-        )
     changed = check_version.git_nul(git, "diff", "--no-renames", "--name-only", f"{old_commit}..{reviewed_commit}")
     if not check_version.has_product_changes(changed):
         raise ValueError(
@@ -613,36 +527,39 @@ def main():
             print(version, section, block, sep="\n\n")
             return 0
         verify_reviews_before_write(args.ticket, review)
-        require_regular_release_files(args.ticket)
-        staged_temps = {}
-        try:
-            for name in FILES:
-                staged_temps[name] = write_temp_file(ROOT / name, new[name], name)
-            temp_relpaths = tuple(path.relative_to(ROOT).as_posix() for path in staged_temps.values())
-            verify_local_before_write(args.ticket, review, old, ignore_paths=temp_relpaths)
-            replaced = set()
+        with release_guard.acquire_release_lock(ROOT, args.ticket, git_fn=git):
+            require_regular_release_files(args.ticket)
+            staged_temps = {}
             try:
                 for name in FILES:
-                    os.replace(staged_temps[name], ROOT / name)
-                    staged_temps.pop(name, None)
-                    replaced.add(name)
-            except OSError as exc:
+                    staged_temps[name] = write_temp_file(ROOT / name, new[name], name)
+                temp_relpaths = tuple(path.relative_to(ROOT).as_posix() for path in staged_temps.values())
+                verify_local_before_write(
+                    args.ticket, review, old, version=version, ignore_paths=temp_relpaths,
+                )
+                replaced = set()
+                try:
+                    for name in FILES:
+                        os.replace(staged_temps[name], ROOT / name)
+                        staged_temps.pop(name, None)
+                        replaced.add(name)
+                except OSError as exc:
+                    cleanup_temp_files(staged_temps.values())
+                    staged_temps.clear()
+                    kept = restore_written_files(replaced, old, new)
+                    if kept:
+                        names = ", ".join(kept)
+                        raise ValueError(
+                            f"{exc}；下列檔案內容已變更或無法復原，未覆寫：{names} / "
+                            f"{exc}; left files untouched because content differed or could not be restored: {names}"
+                        ) from None
+                    raise
+            finally:
                 cleanup_temp_files(staged_temps.values())
-                staged_temps.clear()
-                kept = restore_written_files(replaced, old, new)
-                if kept:
-                    names = ", ".join(kept)
-                    raise ValueError(
-                        f"{exc}；下列檔案內容已變更或無法復原，未覆寫：{names} / "
-                        f"{exc}; left files untouched because content differed or could not be restored: {names}"
-                    ) from None
-                raise
-        finally:
-            cleanup_temp_files(staged_temps.values())
-        commit_output = git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
-        release_commit = parse_commit_hash(commit_output)
-        verify_release_commit(args.ticket, release_commit, review.commit)
-        git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}", release_commit)
+            commit_output = git("commit", "--only", "-m", f"release: {version} — {args.title}", "--", *FILES)
+            release_commit = parse_commit_hash(commit_output)
+            verify_release_commit(args.ticket, release_commit, review.commit)
+            git("tag", "-a", f"v{version}", "-m", f"{version} — {args.title}", release_commit)
         # From here the release commit and the tag exist. Each failure below gives
         # the recovery commands and exit 3; the release must not run again.
         commit = release_commit[:7] or f"v{version}"  # the tag names the commit if the lookup below fails

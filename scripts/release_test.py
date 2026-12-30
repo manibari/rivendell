@@ -37,6 +37,8 @@ class ReleaseTests(unittest.TestCase):
                 committed["done"] = True
                 return ""
             if op == "rev-parse":
+                if args == ("--git-common-dir",):
+                    return "."
                 return "abc1234" if committed["done"] else "base123"
             if op == "rev-list":
                 return "abc1234 base123"
@@ -304,7 +306,9 @@ elif args[:2] == ["pr", "merge"]:
     data["merged"].append(args)
     path.write_text(json.dumps(data))
 elif args[:1] == ["api"] and len(args) > 1 and args[1].endswith("/commits"):
-    print(json.dumps([data["pr_commits"]]))
+    pr_num = args[1].rsplit("/pulls/", 1)[-1].split("/", 1)[0]
+    commits = data.get("pr_commits_by_pr", {}).get(pr_num, data["pr_commits"])
+    print(json.dumps([commits]))
 elif args[:1] == ["api"] and len(args) > 1 and args[1].endswith("/comments") and "--method" not in args:
     print(json.dumps([data["pr_comments"]]))
 else:
@@ -2056,3 +2060,304 @@ class ReleaseReviewOrderTests(unittest.TestCase):
             1, ["RIV-092", "找不到舊版本標籤 v0.32.0"],
             "--kind", "fix", "--title", "Branch not tag",
         )
+
+
+    def test_supersede_recovery_after_real_release_works_twice_even_with_edited_disk_ledger(self):
+        self.prepare_supersede_candidate()
+        with patch("builtins.print"):
+            code, stderr = self.run_release(
+                "--kind", "fix", "--title", "Supersede recovery",
+                env={"FAKE_GH_FAIL": "issue_write"},
+            )
+        self.assertEqual(code, 3, stderr)
+        self.assertIn("v0.32.1", self.run_git(self.root, "tag", "--list").splitlines())
+        short_commit = self.run_git(self.root, "rev-parse", "--short", "refs/tags/v0.32.1^{commit}")
+
+        # Corrupt working-tree deliveries.md on disk; recovery must read evidence from the tag commit.
+        (self.root / "docs/development/deliveries.md").write_text("# Corrupted on disk\n", encoding="utf-8")
+
+        rows = release.tickets.read_tickets()
+        release.tickets.released(release.tickets.lookup(rows, "RIV-092"), "0.32.1", short_commit)
+        after_first = release.tickets.read_tickets()
+        row = release.tickets.lookup(after_first, "RIV-092")
+        self.assertEqual((row["version"], row["status"]), ("0.32.1", "review"))
+        comments_after_first = list(self.load_db()["comments"])
+        self.assertEqual(comments_after_first[-1], f"released in 0.32.1 ({short_commit})")
+
+        # Second recovery run is idempotent and posts no duplicate comment.
+        release.tickets.released(row, "0.32.1", short_commit)
+        self.assertEqual(self.load_db()["comments"], comments_after_first)
+
+    def test_two_worktrees_concurrent_release_gives_version_to_one_only(self):
+        import sys
+        import time
+        from scripts.tickets_test import issue
+
+        wt2 = self.temp / "work2"
+        self.run_git(self.root, "worktree", "add", "-q", "-b", "feat/riv-093", str(wt2), "main")
+        self.addCleanup(
+            lambda: subprocess.run(
+                ["git", "worktree", "remove", "--force", str(wt2)],
+                cwd=self.root, capture_output=True,
+            )
+        )
+        (wt2 / "scripts/other.py").write_text("other = 2\n", encoding="utf-8")
+        self.run_git(wt2, "add", "scripts/other.py")
+        self.run_git(wt2, "commit", "-qm", "RIV-093 work\n\nWritten by: claude (m)")
+        wt2_sha = self.run_git(wt2, "rev-parse", "HEAD")
+
+        data = self.load_db()
+        data["issues"].append(issue(139, "RIV-093 LOCK: Second worktree"))
+        data["prs"].append({
+            "number": 140,
+            "head": "feat/riv-093",
+            "state": "OPEN",
+            "body": "Ticket: RIV-093, refs #139.\n\n## Who wrote it\nclaude (m)\n",
+            "headRefOid": wt2_sha,
+        })
+        data["pr_commits_by_pr"] = {
+            "138": list(data["pr_commits"]),
+            "140": [{
+                "sha": wt2_sha,
+                "commit": {
+                    "message": "RIV-093 work\n\nWritten by: claude (m)",
+                    "committer": {"date": "2026-12-29T01:00:00Z"},
+                },
+            }],
+        }
+        data["pr_comments"].append(self.review_comment("codex", "2026-12-29T02:00:00Z"))
+        self.save_db(data)
+
+        wt1_before = {name: (self.root / name).read_bytes() for name in (*release.FILES, "TODOS.md")}
+        wt2_before = {name: (wt2 / name).read_bytes() for name in (*release.FILES, "TODOS.md")}
+        wt1_head_before = self.run_git(self.root, "rev-parse", "HEAD")
+        wt2_head_before = wt2_sha
+
+        sync_dir = self.temp / "sync"
+        sync_dir.mkdir()
+        repo_source = Path(__file__).resolve().parents[1]
+        worker_code = """
+import fcntl, os, sys, time
+from pathlib import Path
+from unittest.mock import patch
+
+repo_source = Path(sys.argv[1])
+worktree = Path(sys.argv[2])
+ticket = sys.argv[3]
+ready_file = Path(sys.argv[4])
+go_file = Path(sys.argv[5])
+sys.path.insert(0, str(repo_source))
+
+from scripts import check_version, pr_flow, pr_flow_branch, release, release_guard
+
+lock_path = release_guard.resolve_lock_path(worktree)
+
+def assert_lock_not_held():
+    if not lock_path.exists():
+        return
+    fd = os.open(lock_path, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+real_require_reviews = pr_flow_branch.require_reviews
+review_calls = {"count": 0}
+
+def synced_reviews(*args, **kwargs):
+    assert_lock_not_held()
+    review_calls["count"] += 1
+    result = real_require_reviews(*args, **kwargs)
+    if review_calls["count"] == 2:
+        assert_lock_not_held()
+        ready_file.write_text("ready", encoding="utf-8")
+        deadline = time.monotonic() + 15.0
+        while not go_file.exists():
+            if time.monotonic() > deadline:
+                raise RuntimeError("timed out waiting for barrier")
+            time.sleep(0.01)
+    return result
+
+def fake_safety(*args, **kwargs):
+    assert_lock_not_held()
+
+argv = ["release", "--ticket", ticket, "--kind", "feature", "--title", f"Concurrent {ticket}"]
+with patch.object(release, "ROOT", worktree), \
+        patch.object(release.tickets, "ROOT", worktree), \
+        patch.object(release.tickets, "LEDGER", worktree / "docs/development/deliveries.md"), \
+        patch.object(check_version, "ROOT", worktree), \
+        patch.object(pr_flow, "current_repo", return_value=pr_flow.RIVENDELL), \
+        patch.object(release.release_safety, "require_pass", side_effect=fake_safety), \
+        patch.object(pr_flow_branch, "require_reviews", side_effect=synced_reviews), \
+        patch("sys.argv", argv):
+    raise SystemExit(release.main())
+"""
+        env = {**os.environ, "SK_GH_BIN": str(self.binary)}
+        ready1 = sync_dir / "ready1"
+        ready2 = sync_dir / "ready2"
+        go_file = sync_dir / "go"
+
+        proc1 = subprocess.Popen(
+            [sys.executable, "-c", worker_code, str(repo_source), str(self.root), "RIV-092", str(ready1), str(go_file)],
+            cwd=self.root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        proc2 = subprocess.Popen(
+            [sys.executable, "-c", worker_code, str(repo_source), str(wt2), "RIV-093", str(ready2), str(go_file)],
+            cwd=wt2, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.monotonic() + 15.0
+            while not (ready1.exists() and ready2.exists()):
+                if time.monotonic() > deadline or proc1.poll() is not None or proc2.poll() is not None:
+                    break
+                time.sleep(0.01)
+            go_file.write_text("go", encoding="utf-8")
+            out1, err1 = proc1.communicate(timeout=20)
+            out2, err2 = proc2.communicate(timeout=20)
+        finally:
+            for proc in (proc1, proc2):
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+        results = [
+            (proc1.returncode, self.root, wt1_before, wt1_head_before, out1, err1),
+            (proc2.returncode, wt2, wt2_before, wt2_head_before, out2, err2),
+        ]
+        winners = [item for item in results if item[0] == 0]
+        losers = [item for item in results if item[0] != 0]
+        self.assertEqual(len(winners), 1, f"p1={(proc1.returncode, err1)} p2={(proc2.returncode, err2)}")
+        self.assertEqual(len(losers), 1, f"p1={(proc1.returncode, err1)} p2={(proc2.returncode, err2)}")
+
+        _, winner_root, _, _, _, _ = winners[0]
+        loser_code, loser_root, loser_before, loser_head_before, _, loser_err = losers[0]
+        self.assertEqual(loser_code, 1, loser_err)
+        self.assertIn("v0.32.0", loser_err)
+        self.assertIn("下一個版本號", loser_err)
+        self.assertEqual((winner_root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+        self.assertEqual(self.run_git(loser_root, "rev-parse", "HEAD"), loser_head_before)
+        for name, expected in loser_before.items():
+            self.assertEqual((loser_root / name).read_bytes(), expected, name)
+        self.assertEqual(list(loser_root.rglob("*.release-*.tmp")), [])
+        tags = sorted(self.run_git(self.root, "tag", "--list").splitlines())
+        self.assertEqual(tags, ["v0.31.0", "v0.32.0"])
+
+    def test_release_lock_timeout_names_holder_and_killed_holder_frees_lock(self):
+        import sys
+        from scripts import release_guard
+
+        wt2 = self.temp / "work-holder"
+        self.run_git(self.root, "worktree", "add", "-q", "-b", "feat/holder", str(wt2), "main")
+        self.addCleanup(
+            lambda: subprocess.run(
+                ["git", "worktree", "remove", "--force", str(wt2)],
+                cwd=self.root, capture_output=True,
+            )
+        )
+        repo_source = Path(__file__).resolve().parents[1]
+        holder_code = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts import release_guard
+with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
+    print("LOCKED", flush=True)
+    time.sleep(60)
+"""
+        holder = subprocess.Popen(
+            [sys.executable, "-c", holder_code, str(repo_source), str(wt2)],
+            cwd=wt2, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+            before = self.snapshot()
+            with patch.object(release_guard, "LOCK_TIMEOUT_SECONDS", 0.15):
+                code, stderr = self.run_release()
+            self.assertEqual(code, 1, stderr)
+            self.assertIn(str(holder.pid), stderr)
+            self.assertIn(str(wt2.resolve()), stderr)
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(self.safety.call_count, 1)
+
+            holder.kill()
+            holder.wait(timeout=5)
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait()
+            if holder.stdout is not None:
+                holder.stdout.close()
+            if holder.stderr is not None:
+                holder.stderr.close()
+
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_issue_body_and_label_edits_during_safety_tests_stay_after_release(self):
+        data = self.load_db()
+        data["labels"] = ["module:release", "keep-label", "remove-label", "added-label", "status:in-progress"]
+        data["issues"][0]["body"] = "zh: 原本標題\nmodule: release\nversion: -\n\n原本內文\n"
+        data["issues"][0]["labels"] = [
+            {"name": "module:release"},
+            {"name": "keep-label"},
+            {"name": "remove-label"},
+            {"name": "status:in-progress"},
+        ]
+        self.save_db(data)
+
+        def edit_issue_during_safety(*args, **kwargs):
+            live = self.load_db()
+            live["issues"][0]["body"] = (
+                "zh: 更新後標題\nmodule: release\nversion: -\n\n"
+                "原本內文\n安全測試期間補充說明\n\n"
+            )
+            live["issues"][0]["labels"] = [
+                {"name": "module:release"},
+                {"name": "keep-label"},
+                {"name": "added-label"},
+                {"name": "status:in-progress"},
+            ]
+            self.save_db(live)
+
+        self.safety.side_effect = edit_issue_during_safety
+        with patch("builtins.print"):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+
+        after = self.load_db()["issues"][0]
+        self.assertEqual(
+            after["body"],
+            "zh: 更新後標題\nmodule: release\nversion: 0.32.0\n\n"
+            "原本內文\n安全測試期間補充說明\n\n",
+        )
+        labels = [item["name"] for item in after["labels"]]
+        self.assertEqual(labels, ["module:release", "keep-label", "added-label", "status:review"])
+        self.assertNotIn("remove-label", labels)
+        self.assertNotIn("status:in-progress", labels)
+
+    def test_issue_status_or_version_conflict_during_safety_tests_exits_3_with_recovery(self):
+        for scenario in ("closed", "version_changed"):
+            with self.subTest(scenario=scenario):
+                self.setUp()
+
+                def mutate_issue(*args, mode=scenario, **kwargs):
+                    live = self.load_db()
+                    if mode == "closed":
+                        live["issues"][0]["state"] = "CLOSED"
+                        live["issues"][0]["stateReason"] = "COMPLETED"
+                    else:
+                        live["issues"][0]["body"] = live["issues"][0]["body"].replace("version: -", "version: 0.33.0")
+                        live["issues"][0]["labels"].append({"name": "status:review"})
+                    self.save_db(live)
+
+                self.safety.side_effect = mutate_issue
+                code, stderr = self.run_release()
+                self.assertEqual(code, 3, stderr)
+                self.assertIn("mark-released RIV-NNN 0.32.0", stderr)
+                self.assertIn("v0.32.0", self.run_git(self.root, "tag", "--list").splitlines())
+                db = self.load_db()
+                self.assertEqual(db["writes"], [])
+                self.assertEqual(db["comments"], [])

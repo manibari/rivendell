@@ -82,6 +82,7 @@ class TicketRows(list):
         self.skipped = {}
         self.ids = Counter()
         self.max_number = 0
+        self.raw_bodies = {}
 
 
 def next_ticket_number(rows):
@@ -130,6 +131,7 @@ def read_tickets(*, reported=(), created=None):
         status = next((s for s in ("review", "in-progress") if "status:" + s in labels), "open")
         if checked["state"].lower() == "closed":
             status = "done" if (checked["stateReason"] or "").upper() == "COMPLETED" else "dropped"
+        rows.raw_bodies[checked["number"]] = checked["body"]
         rows.append(dict(fields, number=checked["number"], url=checked["url"],
                          closedAt=checked["closedAt"], labels=labels, status=status, zh=zh,
                          module=module, version=version, note=note or ""))
@@ -201,16 +203,63 @@ def create(row):
     return write_issue(title=heading(row), body=body(row), labels=labels_for(row))
 
 
+def read_current_ticket(row):
+    rows = read_tickets()
+    fresh = lookup(rows, row["id"])
+    if "number" in row and fresh["number"] != row["number"]:
+        raise ValueError(
+            f"{row['id']} 票號對應的 issue 編號已變更（#{row['number']} -> #{fresh['number']}） / "
+            f"{row['id']} issue number changed (#{row['number']} -> #{fresh['number']})"
+        )
+    raw_body = getattr(rows, "raw_bodies", {}).get(fresh["number"])
+    return fresh, raw_body
+
+
+def replace_version_line(raw_body, row, version):
+    if raw_body is None:
+        return body(dict(row, version=version))
+    if not ticket_form.looks_like_rivendell_header(raw_body):
+        line_ending = "\r\n" if "\r\n" in raw_body else "\n"
+        prefix = (
+            f"zh: {row['zh']}{line_ending}"
+            f"module: {row['module']}{line_ending}"
+            f"version: {version}{line_ending}{line_ending}"
+        )
+        return prefix + raw_body
+    raw_lines = raw_body.splitlines(keepends=True)
+    line = raw_lines[2]
+    if line.endswith("\r\n"):
+        content, ending = line[:-2], "\r\n"
+    elif line.endswith("\n") or line.endswith("\r"):
+        content, ending = line[:-1], line[-1]
+    else:
+        content, ending = line, ""
+    if "<!--" not in content and "-->" not in content:
+        raw_lines[2] = f"version: {version}{ending}"
+    else:
+        head_end = content.find("-->")
+        prefix = content[:head_end + 3] if head_end >= 0 and "version:" in content[head_end + 3:] else ""
+        rest = content[len(prefix):]
+        tail_start = rest.find("<!--")
+        suffix = rest[tail_start:] if tail_start >= 0 else ""
+        raw_lines[2] = f"{prefix}version: {version}{suffix}{ending}"
+    return "".join(raw_lines)
+
+
 def set_status(row, status, **fields):
-    """Change the status label. Other fields go in the same write."""
+    """Change only the status labels on the current issue. Other fields go in the same write."""
     if row["status"] not in ACTIVE:
         raise ValueError(f"{row['id']} is closed")
-    labels = [label for label in row["labels"] if label not in ("status:in-progress", "status:review")]
     if status != "open":
-        label = "status:" + status
-        ensure_labels([label])
-        labels.append(label)
-    write_issue(f"/{row['number']}", labels=labels, **fields)
+        ensure_labels(["status:" + status])
+    fresh, _ = read_current_ticket(row)
+    if fresh["status"] not in ACTIVE:
+        raise ValueError(f"{fresh['id']} is closed")
+    labels = [label for label in fresh.get("labels", ()) if label not in ("status:in-progress", "status:review")]
+    if status != "open":
+        labels.append("status:" + status)
+    # GitHub has no conditional write for issues, so a very small gap stays between read and write.
+    write_issue(f"/{fresh['number']}", labels=labels, **fields)
 
 
 def releasable(row):
@@ -266,19 +315,37 @@ def check_released(row, version, ledger_text=""):
     return True
 
 
+def needs_supersede_evidence(row, version):
+    return (
+        row["status"] in ACTIVE
+        and row["version"] != "-"
+        and row["version"] != version
+        and not releasable(row)
+    )
+
+
 def released(row, version, commit):
-    """Record a release on the issue. Checks come before the first write."""
-    ledger = ROOT / "docs/development/deliveries.md"
-    ledger_text = ledger.read_text(encoding="utf-8") if ledger.exists() else ""
-    if not check_released(row, version, ledger_text):
+    """Record a release on the issue. Re-reads the issue and checks before the first write."""
+    fresh, raw_body = read_current_ticket(row)
+    ledger_text = ""
+    if needs_supersede_evidence(fresh, version):
+        if __package__:
+            from . import release_guard
+        else:
+            import release_guard
+        ledger_text = release_guard.read_supersede_ledger(
+            ROOT, fresh["id"], fresh["version"], version, commit,
+        )
+    if not check_released(fresh, version, ledger_text):
         return
-    path = f"/{row['number']}"
+    path = f"/{fresh['number']}"
+    updated_body = replace_version_line(raw_body, fresh, version)
     # The comment comes first. The version and the label go in one write, so a ticket
     # that is in-progress with this version is always one that acceptance returned.
     # A run that failed after the comment posts a second comment on the next run;
     # that duplicate is accepted.
     write_issue(path + "/comments", body=f"released in {version} ({commit})")
-    set_status(row, "review", body=body(dict(row, version=version)))
+    set_status(fresh, "review", body=updated_body)
 
 
 def snapshot_line(row):
