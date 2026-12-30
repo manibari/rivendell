@@ -58,25 +58,54 @@ class CommentTests(unittest.TestCase):
         body = "zh: 說明\nmodule: test\nversion: -<!--\n\n" + build_body()
         self.assertTrue(form.has_errors(form.check_ticket(VALID_TITLE, body, kind="feature")))
 
-    def test_random_comments(self):
+    def test_random_comments_in_values_and_between_blocks(self):
         rng = random.Random(76009)
-        lines = build_body({"背景與目的": "重現步驟：開啟\n預期：顯示\n實際：空白"}).splitlines()
-        hidden = lines + ["~~~", "```", "module: test", "待補", "#### 預期"]
+        hidden = build_body().splitlines() + ["~~~", "```", "module: test", "待補"]
         for i in range(600):
-            pieces = []
-            for line in lines:
-                if rng.randrange(5) == 0:
-                    continue
-                if rng.randrange(2):
-                    pieces.append("<!--\n" + "\n".join(rng.choices(hidden, k=rng.randint(1, 5))) + "\n-->")
-                pos = rng.randrange(len(line) + 1)
-                pieces.append(line[:pos] + "<!--" + rng.choice(hidden) + "-->" + line[pos:])
-            if rng.randrange(4) == 0:
-                pieces.insert(rng.randrange(len(pieces) + 1), "<!--")
-                pieces = pieces[:pieces.index("<!--") + 1] + lines
-            body = "\n".join(pieces)
+            steps = rng.choice(["開啟列表", "待補", "TODO"])
+            criterion = rng.choice(["顯示列表", "待補", "N/A"])
+            lines = build_body({
+                "背景與目的": f"重現步驟：{steps}\n預期：顯示列表\n實際：畫面空白",
+                "驗收標準": f"- [ ] {criterion}",
+            }).splitlines()
+            # Use blank lines between sections, outside lists and paragraphs.
+            # Removing the block keeps its line breaks and the section boundary.
+            gap = rng.choice([j for j, line in enumerate(lines) if not line])
+            lines[gap] = "<!--\n" + "\n".join(rng.choices(hidden, k=rng.randint(1, 5))) + "\n-->"
+            for j, line in enumerate(lines):
+                if line.startswith(("重現步驟：", "預期：", "實際：", "- 不做：", "- [ ] ")):
+                    start = len("- [ ] ") if line.startswith("- [ ] ") else line.index("：") + 1
+                    pos = rng.randrange(start + 1, len(line))
+                    lines[j] = line[:pos] + "<!--" + rng.choice(hidden) + "-->" + line[pos:]
+                elif line.startswith(("- 資料流：", "- 權限：")):
+                    lines[j] += "<!--" + rng.choice(hidden) + "-->"
+            body = "\n".join(lines)
             with self.subTest(case=i):
                 self.assertEqual(
                     form.check_ticket(VALID_TITLE, body, kind="bug"),
                     form.check_ticket(VALID_TITLE, remove_comments(body), kind="bug"),
                 )
+
+        # Control: moving the same comment into the label must break the field.
+        self.assertNotIn("實際", form.missing_bug_fields("實際：畫面<!--待補-->空白"))
+        self.assertIn("實際", form.missing_bug_fields("實<!--待補-->際：畫面空白"))
+
+    def test_random_comments_never_make_body_valid(self):
+        rng = random.Random(76009)
+        base = build_body({"背景與目的": "重現步驟：開啟\n預期：顯示\n實際：空白"})
+        hidden = base.splitlines() + ["~~~", "```", "module: test", "待補"]
+        accepted = refused = 0
+        for i in range(600):
+            body = base.replace("實際：空白", "實際：待補") if i % 20 == 0 else base
+            positions = rng.sample(range(len(body) + 1), rng.randint(1, 5))
+            for pos in sorted(positions, reverse=True):
+                body = body[:pos] + "<!--" + rng.choice(hidden) + "-->" + body[pos:]
+            if form.has_errors(form.check_ticket(VALID_TITLE, body, kind="bug")):
+                refused += 1
+                continue
+            accepted += 1
+            with self.subTest(case=i, positions=positions):
+                findings = form.check_ticket(VALID_TITLE, remove_comments(body), kind="bug")
+                self.assertFalse(form.has_errors(findings), findings)
+        self.assertGreaterEqual(accepted, 50)
+        self.assertGreaterEqual(refused, 50)

@@ -181,9 +181,17 @@ LEGACY_TASK_BOX_RE = re.compile(r"^[ \t]*-[ \t]+\[[ xX]\][ \t]+\S")
 TASK_BOX_TEXT_RE = re.compile(r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+\[[ xX]\][ \t]+(\S.*)$")
 TASK_BOX_ANY_RE = re.compile(r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+\[[ xX]\](?:[ \t]|$)")
 LIST_MARK_RE = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))?")
+# Only the scanner may insert this boundary. Drop it when reading values.
+_COMMENT = "\ue000"
+
+
+def _content(text: str) -> str:
+    return text.replace(_COMMENT, "")
+
+
 _BUG_FIELD_ALT = "|".join(re.escape(field) for field in BUG_FIELDS)
 BUG_LABEL_RE = re.compile(
-    rf"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*)?({_BUG_FIELD_ALT})[^\n：:*]{{0,6}}(?:\*\*)?[：:](?:\*\*)?[ \t]*"
+    rf"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*)?({_BUG_FIELD_ALT})[^\n：:*{_COMMENT}]{{0,6}}(?:\*\*)?[：:](?:\*\*)?[ \t]*"
 )
 TITLE_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+(?=$|\s)")
 TITLE_AREA_RE = re.compile(r"^\[[^\]]+\](?=$|\s)")
@@ -223,17 +231,20 @@ def _split_rivendell_body(text: str | None) -> _TicketParts:
     visible = []
     in_comment = False
     for line in lines[:4]:
-        value, in_comment = _visible_line(line, in_comment)
+        value, in_comment = _visible_line(_content(line), in_comment)
         visible.append(value)
     if len(visible) >= 3:
         zh, module, version = visible[:3]
-        if (zh.startswith("zh:") and module.startswith("module:") and module[7:]
-                and version.startswith("version:") and version[8:]
-                and (len(visible) == 3 or not visible[3])):
+        if (zh.startswith("zh:") and module.startswith("module:") and _content(module[7:])
+                and version.startswith("version:") and _content(version[8:])
+                and (len(visible) == 3 or not _content(visible[3]))):
+            zh, module, version = map(_content, visible[:3])
             header = (zh[3:].lstrip(" "), module[7:].lstrip(" ") or " ", version[8:].lstrip(" ") or " ")
             return _TicketParts(header, lines[4] if len(lines) == 5 else "", in_comment=in_comment)
 
-    for _, line in iter_non_code_lines(normalized):
+    for kind, line in _iter_section_tokens(normalized):
+        if kind in ("code", "fence"):
+            continue
         if parse_heading(line) is not None:
             break
         if RIVENDELL_HEADER_LINE_RE.match(line):
@@ -300,7 +311,7 @@ def _visible_line(line: str, in_comment: bool) -> tuple[str, bool]:
         end = line.find("-->")
         if end < 0:
             return "", True
-        line = line[end + 3:]
+        line = _COMMENT + line[end + 3:]
     if "<!--" not in line:
         return line, False
 
@@ -322,6 +333,7 @@ def _visible_line(line: str, in_comment: bool) -> tuple[str, bool]:
                 inline = size
         elif not inline and marker == "<!--":
             parts.append(line[start:token.start()])
+            parts.append(_COMMENT)
             end = line.find("-->", token.end())
             if end < 0:
                 return "".join(parts), True
@@ -552,7 +564,7 @@ def _iter_lines_with_code_flag(
     text: str, *, distinguish_fences: bool = False
 ) -> Iterator[tuple[int, str, bool | str]]:
     """A setext underline can turn a pending task paragraph into a heading."""
-    rows = list(_markdown_lines(text))
+    rows = list(_markdown_lines(_content(text)))
     pending = None
     for i, (kind, line) in enumerate(rows):
         if kind == "continuation":
@@ -560,7 +572,8 @@ def _iter_lines_with_code_flag(
             continue
         # Require plain text when markup could consume the whole label.
         if kind == "text" and "[" in line and (box := TASK_BOX_TEXT_RE.match(line)):
-            if box[1].startswith(("<", "`", "![", "[![", "[]")):
+            label = _content(box[1]).strip()
+            if not label or label.startswith(("<", "`", "![", "[![", "[]")):
                 rows[i] = ("literal", line)
         if kind == "underline" and pending is not None:
             rows[pending] = ("literal", rows[pending][1])
@@ -580,10 +593,10 @@ def _iter_section_tokens(text: str) -> Iterator[tuple[str, str]]:
 def iter_non_code_lines(text: str) -> Iterator[tuple[int, str]]:
     for line_no, line, in_code in _iter_lines_with_code_flag(text):
         if not in_code:
-            yield line_no, line
+            yield line_no, _content(line)
 
 
-def iter_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Iterator[tuple[int, int, str]]:
+def _marked_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Iterator[tuple[int, int, str]]:
     for line_no, line, kind in _iter_lines_with_code_flag(text, distinguish_fences=True):
         if kind != "text":
             continue
@@ -592,17 +605,22 @@ def iter_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Itera
             yield line_no, heading[0], heading[1]
 
 
+def iter_headings(text: str, *, min_level: int = 2, max_level: int = 3) -> Iterator[tuple[int, int, str]]:
+    for number, level, title in _marked_headings(text, min_level=min_level, max_level=max_level):
+        yield number, level, _content(title)
+
+
 def match_section_spec(heading_title: str) -> SectionSpec | None:
     return next((spec for spec in SECTIONS if heading_title.startswith(spec.key)), None)
 
 
 def missing_section_headings(text: str, required: Iterable[str]) -> list[str]:
-    headings = [title for _, _, title in iter_headings(text, min_level=2, max_level=3)]
+    headings = [title for _, _, title in _marked_headings(text, min_level=2, max_level=3)]
     return [sec for sec in required if not any(title.startswith(sec) for title in headings)]
 
 
 def has_form_sections(text: str) -> bool:
-    return any(match_section_spec(title) is not None for _, _, title in iter_headings(text))
+    return any(match_section_spec(title) is not None for _, _, title in _marked_headings(text))
 
 
 def parse_sections(text: str) -> list[ParsedSection]:
@@ -624,7 +642,7 @@ def parse_sections(text: str) -> list[ParsedSection]:
             spec = match_section_spec(title) if 2 <= level <= 3 else None
             if spec is not None:
                 flush()
-                cur_spec, cur_heading, cur_level, cur_line = spec, title, level, line_no
+                cur_spec, cur_heading, cur_level, cur_line = spec, _content(title), level, line_no
                 continue
             if cur_spec is not None and level <= cur_level:
                 flush()
@@ -636,7 +654,7 @@ def parse_sections(text: str) -> list[ParsedSection]:
 
 
 def is_placeholder_value(value: str) -> bool:
-    raw = "\n".join(line for _, line, _ in _iter_lines_with_code_flag(value)).strip()
+    raw = _content("\n".join(line for _, line, _ in _iter_lines_with_code_flag(value))).strip()
     if not raw or raw in ALL_SAMPLE_LINES:
         return True
     cleaned = LIST_MARK_RE.sub("", raw).strip().strip("（）()「」『』[]*` ").lower()
