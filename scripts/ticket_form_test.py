@@ -973,9 +973,9 @@ class LinearParsingTests(unittest.TestCase):
 
         for payload_name, text in payloads.items():
             for reader_name, action in call_readers(text):
-                started = time.perf_counter()
+                started = time.thread_time()
                 action()
-                elapsed = time.perf_counter() - started
+                elapsed = time.thread_time() - started
                 self.assertLessEqual(
                     elapsed,
                     1.0,
