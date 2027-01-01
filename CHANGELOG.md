@@ -65,6 +65,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.32.4 — 暫緩的票在開發頁要顯示暫緩 — 2027-01-01
+
+- RIV-095 PAUSED-STATE: a ticket on hold shows as on hold in the console (07d096e)
+
 ## 0.32.3 — 電腦忙時測試不再誤報失敗 — 2027-01-01
 
 - RIV-094 LOAD-SAFE-TIMING: a speed test measures its own computing time, not the time on the clock (0bb476d)
