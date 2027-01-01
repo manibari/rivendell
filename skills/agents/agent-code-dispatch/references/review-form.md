@@ -30,6 +30,7 @@ These rules apply to both the cross review comment and the acceptance comment (`
 Rules (`parse_form(text)`):
 
 - First line: `Reviewer: <executor> (<model>, <reasoning level if it has one>)`. Use one valid executor name, a space, and a non-empty model inside parentheses.
+- Keep the full 40 or 64 hex digits from `sk pr form` or `sk pr review` on the Commit line after Ticket (after Reviewer if Ticket is absent).
 - Five required item names (case-insensitive): `scope`, `guards`, `tests`, `claims`, `possible bugs`. Extra unique items are allowed.
 - Last line: `Verdict: pass` or `Verdict: changes needed`.
 - Only a full pass permits a merge.
@@ -38,6 +39,7 @@ Template:
 
 ```markdown
 Reviewer: <executor> (<model>)
+Commit: <full hash from the generated form>
 - [pass] scope — <evidence>
 - [pass] guards — <evidence>
 - [pass] tests — <evidence>
@@ -50,6 +52,7 @@ Correct example:
 
 ```markdown
 Reviewer: codex (gpt-6.3-astra, reasoning medium)
+Commit: <full hash from the generated form>
 - [pass] scope — Confirmed writer claude (`claude-fable-5-2`). Only `SKILL.md` and `references/review-form.md` changed.
 - [pass] guards — Item parser rules match `scripts/pr_flow.py:32`.
 - [pass] tests — `python3 -m unittest scripts/pr_flow_test.py` passed.
@@ -119,6 +122,7 @@ Example review for one ticket on a shared branch:
 ```text
 Reviewer: codex (gpt-6.3-astra, reasoning medium)
 Ticket: RIV-070
+Commit: <full hash from the generated form>
 - [pass] scope — `git show abc1234` covers the ticket.
 - [pass] guards — `check_pr_ticket` checks the ID.
 - [pass] tests — `python3 -m unittest scripts/pr_flow_test.py` passed.
