@@ -337,6 +337,8 @@ elif args[:2] == ["pr", "list"]:
     head = args[args.index("--head") + 1] if "--head" in args else None
     prs = [pr for pr in data["prs"] if (head is None or pr.get("head") == head) and pr.get("state") == "OPEN"]
     print(json.dumps([{"number": pr["number"]} for pr in prs]))
+elif args[:2] == ["repo", "view"]:
+    print(json.dumps({"defaultBranchRef": {"name": "main"}}))
 elif args[:2] == ["pr", "view"]:
     number = int(args[2])
     if args[-1] == "mergeCommit":
@@ -345,7 +347,7 @@ elif args[:2] == ["pr", "view"]:
         if data.get("sleep_pr_view"):
             time.sleep(float(data["sleep_pr_view"]))
         pr = next(item for item in data["prs"] if item["number"] == number)
-        print(json.dumps({"state": pr["state"], "body": pr["body"], "headRefOid": pr["headRefOid"]}))
+        print(json.dumps({"state": pr["state"], "body": pr["body"], "baseRefName": pr.get("baseRefName", "main"), "headRefOid": pr["headRefOid"]}))
 elif args[:2] == ["pr", "merge"]:
     data["merged"].append(args)
     path.write_text(json.dumps(data))

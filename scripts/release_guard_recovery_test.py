@@ -663,12 +663,14 @@ with patch.object(release, "ROOT", worktree), \\
         (self.root / "docs/development/deliveries.md").write_text(
             '# Deliveries\n\n'
             '```json\n{"version": "0.31.1", "not_shipped": true, "work_ids": ["RIV-092"]}\n```\n\n'
-            '```json\n{"version": "0.31.2", "work_ids": ["RIV-998"]}\n```\n',
+            '```json\n{"version": "0.31.2", "work_ids": ["RIV-092"], '
+            '"release": {"supersedes": "0.31.1"}}\n```\n\n'
+            '```json\n{"version": "0.31.3", "work_ids": ["RIV-998"]}\n```\n',
             encoding="utf-8",
         )
         self.run_git(self.root, "add", "docs/development/deliveries.md")
-        self.run_git(self.root, "commit", "-qm", "release: 0.31.2 — Mark 0.31.1 not shipped")
-        self.run_git(self.root, "tag", "-a", "v0.31.2", "-m", "0.31.2 — Mark 0.31.1 not shipped")
+        self.run_git(self.root, "commit", "-qm", "release: 0.31.3 — Mark 0.31.1 not shipped")
+        self.run_git(self.root, "tag", "-a", "v0.31.3", "-m", "0.31.3 — Mark 0.31.1 not shipped")
         self.run_git(self.root, "checkout", "-q", "feat/riv-092")
 
         code, stderr = self.run_release("--dry-run")

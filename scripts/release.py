@@ -411,34 +411,30 @@ def _release_commit_hint(version):
         return "<commit>"
 
 
-def check_recorded_release(row, origin_records, branch_records, tag_records=(), not_shipped_pairs=()):
+def check_recorded_release(row, origin_records, branch_records, tag_records=(), tag_evidence=()):
     ticket = row["id"]
     issue_version = row["version"]
-    superseded = set(not_shipped_pairs)
-    for records in (origin_records, branch_records):
-        for record in records:
-            if record.get("not_shipped") is True:
-                for ticket_id in record["work_ids"]:
-                    superseded.add((record["version"], ticket_id))
-    matches = []
-    for tag, record in tag_records:
-        if (
-            ticket in record["work_ids"]
-            and record.get("not_shipped") is not True
-            and (record["version"], ticket) not in superseded
-        ):
-            matches.append((len(matches), record, f"本地標籤 {tag}", f"local tag {tag}"))
-    for source_zh, source_en, records in (
-        ("origin/main", "origin/main", origin_records),
-        ("目前分支", "current branch", branch_records),
+    superseded = {(old, key) for old, key, _ in tag_evidence}
+    ledger_matches = []
+    for source_zh, source_en, records, tagged in (
+        ("origin/main", "origin/main", origin_records, None),
+        ("目前分支", "current branch", branch_records, tag_evidence),
     ):
         for record in records:
-            if (
-                ticket in record["work_ids"]
-                and record.get("not_shipped") is not True
-                and (record["version"], ticket) not in superseded
+            if ticket not in record["work_ids"]:
+                continue
+            if record.get("not_shipped") is True and release_guard._origin_records_supersede(
+                records, None, ticket, record["version"], tagged=tagged,
             ):
-                matches.append((len(matches), record, source_zh, source_en))
+                superseded.add((record["version"], ticket))
+                continue
+            ledger_matches.append((record, source_zh, source_en))
+    matches = []
+    for tag, record in tag_records:
+        if ticket in record["work_ids"] and (record["version"], ticket) not in superseded:
+            matches.append((len(matches), record, f"本地標籤 {tag}", f"local tag {tag}"))
+    for match in ledger_matches:
+        matches.append((len(matches), *match))
     if not matches:
         return
     _, latest, source_zh, source_en = max(
@@ -463,6 +459,12 @@ def check_recorded_release(row, origin_records, branch_records, tag_records=(), 
         return
     commit_hint = _release_commit_hint(recorded_version)
     command = f"python3 scripts/tickets.py mark-released {ticket} {recorded_version} {commit_hint}"
+    if latest.get("not_shipped") is True:
+        raise ValueError(
+            f"{ticket} 在{source_zh}的 deliveries.md 中已記錄版本 {recorded_version}，"
+            f"但無法確認取代該版本的發布紀錄，拒絕再次發布。"
+            f"請核對交付紀錄與標籤，若該版本已發布，請執行 {command}"
+        )
     raise ValueError(
         f"{ticket} 在 {source_zh} 的交付紀錄已有未標記未上線的版本 {recorded_version}"
         f"（票單目前為 {issue_version}），"
@@ -546,7 +548,7 @@ def plan_release(args):
     origin_main = release_guard.resolve_origin_main(ROOT, scope, fetch=True, git_fn=git)
     origin_state = release_guard.read_origin_main_state(ROOT, origin_main, scope)
     _, _, origin_records = origin_state
-    tag_records, tag_not_shipped = release_guard.read_tag_deliveries(
+    tag_records, tag_evidence = release_guard.read_tag_deliveries(
         ROOT, scope, git_fn=git, git_bytes_fn=git_bytes,
     )
     branch_records = [
@@ -561,7 +563,7 @@ def plan_release(args):
     for row in selected:
         if row["status"] not in tickets.ACTIVE:
             raise ValueError(f"{row['id']} is closed")
-        check_recorded_release(row, origin_records, branch_records, tag_records, tag_not_shipped)
+        check_recorded_release(row, origin_records, branch_records, tag_records, tag_evidence)
     review = require_branch_reviews(args.ticket)
     bullets = []
     superseded_versions = set()

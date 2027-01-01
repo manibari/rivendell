@@ -56,7 +56,7 @@ def review(key, executor, day=2):
 class BranchTests(unittest.TestCase):
     def setUp(self):
         self.args = SimpleNamespace(pr=7, ticket=[A, B], dry_run=False)
-        self.pr = dict(state="OPEN", headRefOid="bbbbbbb", body=BODY)
+        self.pr = dict(state="OPEN", headRefOid="bbbbbbb", baseRefName="trunk", body=BODY)
         self.entries = [commit(A, "claude", "aaaaaaa"), commit(B, "codex", "bbbbbbb")]
         self.comments = [review(A, "codex"), review(B, "claude", 4)]
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -68,6 +68,8 @@ class BranchTests(unittest.TestCase):
         self.output = self.enterContext(patch("builtins.print"))
 
     def read(self, args):
+        if args == ["repo", "view", "--json", "defaultBranchRef"]:
+            return {"defaultBranchRef": {"name": "trunk"}}
         if args[-1] == "mergeCommit":
             return dict(mergeCommit=dict(oid="merged"))
         if args[0] == "pr":
@@ -78,6 +80,18 @@ class BranchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, text):
             flow.merge(self.args)
         self.write.assert_not_called()
+
+    def test_work_branch_base_blocks_merge_and_release(self):
+        self.pr["baseRefName"] = "feature/other"
+        self.refused("feature/other")
+        with patch.object(release, "find_open_pr", return_value=("work", 7)), \
+                patch.object(release, "git", side_effect=["work", "bbbbbbb"]), \
+                self.assertRaisesRegex(ValueError, "feature/other"):
+            release.require_branch_reviews([A, B])
+
+    def test_missing_base_blocks_merge(self):
+        del self.pr["baseRefName"]
+        self.refused("目標分支")
 
     def test_cross_review_and_head(self):
         flow.merge(self.args)

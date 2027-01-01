@@ -210,7 +210,7 @@ def pull(number, ticket, merging=False):
     repo = current_repo()
     for key in ticket if isinstance(ticket, list) else [ticket]:
         validate_ticket(key, repo)
-    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid"])
+    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid,baseRefName"])
     if (not isinstance(pr, dict)
             or "body" not in pr
             or (pr["body"] is not None and not isinstance(pr["body"], str))

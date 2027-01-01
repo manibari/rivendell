@@ -306,6 +306,14 @@ def require_reviews(flow, pr_number, ids, report=None, *, git_dir=None):
     try:
         number = str(pr_number)
         pr = flow.pull(number, ids, merging=True)
+        repo = flow.tickets.gh_json(["repo", "view", "--json", "defaultBranchRef"])
+        ref = repo.get("defaultBranchRef") if isinstance(repo, dict) else None
+        default = ref.get("name") if isinstance(ref, dict) else None
+        base = pr.get("baseRefName")
+        if not isinstance(default, str) or not default or base != default:
+            raise ValueError(
+                f"PR #{number} 的目標分支「{base or '未知'}」必須是儲存庫的預設分支「{default or '未知'}」"
+            )
         notify("PR 與票號通過 / PR and ticket passed")
         groups = flow.writers(number, pr, git_dir=git_dir)
         multi = len(ids) > 1

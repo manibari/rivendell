@@ -247,8 +247,8 @@ def read_tag_deliveries(root, scope, *, git_fn=None, git_bytes_fn=None):
     ).encode("utf-8")
     batch_output = bytes_runner("cat-file", "--batch", input_bytes=batch_input)
     blobs = _parse_batch_blobs(batch_output, tags)
-    own_records = []
-    not_shipped_pairs = set()
+    tag_records = []
+    tag_evidence = set()
     for version, commit_sha in tags:
         raw = blobs.get((version, commit_sha))
         if raw is None:
@@ -267,19 +267,23 @@ def read_tag_deliveries(root, scope, *, git_fn=None, git_bytes_fn=None):
             f"tag {tag} docs/development/deliveries.md",
             scope,
         )
-        ver_tuple = _version_tuple(version)
-        for _, record in parsed:
-            rec_version = record["version"]
-            if rec_version == version and record.get("not_shipped") is not True:
-                own_records.append((tag, record))
-            elif (
-                record.get("not_shipped") is True
-                and SEMVER.fullmatch(rec_version)
-                and ver_tuple > _version_tuple(rec_version)
-            ):
-                for ticket_id in record["work_ids"]:
-                    not_shipped_pairs.add((rec_version, ticket_id))
-    return own_records, not_shipped_pairs
+        records = [record for _, record in parsed]
+        for record in records:
+            old = record["version"]
+            if old == version:
+                tag_records.append((tag, record))
+            if (record.get("not_shipped") is not True or not SEMVER.fullmatch(old)
+                    or _version_tuple(old) >= _version_tuple(version)):
+                continue
+            # Keep unverified marks even when the original tag is absent.
+            tag_records.append((tag, record))
+            for ticket in record["work_ids"]:
+                if _origin_records_supersede(records, None, ticket, old, version):
+                    tag_evidence.add((old, ticket, version))
+                elif _origin_records_supersede(records, None, ticket, old):
+                    # Historical evidence cannot authenticate a different version's tag.
+                    tag_evidence.add((old, ticket, None))
+    return tag_records, tag_evidence
 
 
 def resolve_origin_main(root, ticket, *, fetch=False, git_fn=None):
@@ -358,28 +362,40 @@ def check_version_not_in_origin_main(
     return origin_main
 
 
-def _origin_records_supersede(origin_records, origin_version, ticket, old_version, replacement_version):
-    if not replacement_version or origin_version == old_version:
+def _origin_records_supersede(
+    origin_records, origin_version, ticket, old_version, replacement_version=None, *, tagged=None,
+):
+    if origin_version == old_version or not SEMVER.fullmatch(old_version):
         return False
     old_matches = [rec for rec in origin_records if rec["version"] == old_version]
     if len(old_matches) != 1:
         return False
-    old_rec = old_matches[0]
-    if ticket not in old_rec["work_ids"] or old_rec.get("not_shipped") is not True:
+    old = old_matches[0]
+    if ticket not in old["work_ids"] or old.get("not_shipped") is not True:
         return False
-    new_matches = [rec for rec in origin_records if rec["version"] == replacement_version]
-    if len(new_matches) != 1:
-        return False
-    new_rec = new_matches[0]
-    if (
-        ticket not in new_rec["work_ids"]
-        or new_rec.get("not_shipped")
-        or not isinstance(new_rec.get("release"), dict)
-        or new_rec["release"].get("supersedes") != old_version
-        or not set(old_rec["work_ids"]).issubset(set(new_rec["work_ids"]))
-    ):
-        return False
-    return True
+    for new in origin_records:
+        version = new["version"]
+        if replacement_version is not None and version != replacement_version:
+            continue
+        if (
+            ticket not in new["work_ids"]
+            or not isinstance(new.get("release"), dict)
+            or new["release"].get("supersedes") != old_version
+            or not SEMVER.fullmatch(version)
+            or _version_tuple(version) <= _version_tuple(old_version)
+            or sum(rec["version"] == version for rec in origin_records) != 1
+            or (tagged is not None and (old_version, ticket, version) not in tagged)
+        ):
+            continue
+        if origin_version is not None and not set(old["work_ids"]).issubset(new["work_ids"]):
+            continue
+        if not new.get("not_shipped"):
+            return True
+        if new.get("not_shipped") is True and _origin_records_supersede(
+            origin_records, origin_version, ticket, version, tagged=tagged,
+        ):
+            return True
+    return False
 
 
 def check_old_version_not_in_origin_main(

@@ -226,7 +226,7 @@ class MergeTests(unittest.TestCase):
         from types import SimpleNamespace
 
         self.args = SimpleNamespace(ticket="RIV-055", pr=71, dry_run=False)
-        self.pr = dict(state="OPEN", body="Ticket: RIV-055, refs #68.", headRefOid="abc")
+        self.pr = dict(state="OPEN", body="Ticket: RIV-055, refs #68.", headRefOid="abc", baseRefName="trunk")
         self.commit = dict(message="work\nWritten by: claude (m)",
                            committer=dict(date="2026-12-23T00:00:00Z"))
         self.form = "Reviewer: codex (m)\n" + "".join(
@@ -236,6 +236,8 @@ class MergeTests(unittest.TestCase):
         def read(args):
             if args[-1] == "mergeCommit":
                 return dict(mergeCommit=dict(oid="merged"))
+            if args[:2] == ["repo", "view"]:
+                return {"defaultBranchRef": {"name": "trunk"}}
             if args[:2] == ["pr", "view"]:
                 return self.pr
             if args[1].endswith("/commits"):
@@ -364,7 +366,9 @@ if args[:2] == ["issue", "list"]:
     os.execv("./fake-gh", ["./fake-gh", *args])
 db = Path("repo.json")
 data = json.loads(db.read_text())
-if args[:2] == ["pr", "view"]:
+if args[:2] == ["repo", "view"]:
+    print(json.dumps({"defaultBranchRef": {"name": "trunk"}}))
+elif args[:2] == ["pr", "view"]:
     if args[-1] == "mergeCommit":
         print(json.dumps({"mergeCommit": {"oid": "merged-oid"}}))
     else:
@@ -437,6 +441,7 @@ class AnyRepoTests(unittest.TestCase):
                 "state": "OPEN",
                 "body": body if body is not None else "ERP-3736: Fix tax calculation\nrefs #72\n\n## Who wrote it\nclaude (m-1)",
                 "headRefOid": "sha-1",
+                "baseRefName": "trunk",
             },
             "commits": [{
                 "sha": "sha-1",
