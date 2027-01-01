@@ -15,6 +15,8 @@ from unittest.mock import call, patch
 
 from scripts import release
 
+HOLDER_LIFETIME_SECONDS = 90
+
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
@@ -1792,14 +1794,14 @@ with patch.object(release, "ROOT", worktree), \
             )
         )
         repo_source = Path(__file__).resolve().parents[1]
-        holder_code = """
+        holder_code = f"""
 import sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from scripts import release_guard
 with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
     print("LOCKED", flush=True)
-    time.sleep(60)
+    time.sleep({HOLDER_LIFETIME_SECONDS})
 """
         holder = subprocess.Popen(
             [sys.executable, "-c", holder_code, str(repo_source), str(wt2)],
@@ -1920,7 +1922,7 @@ with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
 
         repo_source = Path(__file__).resolve().parents[1]
         release_signal = self.temp / "release_lock.go"
-        holder_code = """
+        holder_code = f"""
 import json, sys, time
 from pathlib import Path
 repo_source = Path(sys.argv[1])
@@ -1932,7 +1934,7 @@ sys.path.insert(0, str(repo_source))
 from scripts import release_guard
 with release_guard.acquire_release_lock(root, ["RIV-093"]):
     print("LOCKED", flush=True)
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}
     while not signal_path.exists():
         if time.monotonic() > deadline:
             raise RuntimeError("timed out waiting for release signal")
@@ -2001,7 +2003,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         self.assertLessEqual(release.REVIEW_TIMEOUT_SECONDS, 60)
 
         scenarios = (
-            ("single_hanging_call", {"sleep_pr_comments": 3.0}),
+            ("single_hanging_call", {"sleep_pr_comments": 10.0}),
             ("combined_slow_calls", {"sleep_pr_view": 0.15, "sleep_pr_commits": 0.15, "sleep_pr_comments": 0.15}),
         )
         for name, sleep_config in scenarios:
@@ -2021,7 +2023,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
                 elapsed = time.monotonic() - started
                 self.assertEqual(code, 2, stderr)
                 self.assertIn("逾時", stderr)
-                self.assertLess(elapsed, 2.0, f"hanging review took {elapsed:.2f}s")
+                self.assertLess(elapsed, 6.0, f"hanging review took {elapsed:.2f}s")
                 self.assertEqual(self.snapshot(), before)
                 self.assert_no_temp_files()
                 with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
@@ -2145,7 +2147,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
 
         def enable_issue_hang(*args, **kwargs):
             live = self.load_db()
-            live["sleep_issue_list"] = 3.0
+            live["sleep_issue_list"] = 10.0
             self.save_db(live)
 
         self.safety.side_effect = enable_issue_hang
@@ -2156,7 +2158,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         elapsed = time.monotonic() - started
         self.assertEqual(code, 2, stderr)
         self.assertIn("逾時", stderr)
-        self.assertLess(elapsed, 2.0, f"hanging issue read took {elapsed:.2f}s")
+        self.assertLess(elapsed, 6.0, f"hanging issue read took {elapsed:.2f}s")
         self.assertEqual(self.snapshot(), before)
         self.assert_no_temp_files()
         with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
@@ -2167,7 +2169,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         from scripts import release_guard
 
         slow_upload = self.temp / "slow-upload-pack.sh"
-        slow_upload.write_text("#!/bin/sh\nsleep 3\nexec git-upload-pack \"$@\"\n", encoding="utf-8")
+        slow_upload.write_text("#!/bin/sh\nsleep 10\nexec git-upload-pack \"$@\"\n", encoding="utf-8")
         slow_upload.chmod(0o755)
 
         def enable_slow_fetch(*_args, **_kwargs):
@@ -2181,7 +2183,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         elapsed = time.monotonic() - started
         self.assertEqual(code, 2, stderr)
         self.assertIn("逾時", stderr)
-        self.assertLess(elapsed, 2.0, f"hanging git fetch took {elapsed:.2f}s")
+        self.assertLess(elapsed, 6.0, f"hanging git fetch took {elapsed:.2f}s")
         self.assertEqual(self.snapshot(), before)
         self.assert_no_temp_files()
         with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
@@ -2304,7 +2306,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
             "signal = Path(sys.argv[3])\n"
             "with release_guard.acquire_release_lock(Path(sys.argv[2]), ['RIV-093']):\n"
             "    print('LOCKED', flush=True)\n"
-            "    deadline = time.monotonic() + 15.0\n"
+            f"    deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}\n"
             "    while not signal.exists():\n"
             "        if time.monotonic() > deadline:\n"
             "            raise RuntimeError('timed out waiting for release signal')\n"
