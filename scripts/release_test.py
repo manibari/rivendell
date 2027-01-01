@@ -15,6 +15,8 @@ from unittest.mock import call, patch
 
 from scripts import release
 
+HOLDER_LIFETIME_SECONDS = 90
+
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
@@ -1792,14 +1794,14 @@ with patch.object(release, "ROOT", worktree), \
             )
         )
         repo_source = Path(__file__).resolve().parents[1]
-        holder_code = """
+        holder_code = f"""
 import sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from scripts import release_guard
 with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
     print("LOCKED", flush=True)
-    time.sleep(60)
+    time.sleep({HOLDER_LIFETIME_SECONDS})
 """
         holder = subprocess.Popen(
             [sys.executable, "-c", holder_code, str(repo_source), str(wt2)],
@@ -1920,7 +1922,7 @@ with release_guard.acquire_release_lock(Path(sys.argv[2]), ["RIV-093"]):
 
         repo_source = Path(__file__).resolve().parents[1]
         release_signal = self.temp / "release_lock.go"
-        holder_code = """
+        holder_code = f"""
 import json, sys, time
 from pathlib import Path
 repo_source = Path(sys.argv[1])
@@ -1932,7 +1934,7 @@ sys.path.insert(0, str(repo_source))
 from scripts import release_guard
 with release_guard.acquire_release_lock(root, ["RIV-093"]):
     print("LOCKED", flush=True)
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}
     while not signal_path.exists():
         if time.monotonic() > deadline:
             raise RuntimeError("timed out waiting for release signal")
@@ -2304,7 +2306,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
             "signal = Path(sys.argv[3])\n"
             "with release_guard.acquire_release_lock(Path(sys.argv[2]), ['RIV-093']):\n"
             "    print('LOCKED', flush=True)\n"
-            "    deadline = time.monotonic() + 15.0\n"
+            f"    deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}\n"
             "    while not signal.exists():\n"
             "        if time.monotonic() > deadline:\n"
             "            raise RuntimeError('timed out waiting for release signal')\n"

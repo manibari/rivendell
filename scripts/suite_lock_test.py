@@ -15,6 +15,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).with_name("suite_lock.py")
 SK_BIN = REPO_ROOT / "bin" / "sk"
+HOLDER_LIFETIME_SECONDS = 60
 
 
 def wait_for_file(path: Path, timeout: float = 15.0) -> None:
@@ -128,7 +129,7 @@ class SuiteLockTest(unittest.TestCase):
                 f"marker = Path({str(marker)!r})",
                 f"Path({str(first_started)!r}).write_text('1')",
                 "with marker.open('a') as handle: handle.write('first-start\\n')",
-                "deadline = time.monotonic() + 15.0",
+                f"deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}",
                 f"while not Path({str(release_first)!r}).exists() and time.monotonic() < deadline:",
                 "    time.sleep(0.02)",
                 "with marker.open('a') as handle: handle.write('first-end\\n')",
@@ -144,11 +145,12 @@ class SuiteLockTest(unittest.TestCase):
         first_proc = self.spawn_cli("run", "--name", "first-suite", "--", sys.executable, "-c", first_script)
         wait_for_file(first_started)
 
-        second_proc = self.spawn_cli("run", "--name", "second-suite", "--", sys.executable, "-c", second_script)
-        time.sleep(0.15)
-        self.assertIsNone(second_proc.poll(), "Second process should wait while first holds the lock")
-
-        release_first.write_text("go", encoding="utf-8")
+        try:
+            second_proc = self.spawn_cli("run", "--name", "second-suite", "--", sys.executable, "-c", second_script)
+            time.sleep(0.15)
+            self.assertIsNone(second_proc.poll(), "Second process should wait while first holds the lock")
+        finally:
+            release_first.write_text("go", encoding="utf-8")
         first_out, first_err = first_proc.communicate(timeout=10)
         second_out, second_err = second_proc.communicate(timeout=10)
 
@@ -187,7 +189,7 @@ class SuiteLockTest(unittest.TestCase):
                 "from pathlib import Path",
                 "import time",
                 f"Path({str(started)!r}).write_text('1')",
-                "deadline = time.monotonic() + 15.0",
+                f"deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}",
                 f"while not Path({str(release)!r}).exists() and time.monotonic() < deadline:",
                 "    time.sleep(0.02)",
             ]
@@ -244,7 +246,7 @@ class SuiteLockTest(unittest.TestCase):
                 "from pathlib import Path",
                 "import time",
                 f"Path({str(started)!r}).write_text('1')",
-                "deadline = time.monotonic() + 15.0",
+                f"deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}",
                 f"while not Path({str(release)!r}).exists() and time.monotonic() < deadline:",
                 "    time.sleep(0.02)",
             ]
@@ -295,6 +297,7 @@ class SuiteLockTest(unittest.TestCase):
         holder_proc = self.spawn_cli("run", "--name", "term-suite", "--", sys.executable, "-c", parent_script)
         wait_for_file(grandchild_pid_file)
         grandchild_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
+        self.addCleanup(self._cleanup_pid, grandchild_pid)
 
         holder_proc.send_signal(signal.SIGTERM)
         holder_proc.communicate(timeout=10)
@@ -397,7 +400,7 @@ class SuiteLockTest(unittest.TestCase):
                 "from pathlib import Path",
                 "import time",
                 f"Path({str(started)!r}).write_text('1')",
-                "deadline = time.monotonic() + 15.0",
+                f"deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}",
                 f"while not Path({str(release)!r}).exists() and time.monotonic() < deadline:",
                 "    time.sleep(0.02)",
             ]
@@ -453,7 +456,7 @@ class SuiteLockTest(unittest.TestCase):
                 "import os, sys, time",
                 "from pathlib import Path",
                 "Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')",
-                "deadline = time.monotonic() + 15.0",
+                f"deadline = time.monotonic() + {HOLDER_LIFETIME_SECONDS}",
                 "while not Path(sys.argv[2]).exists() and time.monotonic() < deadline:",
                 "    time.sleep(0.02)",
             ]
