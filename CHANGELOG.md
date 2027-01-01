@@ -64,6 +64,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.32.3 — 電腦忙時測試不再誤報失敗 — 2027-01-01
+
+- RIV-094 LOAD-SAFE-TIMING: a speed test measures its own computing time, not the time on the clock (0bb476d)
+
 ## 0.32.2 — 審查記住審的是哪一版，之後的改動要重審 — 2027-01-01
 
 - RIV-093 REVIEW-NAMES-COMMIT: a review counts only for the commit that it read (b440bcd)
