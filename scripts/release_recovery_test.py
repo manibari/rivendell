@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -490,3 +492,182 @@ class ReleaseRecoveryTests(unittest.TestCase):
         self.assertIn("CHANGELOG.md", stderr)
         self.assertEqual(external.read_text(encoding="utf-8"), "keep external\n")
         self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+
+    def _run_printed_recovery(self, stderr, ticket_ids=("RIV-092",)):
+        ran = []
+        for line in stderr.splitlines():
+            _, sep, command = line.partition(": ")
+            if not sep:
+                continue
+            if command.startswith("git restore ") or command.startswith("git commit "):
+                result = subprocess.run(
+                    shlex.split(command), cwd=self.root, text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, f"{command}\n{result.stderr}")
+                ran.append(command)
+            elif command.startswith("python3 scripts/tickets.py mark-released "):
+                parts = shlex.split(command)
+                self.assertEqual(len(parts), 6, command)
+                _, _, _, placeholder, version, commit = parts
+                self.assertEqual(placeholder, "RIV-NNN")
+                for ticket in ticket_ids:
+                    code, err = self.run_mark_released(ticket, version, commit)
+                    self.assertEqual(code, 0, err)
+                ran.append(command)
+        return ran
+
+    def test_worktree_sync_failure_recovery_commands_restore_cleanly_and_keep_person_edit(self):
+        all_files = " ".join(release.FILES)
+        # 1. Injected failure in each file (both update-index and atomic write), no person edit.
+        for stage in ("update-index", "replace"):
+            for target_file in release.FILES:
+                with self.subTest(stage=stage, target_file=target_file):
+                    self.setUp()
+                    real_git = release.git
+                    real_replace = os.replace
+
+                    def fail_git(*args, **kwargs):
+                        if (
+                            stage == "update-index"
+                            and not kwargs.get("env")
+                            and args[:2] == ("update-index", "--cacheinfo")
+                            and args[2].endswith(f",{target_file}")
+                        ):
+                            raise ValueError(f"injected update-index failure on {target_file}")
+                        return real_git(*args, **kwargs)
+
+                    def fail_replace(src, dst):
+                        if stage == "replace" and Path(dst) == self.root / target_file:
+                            raise OSError(f"injected replace failure on {target_file}")
+                        return real_replace(src, dst)
+
+                    with patch.object(release, "git", side_effect=fail_git), \
+                            patch.object(os, "replace", side_effect=fail_replace):
+                        code, stderr = self.run_release()
+                    self.assertEqual(code, 3, stderr)
+                    self.assertIn(
+                        f"git restore --source=HEAD --staged --worktree -- {all_files}",
+                        stderr,
+                    )
+                    self.assertNotIn("git restore --source=HEAD --staged -- ", stderr)
+                    self.assertNotIn("保留副本", stderr)
+                    ran = self._run_printed_recovery(stderr)
+                    self.assertEqual(len(ran), 3, stderr)
+                    status_lines = [
+                        line for line in self.run_git(self.root, "status", "--porcelain").splitlines()
+                        if not line.endswith(("fake-gh", "fake.json"))
+                    ]
+                    self.assertEqual(status_lines, [])
+                    self.assert_release_complete("0.32.0", "Release order")
+
+        # 2. Person edits each file + injected failure: safe files restored, changed file index-only, edit kept.
+        edits = {
+            "VERSION": "9.9.9\n",
+            "CHANGELOG.md": "# Person changelog edit\n",
+            "docs/development/deliveries.md": "# Person deliveries edit\n",
+        }
+        for edited_file, edited_text in edits.items():
+            with self.subTest(edited_file=edited_file):
+                self.setUp()
+                real_publish = release._publish_release_refs
+                real_git = release.git
+                other_files = [name for name in release.FILES if name != edited_file]
+                fail_target = other_files[-1]
+
+                def edit_after_publish(*args, **kwargs):
+                    result = real_publish(*args, **kwargs)
+                    (self.root / edited_file).write_text(edited_text, encoding="utf-8")
+                    return result
+
+                def fail_index(*args, **kwargs):
+                    if (
+                        not kwargs.get("env")
+                        and args[:2] == ("update-index", "--cacheinfo")
+                        and args[2].endswith(f",{fail_target}")
+                    ):
+                        raise ValueError(f"injected failure on {fail_target}")
+                    return real_git(*args, **kwargs)
+
+                with patch.object(release, "_publish_release_refs", side_effect=edit_after_publish), \
+                        patch.object(release, "git", side_effect=fail_index):
+                    code, stderr = self.run_release()
+                self.assertEqual(code, 3, stderr)
+                self.assertIn(edited_file, stderr)
+                self.assertIn("保留副本", stderr)
+                self.assertIn(
+                    f"git restore --source=HEAD --staged --worktree -- {' '.join(other_files)}",
+                    stderr,
+                )
+                self.assertIn(f"git restore --source=HEAD --staged -- {edited_file}", stderr)
+                ran = self._run_printed_recovery(stderr)
+                self.assertEqual(len(ran), 4, stderr)
+                self.assertEqual(self.run_git(self.root, "diff", "--cached", "--name-only"), "")
+                self.assertEqual(
+                    self.run_git(self.root, "status", "--porcelain", "--", *other_files, "TODOS.md"),
+                    "",
+                )
+                self.assertEqual((self.root / edited_file).read_text(encoding="utf-8"), edited_text)
+
+        # 3. Other failures (after worktree sync) keep the present recovery text without git restore.
+        self.setUp()
+        with patch.object(tickets, "released", side_effect=ValueError("issue write failed")):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 3, stderr)
+        self.assertNotIn("git restore", stderr)
+        self.assertIn("mark-released RIV-NNN 0.32.0", stderr)
+
+    def test_sync_worktree_hard_link_mode_and_interrupted_write(self):
+        # 1. Hard link keeps old content of other name and mode is preserved with no temp files left.
+        os.chmod(self.root / "VERSION", 0o640)
+        hardlink_copy = self.temp / "VERSION.hardlink"
+        os.link(self.root / "VERSION", hardlink_copy)
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "0.32.0\n")
+        self.assertEqual(hardlink_copy.read_text(encoding="utf-8"), "0.31.0\n")
+        self.assertEqual(stat.S_IMODE((self.root / "VERSION").stat().st_mode), 0o640)
+        leftovers = [
+            entry.name for directory in (self.root, self.root / "docs/development")
+            for entry in directory.iterdir() if entry.name.endswith(".tmp")
+        ]
+        self.assertEqual(leftovers, [])
+
+        # 2. Interrupted write during temp file write leaves old complete file and no temp file.
+        self.setUp()
+        old_changelog = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        real_fdopen = os.fdopen
+        write_state = {"count": 0}
+
+        class _InterruptingWriter:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return self._inner.__exit__(exc_type, exc, tb)
+
+            def write(self, text):
+                self._inner.write(text[:10])
+                self._inner.flush()
+                raise OSError("interrupted write")
+
+        def interrupting_fdopen(fd, mode="r", *args, **kwargs):
+            handle = real_fdopen(fd, mode, *args, **kwargs)
+            if "w" in mode:
+                write_state["count"] += 1
+                if write_state["count"] == 2:
+                    return _InterruptingWriter(handle)
+            return handle
+
+        with patch.object(os, "fdopen", side_effect=interrupting_fdopen):
+            code, stderr = self.run_release()
+        self.assertEqual(code, 3, stderr)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), old_changelog)
+        leftovers = [
+            entry.name for directory in (self.root, self.root / "docs/development")
+            for entry in directory.iterdir() if entry.name.endswith(".tmp")
+        ]
+        self.assertEqual(leftovers, [])

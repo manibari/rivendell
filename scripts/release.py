@@ -3,7 +3,6 @@
 import argparse
 from dataclasses import dataclass
 from datetime import datetime
-import errno
 import json
 import os
 from pathlib import Path
@@ -65,6 +64,22 @@ def git(*args, input_text=None, env=None):
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout if check_version.is_nul_command(args) else result.stdout.strip()
+
+
+def git_bytes(*args, input_bytes=None):
+    timeout = tickets.remaining_deadline()
+    run_kwargs = {"timeout": timeout} if timeout is not None else {}
+    if input_bytes is not None:
+        run_kwargs["input"] = input_bytes
+    try:
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, **run_kwargs)
+    except subprocess.TimeoutExpired as exc:
+        command = args[0] if args else "git"
+        raise tickets.GhTimeoutError(f"git {command} timed out") from exc
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or f"git {' '.join(args)} failed")
+    return result.stdout
 
 
 def ticket_hash(text, ticket):
@@ -288,38 +303,44 @@ def _publish_release_refs(ticket_ids, plan, title, release_commit, tag_object):
         ) from None
 
 
+def _write_atomic(path, content, mode):
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        try:
+            os.fchmod(fd, mode)
+            handle = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(content)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def _sync_release_worktree(ticket_ids, old, new, modes, blobs):
     for name in FILES:
         git("update-index", "--cacheinfo", f"{modes[name]},{blobs[name]},{name}")
     kept = []
-    open_flags = os.O_WRONLY | os.O_TRUNC | (os.O_NOFOLLOW if hasattr(os, "O_NOFOLLOW") else 0)
     for name in FILES:
         path = ROOT / name
         if path.is_symlink():
             kept.append(name)
             continue
         try:
-            current_text = path.read_text(encoding="utf-8")
+            current_text, mode = release_guard.read_worktree_file(path)
         except (OSError, UnicodeDecodeError):
             kept.append(name)
             continue
         if current_text != old[name]:
             kept.append(name)
             continue
-        try:
-            fd = os.open(path, open_flags)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                kept.append(name)
-                continue
-            raise
-        try:
-            handle = os.fdopen(fd, "w", encoding="utf-8")
-        except BaseException:
-            os.close(fd)
-            raise
-        with handle:
-            handle.write(new[name])
+        _write_atomic(path, new[name], mode)
     if kept:
         scope = ", ".join(ticket_ids)
         names = ", ".join(kept)
@@ -390,10 +411,23 @@ def _release_commit_hint(version):
         return "<commit>"
 
 
-def check_recorded_release(row, origin_records, branch_records):
+def check_recorded_release(row, origin_records, branch_records, tag_records=(), not_shipped_pairs=()):
     ticket = row["id"]
     issue_version = row["version"]
+    superseded = set(not_shipped_pairs)
+    for records in (origin_records, branch_records):
+        for record in records:
+            if record.get("not_shipped") is True:
+                for ticket_id in record["work_ids"]:
+                    superseded.add((record["version"], ticket_id))
     matches = []
+    for tag, record in tag_records:
+        if (
+            ticket in record["work_ids"]
+            and record.get("not_shipped") is not True
+            and (record["version"], ticket) not in superseded
+        ):
+            matches.append((len(matches), record, f"本地標籤 {tag}", f"local tag {tag}"))
     for source_zh, source_en, records in (
         ("origin/main", "origin/main", origin_records),
         ("目前分支", "current branch", branch_records),
@@ -492,7 +526,10 @@ def plan_release(args):
     require_clean_product_files(args.ticket)
     origin_main = release_guard.resolve_origin_main(ROOT, scope, fetch=True, git_fn=git)
     origin_state = release_guard.read_origin_main_state(ROOT, origin_main, scope)
-    _, _, origin_records = origin_state
+    origin_version, _, origin_records = origin_state
+    tag_records, tag_not_shipped = release_guard.read_newer_tag_deliveries(
+        ROOT, origin_version, scope, git_fn=git, git_bytes_fn=git_bytes,
+    )
     branch_records = [
         record
         for _, record in parse_delivery_blocks(
@@ -505,7 +542,7 @@ def plan_release(args):
     for row in selected:
         if row["status"] not in tickets.ACTIVE:
             raise ValueError(f"{row['id']} is closed")
-        check_recorded_release(row, origin_records, branch_records)
+        check_recorded_release(row, origin_records, branch_records, tag_records, tag_not_shipped)
     review = require_branch_reviews(args.ticket)
     bullets = []
     superseded_versions = set()
@@ -651,14 +688,12 @@ def compare_plans(ticket_ids, first, second):
         )
 
 
-def _print_recovery(plan, commit, exc):
-    ids = " ".join(row["id"] for row in plan.selected)
+def _print_recovery(plan, commit, exc, *, restore_files=None):
+    ticket_ids = [row["id"] for row in plan.selected]
     print(
-        f"版本 {plan.version} 已建立，但後續步驟失敗：{exc} / "
-        f"Release {plan.version} exists, but a later step failed: {exc}\n"
-        f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
-        f"python3 scripts/tickets.py mark-released RIV-NNN {plan.version} {commit}\n"
-        f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {plan.version}' -- TODOS.md",
+        release_guard.format_recovery(
+            plan.version, ticket_ids, commit, exc, restore_files=restore_files,
+        ),
         file=sys.stderr,
     )
 
@@ -678,7 +713,6 @@ def main():
         if args.dry_run:
             print(plan.version, plan.section, plan.block, sep="\n\n")
             return 0
-        post_ref_error = None
         with release_guard.acquire_release_lock(ROOT, args.ticket, git_fn=git):
             second_plan = plan_release_in_lock(args)
             compare_plans(args.ticket, plan, second_plan)
@@ -694,30 +728,33 @@ def main():
             _publish_release_refs(
                 args.ticket, second_plan, args.title, release_commit, tag_object,
             )
+            # From here the release commit and its tag exist together.
+            # Each failure below gives the recovery commands and exit 3; the release must not run again.
+            commit = release_commit[:7] or f"v{second_plan.version}"
             try:
                 _sync_release_worktree(args.ticket, plan.old, second_plan.new, modes, blobs)
             except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
-                post_ref_error = exc
-        # From here the release commit and its tag exist together.
-        # Each failure below gives the recovery commands and exit 3; the release must not run again.
-        commit = release_commit[:7] or f"v{second_plan.version}"
-        if post_ref_error is not None:
+                try:
+                    commit = git("rev-parse", "--short", release_commit)
+                except (tickets.TicketsUnreadable, OSError, ValueError):
+                    commit = release_commit[:7]
+                _print_recovery(
+                    second_plan,
+                    commit,
+                    exc,
+                    restore_files=release_guard.classify_worktree_files(ROOT, plan.old, second_plan.new),
+                )
+                return 3
             try:
                 commit = git("rev-parse", "--short", release_commit)
-            except (tickets.TicketsUnreadable, OSError, ValueError):
-                commit = release_commit[:7]
-            _print_recovery(second_plan, commit, post_ref_error)
-            return 3
-        try:
-            commit = git("rev-parse", "--short", release_commit)
-            for row in second_plan.selected:
-                tickets.released(row, second_plan.version, commit)
-            tickets.export()
-            if check_version.git_nul(git, "status", "--porcelain", "--no-renames", "--", "TODOS.md"):
-                git("commit", "--only", "-m", f"docs: ticket snapshot after {second_plan.version}", "--", "TODOS.md")
-        except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
-            _print_recovery(second_plan, commit, exc)
-            return 3
+                for row in second_plan.selected:
+                    tickets.released(row, second_plan.version, commit)
+                tickets.export()
+                if check_version.git_nul(git, "status", "--porcelain", "--no-renames", "--", "TODOS.md"):
+                    git("commit", "--only", "-m", f"docs: ticket snapshot after {second_plan.version}", "--", "TODOS.md")
+            except (tickets.TicketsUnreadable, OSError, ValueError) as exc:
+                _print_recovery(second_plan, commit, exc)
+                return 3
         print(f"已建立版本 {second_plan.version} / Created release {second_plan.version}")
         return 0
     except tickets.InvalidForm:

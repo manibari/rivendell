@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -327,3 +328,275 @@ class ReleaseGuardRecoveryTests(unittest.TestCase):
         self.assertEqual(after_tree["VERSION"].split()[0], "100755")
         self.assertEqual(stat.S_IMODE(os.lstat(self.root / "VERSION").st_mode), 0o755)
         self.assertIn("docs/scratch.md", self.run_git(self.root, "diff", "--cached", "--name-only").splitlines())
+
+    def _add_second_worktree(self, branch_name, pr_number, file_rel, content):
+        worktree = self.temp / branch_name.replace("/", "-")
+        self.run_git(self.root, "worktree", "add", "-q", "-b", branch_name, str(worktree), "main")
+        target = worktree / file_rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        self.run_git(worktree, "add", file_rel)
+        self.run_git(worktree, "commit", "-qm", "RIV-092 second worktree\n\nWritten by: claude (m)")
+        sha = self.run_git(worktree, "rev-parse", "HEAD")
+        data = self.load_db()
+        data["prs"].append({
+            "number": pr_number,
+            "head": branch_name,
+            "state": "OPEN",
+            "body": "Ticket: RIV-092, refs #137.\n\n## Who wrote it\nclaude (m)\n",
+            "headRefOid": sha,
+        })
+        data.setdefault("pr_commits_by_pr", {})[str(pr_number)] = [
+            self.pr_commit_entry(sha, "2026-12-29T01:15:00Z"),
+        ]
+        self.save_db(data)
+        return worktree, sha
+
+    def _run_release_in(self, worktree, *extra, env=None):
+        argv = ["release", "--ticket", "RIV-092", *extra]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        env_ctx = patch.dict(os.environ, env) if env else contextmanager(lambda: (yield))()
+        with env_ctx, \
+                patch.object(release, "ROOT", worktree), \
+                patch.object(tickets, "ROOT", worktree), \
+                patch.object(tickets, "LEDGER", worktree / "docs/development/deliveries.md"), \
+                patch.object(check_version, "ROOT", worktree), \
+                patch.object(sys, "argv", argv), \
+                redirect_stdout(stdout), \
+                redirect_stderr(stderr):
+            code = release.main()
+        return code, stderr.getvalue()
+
+    def test_other_worktree_tagged_before_issue_update_refuses_different_kind(self):
+        cases = (
+            ("feature_then_fix", "feature", "0.32.0", "fix", "0.31.1"),
+            ("fix_then_feature", "fix", "0.31.1", "feature", "0.32.0"),
+        )
+        for label, first_kind, first_ver, second_kind, second_ver in cases:
+            with self.subTest(case=label):
+                self.setUp()
+                wt2, _ = self._add_second_worktree("fix/riv-092-wt2", 139, "scripts/other.py", "other = 1\n")
+                code, stderr = self._run_release_in(
+                    self.root, "--kind", first_kind, "--title", "First wt",
+                    env={"FAKE_GH_FAIL": "issue_write"},
+                )
+                self.assertEqual(code, 3, stderr)
+                self.assertIn("version: -", self.load_db()["issues"][0]["body"])
+                short_commit = self.run_git(self.root, "rev-parse", "--short", f"v{first_ver}^{{commit}}")
+                self.safety.reset_mock()
+
+                code2, stderr2 = self._run_release_in(
+                    wt2, "--kind", second_kind, "--title", "Second wt",
+                )
+                self.assertEqual(code2, 1, stderr2)
+                self.safety.assert_not_called()
+                self.assertIn(first_ver, stderr2)
+                self.assertIn(f"mark-released RIV-092 {first_ver} {short_commit}", stderr2)
+                tags = self.run_git(self.root, "tag", "--list").splitlines()
+                self.assertIn(f"v{first_ver}", tags)
+                self.assertNotIn(f"v{second_ver}", tags)
+
+    def test_two_worktrees_same_ticket_concurrent_feature_and_fix_creates_one_version(self):
+        self.assertEqual(release_guard.LOCK_TIMEOUT_SECONDS, 60.0)
+        wt2, _ = self._add_second_worktree("fix/riv-092-concurrent", 139, "scripts/other.py", "other = 1\n")
+        repo_source = Path(__file__).resolve().parents[1]
+        second_ready = self.temp / "second-ready.flag"
+        first_in_issue = self.temp / "first-in-issue.flag"
+        second_waiting = self.temp / "second-waiting.flag"
+        allow_first_finish = self.temp / "allow-first.flag"
+        worker_code = """
+import fcntl, os, sys, time
+from pathlib import Path
+from unittest.mock import patch
+repo_source, worktree, kind, role = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+ready_flag, first_flag, second_flag, go_flag = (
+    Path(sys.argv[5]), Path(sys.argv[6]), Path(sys.argv[7]), Path(sys.argv[8])
+)
+sys.path.insert(0, str(repo_source))
+from scripts import check_version, pr_flow, release, release_guard, tickets
+
+lock_path = release_guard.resolve_lock_path(worktree)
+
+def assert_lock_held():
+    fd = os.open(lock_path, os.O_RDWR)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        raise AssertionError("expected release lock to be held during post-tag issue/snapshot steps")
+    finally:
+        os.close(fd)
+
+real_released = tickets.released
+real_export = tickets.export
+real_acquire = release_guard.acquire_release_lock
+real_git = release.git
+
+def wait_for(flag_path, label):
+    deadline = time.monotonic() + 15.0
+    while not flag_path.exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"timed out waiting for {label}")
+        time.sleep(0.01)
+
+def synced_safety(*args, **kwargs):
+    if role == "second":
+        ready_flag.write_text("ready", encoding="utf-8")
+    else:
+        wait_for(ready_flag, "ready_flag")
+
+def wrapped_released(row, version, commit):
+    assert_lock_held()
+    if role == "first":
+        first_flag.write_text("in-released", encoding="utf-8")
+        wait_for(go_flag, "go_flag")
+    return real_released(row, version, commit)
+
+def wrapped_export(*args, **kwargs):
+    assert_lock_held()
+    return real_export(*args, **kwargs)
+
+def wrapped_git(*args, **kwargs):
+    if args[:2] == ("commit", "--only") and "TODOS.md" in args:
+        assert_lock_held()
+    return real_git(*args, **kwargs)
+
+def wrapped_acquire(*args, **kwargs):
+    if role == "second":
+        wait_for(first_flag, "first_flag")
+        second_flag.write_text("waiting", encoding="utf-8")
+    return real_acquire(*args, **kwargs)
+
+argv = ["release", "--ticket", "RIV-092", "--kind", kind, "--title", f"Concurrent {kind}"]
+with patch.object(release, "ROOT", worktree), \\
+        patch.object(tickets, "ROOT", worktree), \\
+        patch.object(tickets, "LEDGER", worktree / "docs/development/deliveries.md"), \\
+        patch.object(check_version, "ROOT", worktree), \\
+        patch.object(pr_flow, "current_repo", return_value=pr_flow.RIVENDELL), \\
+        patch.object(release.release_safety, "require_pass", side_effect=synced_safety), \\
+        patch.object(release, "git", side_effect=wrapped_git), \\
+        patch.object(tickets, "released", side_effect=wrapped_released), \\
+        patch.object(tickets, "export", side_effect=wrapped_export), \\
+        patch.object(release_guard, "acquire_release_lock", side_effect=wrapped_acquire), \\
+        patch("sys.argv", argv):
+    raise SystemExit(release.main())
+"""
+        env = {**os.environ, "SK_GH_BIN": str(self.binary), "FAKE_GH_DB": str(self.db)}
+        proc1 = subprocess.Popen(
+            [sys.executable, "-c", worker_code, str(repo_source), str(self.root), "feature", "first",
+             str(second_ready), str(first_in_issue), str(second_waiting), str(allow_first_finish)],
+            env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        proc2 = subprocess.Popen(
+            [sys.executable, "-c", worker_code, str(repo_source), str(wt2), "fix", "second",
+             str(second_ready), str(first_in_issue), str(second_waiting), str(allow_first_finish)],
+            env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.monotonic() + 15.0
+            while not second_waiting.exists():
+                self.assertLess(time.monotonic(), deadline, "second worker did not reach lock wait")
+                time.sleep(0.01)
+            time.sleep(0.1)
+            self.assertIsNone(proc2.poll(), "second worker must remain blocked while first holds lock")
+            allow_first_finish.write_text("go", encoding="utf-8")
+            out1, err1 = proc1.communicate(timeout=20)
+            out2, err2 = proc2.communicate(timeout=20)
+        finally:
+            for proc in (proc1, proc2):
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+        self.assertEqual(proc1.returncode, 0, f"proc1 failed: {out1}\n{err1}")
+        self.assertEqual(proc2.returncode, 1, f"proc2 should be refused: {out2}\n{err2}")
+        new_tags = sorted(set(self.run_git(self.root, "tag", "--list").splitlines()) - {"v0.31.0"})
+        self.assertEqual(new_tags, ["v0.32.0"])
+
+    def test_superseded_and_returned_cases_work_with_newer_local_tags(self):
+        # 1. Superseded: v0.32.0 -> v0.32.1 -> v0.32.2 (old tags stay, newer tag marks old not_shipped).
+        code, stderr = self.run_release()
+        self.assertEqual(code, 0, stderr)
+        for idx, ver in enumerate(("0.32.1", "0.32.2"), start=1):
+            sha = self.commit_file(
+                "scripts/feature.py", f"value = {idx + 10}\n", f"RIV-092 sup {idx}\n\nWritten by: claude (m)",
+            )
+            data = self.load_db()
+            data["prs"][0]["headRefOid"] = sha
+            data["pr_commits"].append(self.pr_commit_entry(sha, f"2026-12-29T0{idx + 2}:00:00Z"))
+            data["pr_comments"].append(self.review_comment("codex", f"2026-12-29T0{idx + 2}:30:00Z"))
+            self.save_db(data)
+            code, stderr = self.run_release("--kind", "fix", "--title", f"Supersede {ver}")
+            self.assertEqual(code, 0, stderr)
+            self.assertIn(f"v{ver}", self.run_git(self.root, "tag", "--list").splitlines())
+
+        # 2. Returned: two consecutive returned releases while origin/main stays at 0.31.0.
+        self.setUp()
+        code, stderr = self.run_release("--kind", "fix", "--title", "First returned")
+        self.assertEqual(code, 0, stderr)
+        for idx, expected_ver in enumerate(("0.32.0", "0.32.1"), start=1):
+            data = self.load_db()
+            data["issues"][0]["labels"] = [{"name": "status:in-progress"}]
+            self.save_db(data)
+            sha = self.commit_file(
+                "scripts/feature.py", f"value = {idx + 20}\n", f"RIV-092 ret {idx}\n\nWritten by: claude (m)",
+            )
+            data = self.load_db()
+            data["prs"][0]["headRefOid"] = sha
+            data["pr_commits"].append(self.pr_commit_entry(sha, f"2026-12-29T0{idx + 3}:00:00Z"))
+            data["pr_comments"].append(self.review_comment("codex", f"2026-12-29T0{idx + 3}:30:00Z"))
+            self.save_db(data)
+            kind = "feature" if idx == 1 else "fix"
+            code, stderr = self.run_release("--kind", kind, "--title", f"Returned {expected_ver}")
+            self.assertEqual(code, 0, stderr)
+            self.assertIn(f"v{expected_ver}", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_newer_tag_reader_uses_two_git_calls_handles_utf8_and_respects_timeout(self):
+        base = self.run_git(self.root, "rev-parse", "main")
+        for ver in ("0.32.0", "0.33.0", "0.34.0"):
+            self.run_git(self.root, "checkout", "-q", "--detach", base)
+            (self.root / "docs/development/deliveries.md").write_text(
+                '# 交付紀錄\n\n```json\n'
+                f'{{"version": "{ver}", "title": "繁體中文測試", "work_ids": ["RIV-999"]}}\n```\n',
+                encoding="utf-8",
+            )
+            self.run_git(self.root, "add", "docs/development/deliveries.md")
+            self.run_git(self.root, "commit", "-qm", f"tag {ver}")
+            self.run_git(self.root, "tag", "-a", f"v{ver}", "-m", f"{ver} — 繁體中文")
+        self.run_git(self.root, "checkout", "-q", "feat/riv-092")
+
+        git_calls = []
+        bytes_calls = []
+        real_git = release.git
+        real_git_bytes = release.git_bytes
+
+        def spy_git(*args, **kwargs):
+            git_calls.append(args[0] if args else "")
+            return real_git(*args, **kwargs)
+
+        def spy_git_bytes(*args, **kwargs):
+            bytes_calls.append(args[:2])
+            return real_git_bytes(*args, **kwargs)
+
+        records, _ = release_guard.read_newer_tag_deliveries(
+            self.root, "0.31.0", "RIV-092", git_fn=spy_git, git_bytes_fn=spy_git_bytes,
+        )
+        self.assertEqual(git_calls, ["for-each-ref"])
+        self.assertEqual(bytes_calls, [("cat-file", "--batch")])
+        self.assertEqual({rec["version"] for _, rec in records}, {"0.32.0", "0.33.0", "0.34.0"})
+
+        real_subproc_run = subprocess.run
+
+        def wrapped_run(cmd, *run_args, **run_kwargs):
+            if isinstance(cmd, list) and cmd[:3] == ["git", "cat-file", "--batch"]:
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=0.05)
+            return real_subproc_run(cmd, *run_args, **run_kwargs)
+
+        with patch.object(release.subprocess, "run", side_effect=wrapped_run):
+            args = type("Args", (), {
+                "ticket": ["RIV-092"], "kind": "feature", "title": "Timeout test", "deployed": None,
+            })()
+            with self.assertRaises(tickets.TicketsUnreadable) as ctx:
+                release.plan_release_in_lock(args, timeout=0.05)
+        self.assertIn("逾時", str(ctx.exception))

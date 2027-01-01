@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 
@@ -161,6 +162,119 @@ def parse_origin_deliveries(text, origin_version, ticket):
 
 def _version_tuple(version):
     return tuple(int(part) for part in version.split("."))
+
+
+def _git_run_bytes(root, *args, input_bytes=None):
+    run_kwargs = {"input": input_bytes} if input_bytes is not None else {}
+    result = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        **run_kwargs,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or f"git {' '.join(args)} failed")
+    return result.stdout
+
+
+def _parse_batch_blobs(output, specs):
+    blobs = {}
+    offset = 0
+    total = len(output)
+    for key in specs:
+        if offset >= total:
+            raise ValueError("git cat-file --batch output truncated")
+        header_end = output.index(b"\n", offset)
+        header = output[offset:header_end].decode("utf-8", errors="replace")
+        offset = header_end + 1
+        if header.endswith(" missing") or header.endswith(" ambiguous"):
+            continue
+        parts = header.split()
+        if len(parts) != 3:
+            raise ValueError(f"Unexpected git cat-file --batch header: {header!r}")
+        obj_type = parts[1]
+        size = int(parts[2])
+        payload = output[offset : offset + size]
+        offset += size + 1
+        if obj_type == "blob":
+            blobs[key] = payload
+    return blobs
+
+
+def read_newer_tag_deliveries(root, origin_version, scope, *, git_fn=None, git_bytes_fn=None):
+    runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
+    bytes_runner = (
+        git_bytes_fn
+        if git_bytes_fn is not None
+        else (lambda *args, input_bytes=None: _git_run_bytes(root, *args, input_bytes=input_bytes))
+    )
+    origin_tuple = _version_tuple(origin_version)
+    ref_output = runner(
+        "for-each-ref",
+        "--format=%(refname:short)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)",
+        "refs/tags/v*",
+    )
+    newer_tags = []
+    for line in ref_output.splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) != 5:
+            continue
+        ref_short, obj_type, obj_sha, peeled_type, peeled_sha = parts
+        if not ref_short.startswith("v"):
+            continue
+        version = ref_short[1:]
+        if not SEMVER.fullmatch(version) or _version_tuple(version) <= origin_tuple:
+            continue
+        if obj_type == "commit":
+            commit_sha = obj_sha
+        elif obj_type == "tag" and peeled_type == "commit" and peeled_sha:
+            commit_sha = peeled_sha
+        else:
+            continue
+        newer_tags.append((version, commit_sha))
+    if not newer_tags:
+        return [], set()
+    batch_input = "".join(
+        f"{commit_sha}:docs/development/deliveries.md\n" for _, commit_sha in newer_tags
+    ).encode("utf-8")
+    batch_output = bytes_runner("cat-file", "--batch", input_bytes=batch_input)
+    blobs = _parse_batch_blobs(batch_output, newer_tags)
+    own_records = []
+    not_shipped_pairs = set()
+    for version, commit_sha in newer_tags:
+        raw = blobs.get((version, commit_sha))
+        if raw is None:
+            continue
+        tag = f"v{version}"
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f"{scope} 無法解析標籤 {tag} 的 docs/development/deliveries.md：{exc} / "
+                f"Cannot decode tag {tag} docs/development/deliveries.md: {exc}"
+            ) from None
+        parsed = parse_delivery_blocks(
+            text,
+            f"標籤 {tag} 的 docs/development/deliveries.md",
+            f"tag {tag} docs/development/deliveries.md",
+            scope,
+        )
+        ver_tuple = _version_tuple(version)
+        for _, record in parsed:
+            rec_version = record["version"]
+            if rec_version == version and record.get("not_shipped") is not True:
+                own_records.append((tag, record))
+            elif (
+                record.get("not_shipped") is True
+                and SEMVER.fullmatch(rec_version)
+                and ver_tuple > _version_tuple(rec_version)
+            ):
+                for ticket_id in record["work_ids"]:
+                    not_shipped_pairs.add((rec_version, ticket_id))
+    return own_records, not_shipped_pairs
 
 
 def resolve_origin_main(root, ticket, *, fetch=False, git_fn=None):
@@ -496,3 +610,69 @@ def acquire_release_lock(root, ticket_ids, *, timeout=None, poll_interval=LOCK_P
             except OSError:
                 pass
         os.close(lock_fd)
+
+
+def read_worktree_file(path):
+    read_flags = os.O_RDONLY | (os.O_NOFOLLOW if hasattr(os, "O_NOFOLLOW") else 0)
+    fd = os.open(path, read_flags)
+    try:
+        mode = stat.S_IMODE(os.fstat(fd).st_mode)
+        handle = os.fdopen(fd, "r", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        return handle.read(), mode
+
+
+def classify_worktree_files(root, old, new):
+    safe = []
+    changed = []
+    for name in FILES:
+        path = root / name
+        if path.is_symlink():
+            changed.append(name)
+            continue
+        try:
+            current_text, _ = read_worktree_file(path)
+        except (OSError, UnicodeDecodeError):
+            changed.append(name)
+            continue
+        if current_text in (old[name], new[name]):
+            safe.append(name)
+        else:
+            changed.append(name)
+    return safe, changed
+
+
+def format_recovery(version, ticket_ids, commit, exc, *, restore_files=None):
+    ids = " ".join(ticket_ids)
+    lines = [
+        f"版本 {version} 已建立，但後續步驟失敗：{exc} / "
+        f"Release {version} exists, but a later step failed: {exc}",
+    ]
+    if restore_files is not None:
+        safe, changed = restore_files
+        if changed:
+            changed_names = ", ".join(changed)
+            lines.append(
+                f"以下檔案有本地變更，請先保留副本：{changed_names} / "
+                f"Files changed locally, keep a copy first: {changed_names}"
+            )
+        if safe:
+            lines.append(
+                f"復原安全檔案 / Restore safe files: "
+                f"git restore --source=HEAD --staged --worktree -- {' '.join(safe)}"
+            )
+        if changed:
+            lines.append(
+                f"僅復原已變更檔案的暫存區（保留工作目錄變更）/ "
+                f"Restore index only for changed files (keeps worktree edits): "
+                f"git restore --source=HEAD --staged -- {' '.join(changed)}"
+            )
+    lines.extend([
+        f"每張票執行（可重複執行）/ Run for each ticket, safe to repeat ({ids}): "
+        f"python3 scripts/tickets.py mark-released RIV-NNN {version} {commit}",
+        f"然後 / Then: git commit --only -m 'docs: ticket snapshot after {version}' -- TODOS.md",
+    ])
+    return "\n".join(lines)
