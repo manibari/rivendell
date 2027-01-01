@@ -34,6 +34,7 @@ class Facts:
     recorded: tuple = (15, 18)
     label: int | None = None
     hold: bool = False
+    runner_hold: bool = False
     owner: bool = False
     active: int | None = None
     stopped: tuple = ()
@@ -218,11 +219,17 @@ def repeated_stop(f):
     return any(count >= 2 for count in Counter(map(stop_group, f.stopped)).values())
 
 
+def runner_stopped(f):
+    return f.runner_hold and not (f.closed or f.hold or f.active)
+
+
 def state(f, g, now):
-    if f.hold:
+    if f.hold and not f.closed:
         return "暫緩"
     if f.active == g:
         return "處理中"
+    if runner_stopped(f):
+        return "卡住"
     if g == 10:
         record = open_acceptance(current(f))
         if record:
@@ -315,15 +322,17 @@ def describe(cards, now):
         s = state(f, g, now)
         unreadable = g == 10 and f.created == 0
         specific = g == 10 and open_acceptance(current(f)) is not None
-        if s == "暫緩" and g != 6:
-            why = "已標記暫緩"
+        if s == "暫緩":
+            why = "老闆已決定暫緩，移除暫緩標籤後會依票的狀況更新狀態。"
+        elif runner_stopped(f):
+            why = "自動派工中止，原因在票的留言"
         elif unreadable and s == "卡住":
             why = "讀不到 GitHub 留言，無法確認驗收結果"
         elif s == "等你" and g not in (5, 6) and not specific:
             why = "等你決定下一步"
         elif s == "卡住" and g != 6 and not specific:
             why = "工作兩次中止，尚無結果" if repeated_stop(f) else "合併請求已超過一天沒有進展"
-        if not f.history and not unreadable:
+        if not f.history and not unreadable and s != "暫緩" and not runner_stopped(f):
             why = "沒有紀錄，" + why
         result[number] = dict(gate=g, state19=s, why=why, round=round_number(f),
                               history=f.history, time=times(f, now))

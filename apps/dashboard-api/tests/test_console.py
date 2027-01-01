@@ -419,6 +419,37 @@ class ConsoleApiTest(unittest.TestCase):
         self.assertEqual(res.json()["sources"]["court"], {"ok": False, "reason": "court.json 格式錯誤"})
 
 
+    def test_hold_in_list_detail_and_overview(self):
+        court = self.rivendell / ".sk" / "court.json"
+        hold = json.loads((Path(__file__).resolve().parents[3] / ".sk/court.json").read_text())["hold_label"]
+        court.write_text(json.dumps(dict(json.loads(court.read_text()), hold_label=hold)))
+        labels = ["status:queued", "owner:decide", hold]
+        self.gh_data.write_text(json.dumps([[make_issue(64, "RIV-064 Task", "", labels)]]))
+        path = "/api/console/rivendell/cards"
+        board = self.client.get(path, headers=self.owner_headers).json()
+        detail = self.client.get(path + "/64", headers=self.owner_headers).json()
+        for card in (board["cards"][0], detail):
+            self.assertEqual((card["gate"], card["state19"]), (6, "暫緩"))
+            self.assertFalse(card["waits_for_owner"])
+            self.assertIn("老闆", card["why"])
+            self.assertIn("移除", card["why"])
+        overview = self.client.get("/api/console/overview", headers=self.owner_headers).json()
+        project = next(p for p in overview["projects"] if p["id"] == "rivendell")
+        self.assertEqual((project["needs_owner"], project["counts"]["dev"]), (0, 0))
+
+    def test_runner_stopped_in_list_and_detail(self):
+        from scripts.ticket_runner_io import HOLD_LABEL
+
+        labels = ["status:queued", "owner:decide", HOLD_LABEL]
+        self.gh_data.write_text(json.dumps([[make_issue(65, "RIV-065 Task", "", labels)]]))
+        path = "/api/console/rivendell/cards"
+        board = self.client.get(path, headers=self.owner_headers).json()
+        detail = self.client.get(path + "/65", headers=self.owner_headers).json()
+        for card in (board["cards"][0], detail):
+            self.assertEqual((card["gate"], card["state19"]), (6, "卡住"))
+            self.assertEqual(card["why"], "自動派工中止，原因在票的留言")
+            self.assertFalse(card["waits_for_owner"])
+
     def test_cards_use_owner_and_share_cache(self):
         path = "/api/console/rivendell/cards"
         for url in (path, path + "/66"):

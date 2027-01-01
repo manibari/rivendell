@@ -193,27 +193,32 @@ def extract_ticket_id(issue: dict[str, Any]) -> str:
     return f"#{issue.get('number')}"
 
 
-def runner_gate_labels(profile: dict[str, Any]) -> tuple[str, str]:
+def runner_gate_labels(profile: dict[str, Any]) -> tuple[str, str, str | None]:
     path = Path(profile["path"]) / ".sk" / "court.json"
     try:
         try:
             path.lstat()
         except FileNotFoundError:
-            return gate_labels({})
+            return (*gate_labels({}), None)
         data = json.loads(path.read_text(encoding="utf-8"))
         gate = data.get("gate", {}) if isinstance(data, dict) else None
         if not isinstance(gate, dict):
             raise ValueError
+        hold = data.get("hold_label")
+        if "hold_label" in data and (not isinstance(hold, str) or not hold.strip()):
+            raise RunnerConfigError(f"{path} 的 hold_label 格式錯誤")
     except (OSError, ValueError) as exc:
         raise RunnerConfigError(
             f"無法讀取審查標籤設定 {path} / Cannot read gate labels from {path}"
         ) from exc
-    return gate_labels(gate)
+    return (*gate_labels(gate), hold.strip() if hold else None)
 
 
 def gate_allows(repo: str, ticket: str, number: int, labels: set[str],
-                names: tuple[str, str]) -> bool:
-    passed, returned = names
+                names: tuple[str, str, str | None]) -> bool:
+    passed, returned, hold = names
+    if HOLD_LABEL in labels or hold in labels:
+        return False
     if returned in labels:
         reason, detail = f"已退回（{returned}）", f"returned ({returned})"
     elif passed not in labels:
@@ -244,7 +249,7 @@ def select_candidates(
             kind = "feature"
         else:
             continue
-        if HOLD_LABEL in labels or review_label in labels:
+        if review_label in labels:
             continue
         raw_assoc = issue.get("author_association")
         if not isinstance(raw_assoc, str) or raw_assoc not in TRUSTED_AUTHOR_ASSOCIATIONS:

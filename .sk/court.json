@@ -2,6 +2,7 @@
   "version": 1,
   "project": "rivendell",
   "repo": "manibari/rivendell",
+  "hold_label": "owner:hold",
   "teams": [
     {"id": "team-1", "name": "第一州",
      "dev": {"id": "codex-1", "name": "Codex 1", "executor": "codex"},

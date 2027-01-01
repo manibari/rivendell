@@ -83,6 +83,24 @@ exec "$(dirname "$0")/fake-session" "$@"
         self.assertRegex(proc.stderr, "RIV-081.*approved")
         self.assertRegex(proc.stderr, "RIV-082.*revise")
 
+    def test_project_hold_before_queue_and_launch(self) -> None:
+        from ticket_runner_config import gate_allows, runner_gate_labels, select_candidates
+        from ticket_runner_io import HOLD_LABEL
+
+        profile = {"path": self.repo_dir, "review_label": "status:review"}
+        court = self.repo_dir / ".sk" / "court.json"
+        court.parent.mkdir(exist_ok=True)
+        labels = ["runner:fix", "gate:passed"]
+        issue = riv_issue(84, labels=[*labels, "deferred"])
+        self.assertEqual(len(select_candidates(RIV, profile, [issue])), 1)
+        court.write_text(json.dumps({"hold_label": "deferred"}))
+        names = runner_gate_labels(profile)
+        for label in ("deferred", HOLD_LABEL):
+            held = [*labels, label]
+            self.assertEqual(select_candidates(RIV, profile, [riv_issue(84, labels=held)]), [])
+            self.assertFalse(gate_allows(RIV, "RIV-084", 84, set(held), names))
+        self.assertEqual(len(select_candidates(RIV, profile, [riv_issue(84, labels=labels)])), 1)
+
     def test_returned_before_launch(self) -> None:
         runner = TicketRunner(state_dir=self.state_dir, profiles={}, target_repos=[],
                               max_tickets=1, poll_seconds=0)
