@@ -211,7 +211,7 @@ def read_tag_deliveries(root, scope, *, git_fn=None, git_bytes_fn=None):
     )
     ref_output = runner(
         "for-each-ref",
-        "--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)",
+        "--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)%09.",
         "refs/tags/v*",
     )
     tags = []
@@ -219,9 +219,12 @@ def read_tag_deliveries(root, scope, *, git_fn=None, git_bytes_fn=None):
         if not line:
             continue
         parts = line.split("\t")
-        if len(parts) != 5:
-            continue
-        ref_name, obj_type, obj_sha, peeled_type, peeled_sha = parts
+        if len(parts) != 6 or parts[5] != ".":
+            raise ValueError(
+                f"{scope} 無法解析 git for-each-ref 輸出：{line!r} / "
+                f"Cannot parse git for-each-ref output: {line!r}"
+            )
+        ref_name, obj_type, obj_sha, peeled_type, peeled_sha, _ = parts
         if not ref_name.startswith("refs/tags/"):
             continue
         tag_name = ref_name[len("refs/tags/"):]
@@ -460,6 +463,37 @@ def _tag_prefixes(ticket, old_version):
     return f"{ticket} ", f"{ticket} "
 
 
+def verify_delivery_record(
+    deliveries,
+    ticket,
+    version,
+    *,
+    label_zh="docs/development/deliveries.md",
+    label_en="docs/development/deliveries.md",
+    zh_prefix=None,
+    en_prefix=None,
+):
+    zh_prefix = f"{ticket} " if zh_prefix is None else zh_prefix
+    en_prefix = f"{ticket} " if en_prefix is None else en_prefix
+    parsed = parse_delivery_blocks(deliveries, label_zh, label_en, ticket)
+    matching = [record for _, record in parsed if record["version"] == version]
+    if len(matching) != 1 or ticket not in matching[0]["work_ids"] or matching[0].get("not_shipped") is True:
+        raise ValueError(
+            f"{zh_prefix}{label_zh} 未包含版本 {version} 的唯一有效紀錄（票號 {ticket}） / "
+            f"{en_prefix}{label_en} must have exactly one valid record for version {version} naming {ticket}"
+        )
+    return matching[0]
+
+
+def verify_changelog_version(changelog, version, scope):
+    matches = re.findall(rf"(?m)^## {re.escape(version)}(?:\s|$)", changelog)
+    if len(matches) != 1:
+        raise ValueError(
+            f"{scope} CHANGELOG.md 須有且僅有一筆版本 {version} 的標題（目前有 {len(matches)} 筆） / "
+            f"{scope} CHANGELOG.md must have exactly one heading for version {version} (found {len(matches)})"
+        )
+
+
 def verify_tagged_release(root, ticket, version, commit, *, old_version=None):
     zh_prefix, en_prefix = _tag_prefixes(ticket, old_version)
     if not version or not SEMVER.fullmatch(version):
@@ -497,18 +531,15 @@ def verify_tagged_release(root, ticket, version, commit, *, old_version=None):
         source_zh=f"標籤 {tag}",
         source_en=f"tag {tag}",
     )
-    parsed = parse_delivery_blocks(
+    verify_delivery_record(
         deliveries,
-        f"標籤 {tag} 的 docs/development/deliveries.md",
-        f"tag {tag} docs/development/deliveries.md",
         ticket,
+        version,
+        label_zh=f"標籤 {tag} 的 docs/development/deliveries.md",
+        label_en=f"tag {tag} docs/development/deliveries.md",
+        zh_prefix=zh_prefix,
+        en_prefix=en_prefix,
     )
-    matching = [record for _, record in parsed if record["version"] == version]
-    if len(matching) != 1 or ticket not in matching[0]["work_ids"] or matching[0].get("not_shipped") is True:
-        raise ValueError(
-            f"{zh_prefix}標籤 {tag} 的交付紀錄未包含版本 {version} 的有效紀錄（票號 {ticket}） / "
-            f"{en_prefix}tag {tag} delivery record does not name {ticket} for version {version}"
-        )
     return deliveries
 
 

@@ -640,7 +640,9 @@ def plan_release(args):
             tagged_work_ids=tagged_work_ids,
         )
     deliveries = deliveries_base.rstrip() + "\n\n" + block + "\n"
+    release_guard.verify_changelog_version(changelog, version, scope)
     for row in selected:
+        release_guard.verify_delivery_record(deliveries, row["id"], version)
         tickets.check_released(row, version, deliveries)
         _check_selected_body(rows, row, version)
     new = {"VERSION": version + "\n", "CHANGELOG.md": changelog,

@@ -696,3 +696,36 @@ with patch.object(release, "ROOT", worktree), \\
         self.assertIn("0.32.0", stderr)
         self.assertIn(f"mark-released RIV-092 0.32.0 {tag_short}", stderr)
         self.assertNotIn("v0.31.1", self.run_git(self.root, "tag", "--list").splitlines())
+
+    def test_lightweight_last_tag_not_skipped_and_malformed_for_each_ref_refused(self):
+        base = self.run_git(self.root, "rev-parse", "main")
+        self.run_git(self.root, "checkout", "-q", "--detach", base)
+        (self.root / "docs/development/deliveries.md").write_text(
+            '# Deliveries\n\n'
+            '```json\n{"version": "0.32.0", "delivered_on": "2026-12-29", '
+            '"verified_on": null, "work_ids": ["RIV-092"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git(self.root, "add", "docs/development/deliveries.md")
+        self.run_git(self.root, "commit", "-qm", "release: 0.32.0 — Lightweight tag")
+        tag_short = self.run_git(self.root, "rev-parse", "--short", "HEAD")
+        self.run_git(self.root, "tag", "v0.32.0")
+        self.run_git(self.root, "checkout", "-q", "feat/riv-092")
+
+        records, _ = release_guard.read_tag_deliveries(
+            self.root, "RIV-092", git_fn=release.git, git_bytes_fn=release.git_bytes,
+        )
+        self.assertIn("0.32.0", {rec["version"] for _, rec in records})
+
+        code, stderr = self.run_release("--kind", "fix", "--title", "Lightweight tag check")
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("0.32.0", stderr)
+        self.assertIn(f"mark-released RIV-092 0.32.0 {tag_short}", stderr)
+        self.assertNotIn("v0.31.1", self.run_git(self.root, "tag", "--list").splitlines())
+
+        with self.assertRaises(ValueError):
+            release_guard.read_tag_deliveries(
+                self.root,
+                "RIV-092",
+                git_fn=lambda *args: "refs/tags/v0.32.0\tcommit\t" + "a" * 40,
+            )

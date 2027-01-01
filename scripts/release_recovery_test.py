@@ -720,3 +720,48 @@ class ReleaseRecoveryTests(unittest.TestCase):
             for entry in directory.iterdir() if entry.name.endswith(".tmp")
         ]
         self.assertEqual(leftovers, [])
+
+    def test_plan_release_refuses_duplicate_proposed_version_in_ledger_or_changelog(self):
+        cases = (
+            (
+                "ledger_other_ticket",
+                "docs/development/deliveries.md",
+                '# Deliveries\n\n'
+                '```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+                '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n\n'
+                '```json\n{"version": "0.32.0", "delivered_on": "2026-12-29", '
+                '"verified_on": null, "work_ids": ["RIV-999"]}\n```\n',
+                "deliveries.md",
+            ),
+            (
+                "ledger_not_shipped",
+                "docs/development/deliveries.md",
+                '# Deliveries\n\n'
+                '```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+                '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n\n'
+                '```json\n{"version": "0.32.0", "not_shipped": true, '
+                '"work_ids": ["RIV-092"]}\n```\n',
+                "deliveries.md",
+            ),
+            (
+                "changelog_heading",
+                "CHANGELOG.md",
+                "# Changelog\n\n## Unreleased\n\n## 0.32.0 — Existing — 2026-12-29\n\n"
+                "- RIV-999 existing\n\n## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n",
+                "CHANGELOG.md",
+            ),
+        )
+        for case_name, relative, content, expected_token in cases:
+            with self.subTest(case=case_name):
+                self.setUp()
+                new_sha = self.commit_file(relative, content, f"RIV-092 {case_name}\n\nWritten by: claude (m)")
+                db = self.load_db()
+                db["prs"][0]["headRefOid"] = new_sha
+                db["pr_commits"].append(self.pr_commit_entry(new_sha, "2026-12-29T01:30:00Z"))
+                self.save_db(db)
+                before = self.snapshot()
+                code, stderr = self.run_release()
+                self.assertEqual(code, 1, stderr)
+                self.assertIn("0.32.0", stderr)
+                self.assertIn(expected_token, stderr)
+                self.assertEqual(self.snapshot(), before)
