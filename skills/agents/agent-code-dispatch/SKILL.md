@@ -19,7 +19,7 @@ description: >
   (gstack-codex); 3+ independent investigations in parallel (agent-dispatch); an LLM
   provider inside a product app (that is the app's own provider code).
 tags: [workflow, agents]
-version: 2.13.0
+version: 2.14.0
 languages: all
 ---
 
@@ -580,23 +580,15 @@ Owner 2026-12-23: 「Codex, gemini, claude, qwen 四人之間寫的要互審，�
   exact review comment, acceptance comment, pull request body, and commit lines. Only a
   full pass permits a merge. When a review requests changes, Claude confirms or rejects
   each required change on the failed lines, as in step 5a.
-- Where to post: the main session posts the review; a read-only reviewer cannot. Post the full text,
-  with the reviewer line and the verdict, as a comment on the pull request
-  (`gh pr comment <n> --body-file <file>`) and as a comment on the ticket's issue
-  (`gh issue comment <n> --body-file <file>`; where the tickets are not GitHub issues, on
-  the ticket's record in the repo's tracker). Add the model from the run log when the
-  reviewer wrote `model unknown`. Wait a few seconds between two comments: GitHub
-  refuses comments that come too fast. Under the 2026-12-23 rule the owner read the review
-  when closing the issue. A legacy review
-  without items posts with a warning and cannot authorize a merge.
-
-Repos with the `sk pr` helper (such as rivendell) can run and post GitHub reviews with
-these commands. For a Codex review, include the writer's run record path in the focus file,
-and read the log beside the output at `review.md.log`. For a Claude review, write
-`review.md` directly. Use `sk pr post` for GitHub tickets to post either review:
-
-    sk pr review --ticket "$ticket" --writer "$writer" --base origin/main --focus-file focus.md --out review.md
-    sk pr post --ticket "$ticket" --pr "$number" --file review.md
+- Start with clean tracked files. Before reading, a manual reviewer runs
+  `sk pr form --ticket "$ticket" --reviewer "claude (<model>)" --out review.md`.
+  Keep the generated Reviewer, Ticket and Commit lines. Fill all five items and add the verdict.
+  For Codex, include the writer's run record path in focus.md and run
+  `sk pr review --ticket "$ticket" --writer "$writer" --base origin/main --focus-file focus.md --out review.md`.
+  Check review.md.log for the model.
+- The main session runs `sk pr post --ticket "$ticket" --pr "$number" --file review.md`
+  for the PR and linked GitHub issue. Copy the review to the ticket record for other trackers.
+  If a commit is missing from the review, start a new review. Never update the hash by hand.
 
 ### 6. Decide
 
@@ -677,7 +669,7 @@ Claude's reading, not yet confirmed by the owner:
      directory, using that repo's ticket pattern in `scripts/gate-repos.json` (or `[A-Z][A-Z0-9]*-\d+` when unlisted).
      For one ticket the PR body must have a `Ticket: <ID>` line, or a `refs #<n>` line with the ticket ID in the first 10 lines. Each writer needs a different executor
      to review their part. Two writers on one ticket need two distinct reviewers. Each reviewer's
-     latest review for that ticket must pass after its last non-exempt commit. Then update the local main from origin. If main moved
+     latest review for that ticket must pass and cover every non-exempt commit for that ticket. Then update the local main from origin. If main moved
      between the release and the merge and GitHub reports a conflict, stop and tell the
      user. If an unmerged branch already has a version not in `origin/main` and a product
      file changed after that tag, `scripts/release.py` can tag a newer version that
@@ -797,7 +789,7 @@ proxy starts on the first qwen run and keeps running; stop it with `proxy stop`.
   rivendell, the hook directs the user to that repo's own acceptance tool (`sk tickets accept`
   is rivendell only). For one ticket, both merge and acceptance with `--pr` require a PR body line like
   `Ticket: RIV-055, refs #68.`, or a `refs #<n>` line with the ticket ID in the first 10 lines.
-- Repo-level `scripts/pr_flow.py`: runs `sk pr open` (rivendell only), `sk pr review`,
+- Repo-level `scripts/pr_flow.py`: runs `sk pr open` (rivendell only), `sk pr form`, `sk pr review`,
   `sk pr post`, and `sk pr merge` in the current repo.
 
 - `scripts/code-run`: launcher (executor choice, proxy lifecycle, run directory).
