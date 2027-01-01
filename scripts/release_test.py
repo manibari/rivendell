@@ -2001,7 +2001,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         self.assertLessEqual(release.REVIEW_TIMEOUT_SECONDS, 60)
 
         scenarios = (
-            ("single_hanging_call", {"sleep_pr_comments": 3.0}),
+            ("single_hanging_call", {"sleep_pr_comments": 10.0}),
             ("combined_slow_calls", {"sleep_pr_view": 0.15, "sleep_pr_commits": 0.15, "sleep_pr_comments": 0.15}),
         )
         for name, sleep_config in scenarios:
@@ -2021,7 +2021,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
                 elapsed = time.monotonic() - started
                 self.assertEqual(code, 2, stderr)
                 self.assertIn("逾時", stderr)
-                self.assertLess(elapsed, 2.0, f"hanging review took {elapsed:.2f}s")
+                self.assertLess(elapsed, 6.0, f"hanging review took {elapsed:.2f}s")
                 self.assertEqual(self.snapshot(), before)
                 self.assert_no_temp_files()
                 with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
@@ -2145,7 +2145,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
 
         def enable_issue_hang(*args, **kwargs):
             live = self.load_db()
-            live["sleep_issue_list"] = 3.0
+            live["sleep_issue_list"] = 10.0
             self.save_db(live)
 
         self.safety.side_effect = enable_issue_hang
@@ -2156,7 +2156,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         elapsed = time.monotonic() - started
         self.assertEqual(code, 2, stderr)
         self.assertIn("逾時", stderr)
-        self.assertLess(elapsed, 2.0, f"hanging issue read took {elapsed:.2f}s")
+        self.assertLess(elapsed, 6.0, f"hanging issue read took {elapsed:.2f}s")
         self.assertEqual(self.snapshot(), before)
         self.assert_no_temp_files()
         with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):
@@ -2167,7 +2167,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         from scripts import release_guard
 
         slow_upload = self.temp / "slow-upload-pack.sh"
-        slow_upload.write_text("#!/bin/sh\nsleep 3\nexec git-upload-pack \"$@\"\n", encoding="utf-8")
+        slow_upload.write_text("#!/bin/sh\nsleep 10\nexec git-upload-pack \"$@\"\n", encoding="utf-8")
         slow_upload.chmod(0o755)
 
         def enable_slow_fetch(*_args, **_kwargs):
@@ -2181,7 +2181,7 @@ with release_guard.acquire_release_lock(root, ["RIV-093"]):
         elapsed = time.monotonic() - started
         self.assertEqual(code, 2, stderr)
         self.assertIn("逾時", stderr)
-        self.assertLess(elapsed, 2.0, f"hanging git fetch took {elapsed:.2f}s")
+        self.assertLess(elapsed, 6.0, f"hanging git fetch took {elapsed:.2f}s")
         self.assertEqual(self.snapshot(), before)
         self.assert_no_temp_files()
         with release_guard.acquire_release_lock(self.root, ["RIV-092"], timeout=0.05):

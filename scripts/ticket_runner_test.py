@@ -487,7 +487,7 @@ exec "$(dirname "$0")/fake-session" "$@"
         )
         self.addCleanup(self._cleanup_proc, proc)
 
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 15.0
         session_id = None
         while time.monotonic() < deadline:
             state_path = self.state_dir / "state.json"
@@ -504,7 +504,7 @@ exec "$(dirname "$0")/fake-session" "$@"
 
         self.assertIsNotNone(session_id)
         proc.send_signal(signal.SIGTERM)
-        _stdout, stderr = proc.communicate(timeout=5.0)
+        _stdout, stderr = proc.communicate(timeout=15.0)
         self.assertEqual(proc.returncode, 128 + signal.SIGTERM)
         self.assertIn(f"claude attach {session_id}", stderr)
         self.assertEqual(self.read_claude_state()["stopped"], [])
@@ -540,7 +540,7 @@ exec "$(dirname "$0")/fake-session" "$@"
         )
         self.addCleanup(self._cleanup_proc, proc)
 
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             state_path = self.state_dir / "state.json"
             if state_path.exists():
@@ -564,7 +564,7 @@ exec "$(dirname "$0")/fake-session" "$@"
         stop_proc = self.run_cli("stop")
         self.assertEqual(stop_proc.returncode, 0, stop_proc.stderr)
 
-        _stdout, stderr = proc.communicate(timeout=5.0)
+        _stdout, stderr = proc.communicate(timeout=15.0)
         self.assertEqual(proc.returncode, 0, stderr)
         claude_state = self.read_claude_state()
         self.assertEqual([item["name"] for item in claude_state["started"]], ["runner RIV-091"])

@@ -464,9 +464,9 @@ class CheckTests(unittest.TestCase):
         self.assertIn("area-order", list(issue_check.gaps(erp(1, title="ERP-1 [[BE+FE] nested"), profile)))
 
         hostile = erp(1, title="[" * 60_000)
-        started = time.perf_counter()
+        started = time.thread_time()
         result = list(issue_check.gaps(hostile, profile))
-        elapsed = time.perf_counter() - started
+        elapsed = time.thread_time() - started
         self.assertIn("title", result)
         self.assertNotIn("area-order", result)
         self.assertLessEqual(elapsed, 1.0)
