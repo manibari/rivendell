@@ -433,7 +433,11 @@ def check_recorded_release(row, origin_records, branch_records, tag_records=(), 
         ("目前分支", "current branch", branch_records),
     ):
         for record in records:
-            if ticket in record["work_ids"] and record.get("not_shipped") is not True:
+            if (
+                ticket in record["work_ids"]
+                and record.get("not_shipped") is not True
+                and (record["version"], ticket) not in superseded
+            ):
                 matches.append((len(matches), record, source_zh, source_en))
     if not matches:
         return
@@ -488,13 +492,21 @@ def plan_release(args):
     scope = ", ".join(args.ticket)
     staged = check_version.git_nul(git, "diff", "--cached", "--no-renames", "--name-only", "--", *FILES, "TODOS.md")
     if staged:
-        restore_files = " ".join(FILES)
+        staged_names = ", ".join(staged)
+        if release_guard.is_stopped_release_leftover(ROOT, staged, scope, git_fn=git):
+            restore_files = " ".join(FILES)
+            raise ValueError(
+                f"{scope} 發布檔案有尚未提交的暫存變更（{staged_names}），未自動復原；"
+                f"若為未完成發布請先復原三個發布檔案：git restore --source=HEAD --staged --worktree -- {restore_files} / "
+                f"Release files have staged changes: {staged_names}; "
+                f"if from an unfinished release, restore them first: "
+                f"git restore --source=HEAD --staged --worktree -- {restore_files}"
+            )
         raise ValueError(
-            f"{scope} 發布檔案有尚未提交的暫存變更（{', '.join(staged)}），未自動復原；"
-            f"若為未完成發布請先復原三個發布檔案：git restore --source=HEAD --staged --worktree -- {restore_files} / "
-            f"Release files have staged changes: {', '.join(staged)}; "
-            f"if from an unfinished release, restore them first: "
-            f"git restore --source=HEAD --staged --worktree -- {restore_files}"
+            f"{scope} 發布檔案有尚未提交的暫存變更（{staged_names}），未自動復原；"
+            f"請先提交或保留這些變更 / "
+            f"Release files have staged changes ({staged_names}); not restored automatically; "
+            f"commit or keep these changes first"
         )
     require_regular_release_files(args.ticket)
     rows = tickets.read_tickets()
@@ -503,12 +515,19 @@ def plan_release(args):
     dirty_release = check_version.git_nul(git, "diff", "--no-renames", "--name-only", "--", *FILES)
     if dirty_release:
         dirty_names = ", ".join(dirty_release)
-        restore_files = " ".join(FILES)
+        if release_guard.is_stopped_release_leftover(ROOT, dirty_release, scope, git_fn=git):
+            restore_files = " ".join(FILES)
+            raise ValueError(
+                f"{scope} 發布檔案有未提交的變更（{dirty_names}），未寫入任何檔案、也未自動復原；"
+                f"請先復原三個發布檔案：git restore --source=HEAD --staged --worktree -- {restore_files} / "
+                f"Release files have uncommitted changes ({dirty_names}); nothing written and not restored automatically; "
+                f"restore the three release files first: git restore --source=HEAD --staged --worktree -- {restore_files}"
+            )
         raise ValueError(
             f"{scope} 發布檔案有未提交的變更（{dirty_names}），未寫入任何檔案、也未自動復原；"
-            f"請先復原三個發布檔案：git restore --source=HEAD --staged --worktree -- {restore_files} / "
+            f"請先提交或保留這些變更 / "
             f"Release files have uncommitted changes ({dirty_names}); nothing written and not restored automatically; "
-            f"restore the three release files first: git restore --source=HEAD --staged --worktree -- {restore_files}"
+            f"commit or keep these changes first"
         )
     old = {name: (ROOT / name).read_text(encoding="utf-8") for name in FILES}
     previous = old["VERSION"].strip()
@@ -526,9 +545,9 @@ def plan_release(args):
     require_clean_product_files(args.ticket)
     origin_main = release_guard.resolve_origin_main(ROOT, scope, fetch=True, git_fn=git)
     origin_state = release_guard.read_origin_main_state(ROOT, origin_main, scope)
-    origin_version, _, origin_records = origin_state
-    tag_records, tag_not_shipped = release_guard.read_newer_tag_deliveries(
-        ROOT, origin_version, scope, git_fn=git, git_bytes_fn=git_bytes,
+    _, _, origin_records = origin_state
+    tag_records, tag_not_shipped = release_guard.read_tag_deliveries(
+        ROOT, scope, git_fn=git, git_bytes_fn=git_bytes,
     )
     branch_records = [
         record

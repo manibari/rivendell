@@ -579,12 +579,15 @@ with patch.object(release, "ROOT", worktree), \\
             bytes_calls.append(args[:2])
             return real_git_bytes(*args, **kwargs)
 
-        records, _ = release_guard.read_newer_tag_deliveries(
-            self.root, "0.31.0", "RIV-092", git_fn=spy_git, git_bytes_fn=spy_git_bytes,
+        records, _ = release_guard.read_tag_deliveries(
+            self.root, "RIV-092", git_fn=spy_git, git_bytes_fn=spy_git_bytes,
         )
         self.assertEqual(git_calls, ["for-each-ref"])
         self.assertEqual(bytes_calls, [("cat-file", "--batch")])
-        self.assertEqual({rec["version"] for _, rec in records}, {"0.32.0", "0.33.0", "0.34.0"})
+        self.assertEqual(
+            {rec["version"] for _, rec in records},
+            {"0.31.0", "0.32.0", "0.33.0", "0.34.0"},
+        )
 
         real_subproc_run = subprocess.run
 
@@ -600,3 +603,96 @@ with patch.object(release, "ROOT", worktree), \\
             with self.assertRaises(tickets.TicketsUnreadable) as ctx:
                 release.plan_release_in_lock(args, timeout=0.05)
         self.assertIn("逾時", str(ctx.exception))
+
+    def test_older_patch_tag_after_main_minor_release_refuses_and_not_shipped_excluded(self):
+        base = self.run_git(self.root, "rev-parse", "main")
+        self.run_git(self.root, "checkout", "-q", "--detach", base)
+        (self.root / "VERSION").write_text("0.31.1\n", encoding="utf-8")
+        (self.root / "docs/development/deliveries.md").write_text(
+            '# Deliveries\n\n'
+            '```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+            '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n\n'
+            '```json\n{"version": "0.31.1", "delivered_on": "2026-12-29", '
+            '"verified_on": null, "work_ids": ["RIV-092"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git(self.root, "add", "VERSION", "docs/development/deliveries.md")
+        self.run_git(self.root, "commit", "-qm", "release: 0.31.1 — Stopped patch")
+        patch_short = self.run_git(self.root, "rev-parse", "--short", "HEAD")
+        self.run_git(self.root, "tag", "-a", "v0.31.1", "-m", "0.31.1 — Stopped patch")
+
+        self.run_git(self.root, "checkout", "-q", "main")
+        (self.root / "VERSION").write_text("0.32.0\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## Unreleased\n\n"
+            "## 0.32.0 — Other feature — 2026-12-29\n\n- RIV-099 OTHER: Other\n\n"
+            "## 0.31.0 — Base — 2026-12-28\n\n- RIV-067 BASE: Base\n",
+            encoding="utf-8",
+        )
+        (self.root / "docs/development/deliveries.md").write_text(
+            '# Deliveries\n\n'
+            '```json\n{"version": "0.31.0", "delivered_on": "2026-12-28", '
+            '"verified_on": null, "work_ids": ["RIV-067"]}\n```\n\n'
+            '```json\n{"version": "0.32.0", "delivered_on": "2026-12-29", '
+            '"verified_on": null, "work_ids": ["RIV-099"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git(self.root, "add", "VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
+        self.run_git(self.root, "commit", "-qm", "release: 0.32.0 — Other feature")
+        self.run_git(self.root, "tag", "-a", "v0.32.0", "-m", "0.32.0 — Other feature")
+        self.run_git(self.root, "push", "-q", "origin", "main", "refs/tags/v0.32.0")
+
+        self.run_git(self.root, "checkout", "-qB", "feat/riv-092", "main")
+        new_head = self.commit_file(
+            "scripts/feature.py", "value = 3\n", "RIV-092 work\n\nWritten by: claude (m)",
+        )
+        db = self.load_db()
+        db["prs"][0]["headRefOid"] = new_head
+        db["pr_commits"] = [self.pr_commit_entry(new_head, "2026-12-29T03:00:00Z")]
+        db["pr_comments"] = [self.review_comment("codex", "2026-12-29T04:00:00Z")]
+        self.save_db(db)
+
+        code, stderr = self.run_release()
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("0.31.1", stderr)
+        self.assertIn(f"mark-released RIV-092 0.31.1 {patch_short}", stderr)
+        self.assertNotIn("v0.33.0", self.run_git(self.root, "tag", "--list").splitlines())
+
+        self.run_git(self.root, "checkout", "-q", "--detach", base)
+        (self.root / "docs/development/deliveries.md").write_text(
+            '# Deliveries\n\n'
+            '```json\n{"version": "0.31.1", "not_shipped": true, "work_ids": ["RIV-092"]}\n```\n\n'
+            '```json\n{"version": "0.31.2", "work_ids": ["RIV-998"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git(self.root, "add", "docs/development/deliveries.md")
+        self.run_git(self.root, "commit", "-qm", "release: 0.31.2 — Mark 0.31.1 not shipped")
+        self.run_git(self.root, "tag", "-a", "v0.31.2", "-m", "0.31.2 — Mark 0.31.1 not shipped")
+        self.run_git(self.root, "checkout", "-q", "feat/riv-092")
+
+        code, stderr = self.run_release("--dry-run")
+        self.assertEqual(code, 0, stderr)
+
+    def test_branch_with_same_name_as_tag_does_not_hide_tag_delivery(self):
+        base = self.run_git(self.root, "rev-parse", "main")
+        self.run_git(self.root, "checkout", "-q", "--detach", base)
+        (self.root / "docs/development/deliveries.md").write_text(
+            '# Deliveries\n\n'
+            '```json\n{"version": "0.32.0", "delivered_on": "2026-12-29", '
+            '"verified_on": null, "work_ids": ["RIV-092"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git(self.root, "add", "docs/development/deliveries.md")
+        self.run_git(self.root, "commit", "-qm", "release: 0.32.0 — Stopped release")
+        tag_short = self.run_git(self.root, "rev-parse", "--short", "HEAD")
+        self.run_git(self.root, "tag", "-a", "v0.32.0", "-m", "0.32.0 — Stopped release")
+        self.run_git(self.root, "branch", "v0.32.0", "main")
+        self.run_git(self.root, "checkout", "-q", "feat/riv-092")
+
+        code, stderr = self.run_release("--kind", "fix", "--title", "Same name branch")
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("RIV-092", stderr)
+        self.assertIn("0.32.0", stderr)
+        self.assertIn(f"mark-released RIV-092 0.32.0 {tag_short}", stderr)
+        self.assertNotIn("v0.31.1", self.run_git(self.root, "tag", "--list").splitlines())

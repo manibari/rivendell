@@ -202,31 +202,33 @@ def _parse_batch_blobs(output, specs):
     return blobs
 
 
-def read_newer_tag_deliveries(root, origin_version, scope, *, git_fn=None, git_bytes_fn=None):
+def read_tag_deliveries(root, scope, *, git_fn=None, git_bytes_fn=None):
     runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
     bytes_runner = (
         git_bytes_fn
         if git_bytes_fn is not None
         else (lambda *args, input_bytes=None: _git_run_bytes(root, *args, input_bytes=input_bytes))
     )
-    origin_tuple = _version_tuple(origin_version)
     ref_output = runner(
         "for-each-ref",
-        "--format=%(refname:short)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)",
+        "--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)",
         "refs/tags/v*",
     )
-    newer_tags = []
+    tags = []
     for line in ref_output.splitlines():
         if not line:
             continue
         parts = line.split("\t")
         if len(parts) != 5:
             continue
-        ref_short, obj_type, obj_sha, peeled_type, peeled_sha = parts
-        if not ref_short.startswith("v"):
+        ref_name, obj_type, obj_sha, peeled_type, peeled_sha = parts
+        if not ref_name.startswith("refs/tags/"):
             continue
-        version = ref_short[1:]
-        if not SEMVER.fullmatch(version) or _version_tuple(version) <= origin_tuple:
+        tag_name = ref_name[len("refs/tags/"):]
+        if not tag_name.startswith("v"):
+            continue
+        version = tag_name[1:]
+        if not SEMVER.fullmatch(version):
             continue
         if obj_type == "commit":
             commit_sha = obj_sha
@@ -234,17 +236,17 @@ def read_newer_tag_deliveries(root, origin_version, scope, *, git_fn=None, git_b
             commit_sha = peeled_sha
         else:
             continue
-        newer_tags.append((version, commit_sha))
-    if not newer_tags:
+        tags.append((version, commit_sha))
+    if not tags:
         return [], set()
     batch_input = "".join(
-        f"{commit_sha}:docs/development/deliveries.md\n" for _, commit_sha in newer_tags
+        f"{commit_sha}:docs/development/deliveries.md\n" for _, commit_sha in tags
     ).encode("utf-8")
     batch_output = bytes_runner("cat-file", "--batch", input_bytes=batch_input)
-    blobs = _parse_batch_blobs(batch_output, newer_tags)
+    blobs = _parse_batch_blobs(batch_output, tags)
     own_records = []
     not_shipped_pairs = set()
-    for version, commit_sha in newer_tags:
+    for version, commit_sha in tags:
         raw = blobs.get((version, commit_sha))
         if raw is None:
             continue
@@ -643,6 +645,52 @@ def classify_worktree_files(root, old, new):
         else:
             changed.append(name)
     return safe, changed
+
+
+def is_stopped_release_leftover(root, changed_files, scope, *, git_fn=None):
+    if not changed_files or not set(changed_files).issubset(FILES):
+        return False
+    runner = git_fn if git_fn is not None else (lambda *args: git_run(root, *args))
+    try:
+        parent_parts = runner("rev-list", "--parents", "-n", "1", "HEAD").split()
+        if len(parent_parts) != 2:
+            return False
+        head_commit, parent_commit = parent_parts
+        diff_output = runner(
+            "diff-tree", "-z", "--no-commit-id", "--name-only", "--no-renames", "-r", head_commit,
+        )
+        committed_files = {entry for entry in diff_output.split("\0") if entry}
+        if committed_files != set(FILES):
+            return False
+        head_texts = {name: read_git_blob(root, head_commit, name, scope) for name in FILES}
+        head_version = head_texts["VERSION"].strip()
+        if not SEMVER.fullmatch(head_version):
+            return False
+        tag_commit = runner("rev-parse", "--verify", f"refs/tags/v{head_version}^{{commit}}")
+        if tag_commit != head_commit:
+            return False
+        parsed = parse_delivery_blocks(
+            head_texts["docs/development/deliveries.md"],
+            "HEAD 的 docs/development/deliveries.md",
+            "HEAD docs/development/deliveries.md",
+            scope,
+        )
+        if not any(
+            record["version"] == head_version and record.get("not_shipped") is not True
+            for _, record in parsed
+        ):
+            return False
+        parent_texts = {name: read_git_blob(root, parent_commit, name, scope) for name in FILES}
+        _, changed_worktree = classify_worktree_files(root, parent_texts, head_texts)
+        if changed_worktree:
+            return False
+        for name in FILES:
+            index_text = read_git_blob(root, "", name, scope)
+            if index_text not in (parent_texts[name], head_texts[name]):
+                return False
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def format_recovery(version, ticket_ids, commit, exc, *, restore_files=None):

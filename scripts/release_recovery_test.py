@@ -632,6 +632,55 @@ class ReleaseRecoveryTests(unittest.TestCase):
         ]
         self.assertEqual(leftovers, [])
 
+    def test_plan_release_restore_command_only_for_stopped_release_leftover(self):
+        restore_cmd = (
+            "git restore --source=HEAD --staged --worktree -- "
+            "VERSION CHANGELOG.md docs/development/deliveries.md"
+        )
+        for step in ("after_c", "in_d"):
+            with self.subTest(leftover_step=step):
+                self.setUp()
+                self._stop_at_step(step, ())
+                code, stderr = self.run_release()
+                self.assertEqual(code, 1, stderr)
+                self.assertIn(restore_cmd, stderr)
+                self.run_git(self.root, *restore_cmd.split()[1:])
+                self.assertEqual(self.run_git(self.root, "status", "--porcelain", "--untracked-files=no"), "")
+
+        for head_kind in ("branch", "release_commit"):
+            for name in release.FILES:
+                for staged in (False, True):
+                    with self.subTest(head_kind=head_kind, file=name, staged=staged):
+                        self.setUp()
+                        if head_kind == "release_commit":
+                            self._stop_at_step("after_c", ())
+                            self.run_git(
+                                self.root, "restore", "--source=HEAD", "--staged", "--worktree",
+                                "--", *release.FILES,
+                            )
+                        path = self.root / name
+                        original = path.read_text(encoding="utf-8")
+                        edited = "9.9.9\n" if name == "VERSION" else original + "\n# unrelated edit\n"
+                        path.write_text(edited, encoding="utf-8")
+                        if staged:
+                            self.run_git(self.root, "add", name)
+                        before = self.snapshot()
+                        code, stderr = self.run_release()
+                        self.assertEqual(code, 1, stderr)
+                        self.assertIn(name, stderr)
+                        self.assertNotIn("git restore", stderr)
+                        self.assertNotIn("git checkout", stderr)
+                        self.assertNotIn("git reset", stderr)
+                        self.assertEqual(self.snapshot(), before)
+                        self.assertEqual(path.read_text(encoding="utf-8"), edited)
+
+                        if head_kind == "release_commit" and staged:
+                            self.run_git(self.root, "restore", "--source=HEAD", "--worktree", "--", name)
+                            code, stderr = self.run_release()
+                            self.assertEqual(code, 1, stderr)
+                            self.assertIn(name, stderr)
+                            self.assertNotIn("git restore", stderr)
+
         # 2. Interrupted write during temp file write leaves old complete file and no temp file.
         self.setUp()
         old_changelog = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
