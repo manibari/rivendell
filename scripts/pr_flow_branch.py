@@ -13,6 +13,7 @@ else:
 
 RELEASE_FILES = frozenset((*release.FILES, "TODOS.md"))
 WARNING_LIMIT = 5
+COMMIT_REQUIRED_FROM = "2027-01-01T16:00:00Z"
 RELEASE = re.compile(r"^(release: |docs: ticket snapshot after )")
 
 
@@ -95,7 +96,7 @@ def parse_timestamp(flow, value):
         raise flow.tickets.TicketsUnreadable(f"時間資料格式錯誤 / Invalid timestamp: {value}") from exc
 
 
-def reviews(flow, key, names, commits, comments, report, multi, *, git_dir=None):
+def reviews(flow, key, names, commits, comments, report, multi, *, entries, created, git_dir=None):
     latest = {}
     untagged = False
     for comment in comments:
@@ -139,17 +140,28 @@ def reviews(flow, key, names, commits, comments, report, multi, *, git_dir=None)
         if not flow.parse_form(body)[1]:
             raise ValueError(f"審查要求修改（{reviewer}） / Review requests changes ({reviewer})")
     report("列點全數通過 / All review items passed")
-    dates = []
-    for commit_item in commits:
-        if not multi and release_only(commit_item["message"], commit_item["sha"], git_dir=git_dir):
+    legacy = {}
+    for reviewer, (when, body) in latest.items():
+        commit = flow.form_commit(body)
+        if commit:
+            check_coverage(entries, commit, reviewer, key, multi, git_dir)
             continue
-        committer = commit_item.get("committer")
-        date_value = committer.get("date") if isinstance(committer, dict) else None
-        dates.append(parse_timestamp(flow, date_value))
-    if dates:
-        newest = max(dates)
-        if min(when for when, _ in latest.values()) <= newest:
-            stale = sorted(reviewer for reviewer, (when, _) in latest.items() if when <= newest)
+        # An existing comment also puts an upper bound on PR creation time.
+        opened = parse_timestamp(flow, created) if created is not None else when
+        if opened >= timestamp(COMMIT_REQUIRED_FROM):
+            raise ValueError(f"{reviewer} 的審查缺少 Commit:，請用 sk pr form 重新審查後用 sk pr post 發布")
+        sys.stderr.write(f"警告：{key} 的 {reviewer} 審查缺少 Commit:，沿用舊版時間檢查\n")
+        legacy[reviewer] = when
+    if legacy:
+        dates = []
+        for entry in commits:
+            item = entry["commit"]
+            if not multi and release_only(item["message"], entry["sha"], git_dir=git_dir):
+                continue
+            committer = item.get("committer")
+            dates.append(parse_timestamp(flow, committer.get("date") if isinstance(committer, dict) else None))
+        stale = sorted(name for name, when in legacy.items() if dates and when <= max(dates))
+        if stale:
             raise ValueError(
                 f"審查已過期（{'、'.join(stale)}） / "
                 f"Review predates or matches latest commit ({', '.join(stale)})"
@@ -200,16 +212,9 @@ def review_commits(args):
                      if mentions(row.partition(" ")[2], args.ticket))
 
 
-def post_target(flow, args, repo, body, legacy):
+def post_target(flow, args, repo, body, legacy, pr):
     key = args.ticket
-    if legacy and repo in (None, flow.RIVENDELL):
-        # Legacy comments need only the declaration lines.
-        query = '[((.body // "") | split("\\n") | map(select(startswith("Ticket:"))))]'
-        lines, = flow.tickets.gh_json(["api", f"repos/{{owner}}/{{repo}}/pulls/{args.pr}", "--jq", query])
-        description = "\n".join(lines)
-    else:
-        pr = flow.tickets.gh_json(["pr", "view", str(args.pr), "--json", "body"])
-        description = pr["body"] or ""
+    description = pr["body"] or ""
     multi = flow.multiple(description)
     label = flow.form_ticket(body)
     if (multi or label) and label != key:
@@ -261,6 +266,36 @@ def clean_merge(entry, *, git_dir=None):
         return False
 
 
+def exempt(entry, git_dir):
+    if len(entry.get("parents", [])) >= 2:
+        return clean_merge(entry, git_dir=git_dir)
+    return release_only(entry["commit"]["message"], entry["sha"], git_dir=git_dir)
+
+
+def uncovered(entries, commit, git_dir):
+    by_sha = {entry["sha"]: entry for entry in entries}
+    reached = set()
+    pending = [commit]
+    while pending:
+        sha = pending.pop()
+        if sha in reached or sha not in by_sha:
+            continue
+        reached.add(sha)
+        pending.extend(parent["sha"] for parent in by_sha[sha].get("parents", []))
+    return [entry for entry in entries if entry["sha"] not in reached and not exempt(entry, git_dir)]
+
+
+def check_coverage(entries, commit, reviewer, key, multi, git_dir):
+    missing = uncovered(entries, commit, git_dir)
+    if multi:
+        missing = [entry for entry in missing if mentions(entry["commit"]["message"], key)]
+    if missing or not any(entry["sha"] == commit for entry in entries):
+        details = "、".join(entry["sha"] + " " + entry["commit"]["message"].partition("\n")[0]
+                           for entry in missing)
+        raise ValueError(f"{key} 審查者 {reviewer} 已讀 {commit}，"
+                         + (f"尚未審查：{details}" if details else "該提交不在 PR 中"))
+
+
 def group(flow, pr, body_names, entries, *, git_dir=None):
     groups = {key: (set(), []) for key in sorted(flow.declared_tickets(pr["body"]))}
     errors = []
@@ -269,10 +304,7 @@ def group(flow, pr, body_names, entries, *, git_dir=None):
     for entry in entries:
         commit = entry["commit"]
         message = commit["message"]
-        if len(entry.get("parents", [])) >= 2:
-            if clean_merge(entry, git_dir=git_dir):
-                continue
-        elif release_only(message, entry["sha"], git_dir=git_dir):
+        if exempt(entry, git_dir):
             continue
         ref = entry["sha"][:7] + " " + message.partition("\n")[0]
         keys = [key for key in groups if mentions(message, key)]
@@ -287,7 +319,7 @@ def group(flow, pr, body_names, entries, *, git_dir=None):
             errors.append(f"{keys} 作者不明 / Missing or unknown writer: {ref}")
         for key in keys:
             groups[key][0].update(names)
-            groups[key][1].append(commit)
+            groups[key][1].append(entry)
     # A writer listed only in the body has no narrower attribution.
     unknown = body_names.difference(*(names for names, _ in groups.values()))
     for key, (names, commits) in groups.items():
@@ -315,7 +347,8 @@ def require_reviews(flow, pr_number, ids, report=None, *, git_dir=None):
                 f"PR #{number} 的目標分支「{base or '未知'}」必須是儲存庫的預設分支「{default or '未知'}」"
             )
         notify("PR 與票號通過 / PR and ticket passed")
-        groups = flow.writers(number, pr, git_dir=git_dir)
+        entries = flow.pull_entries(number, pr)
+        groups = flow.writers(number, pr, git_dir=git_dir, entries=entries)
         multi = len(ids) > 1
         if not multi:
             groups = {ids[0]: groups}
@@ -326,7 +359,8 @@ def require_reviews(flow, pr_number, ids, report=None, *, git_dir=None):
             def progress(message):
                 notify(f"{key} {message}" if multi else message)
             try:
-                reviews(flow, key, names, commits, comments, progress, multi, git_dir=git_dir)
+                reviews(flow, key, names, commits, comments, progress, multi, entries=entries,
+                        created=pr.get("createdAt"), git_dir=git_dir)
             except ValueError as exc:
                 if not multi:
                     raise

@@ -177,6 +177,9 @@ class BranchTests(unittest.TestCase):
                     self.assertEqual(write.call_count, 2)
 
     def test_post(self):
+        self.entries[1]["sha"] = self.pr["headRefOid"] = "b" * 40
+        for comment in self.comments:
+            comment["body"] = comment["body"].replace("- [pass]", "Commit: " + "b" * 40 + "\n- [pass]", 1)
         self.args.ticket = B
         self.args.file = self.file
         for text in (self.comments[0]["body"], self.comments[1]["body"].replace(f"Ticket: {B}\n", "")):
@@ -210,6 +213,10 @@ class BranchTests(unittest.TestCase):
                                focus_file=None, out=self.file)
 
         def run(command, **kwargs):
+            if command[:2] == ["git", "status"]:
+                return SimpleNamespace(stdout="")
+            if command[:2] == ["git", "rev-parse"]:
+                return SimpleNamespace(stdout="a" * 40)
             if command[0] == "git":
                 return SimpleNamespace(stdout=f"abc {A}\0def {B}\0")
             self.assertIn("Ticket commits: abc.", kwargs["input"])

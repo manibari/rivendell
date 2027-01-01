@@ -26,6 +26,10 @@ data = json.loads(db.read_text())
 if args[:2] == ["pr", "create"]:
     data["create"] = args
     print("https://example.invalid/pull/71")
+elif args[:2] == ["pr", "view"]:
+    print(json.dumps(dict(body="Ticket: RIV-051", headRefOid=data["entries"][-1]["sha"])))
+elif args[0] == "api" and args[1].endswith("/commits"):
+    print(json.dumps([data["entries"]]))
 elif args[0] == "api":
     number = args[1].split("/")[-2]
     if number == os.getenv("UNREADABLE"):
@@ -54,7 +58,7 @@ assert args[-1] == "-"
 Path("question").write_text(sys.stdin.read())
 print("model: m-1", file=sys.stderr)
 print("reasoning effort: high", file=sys.stderr)
-Path(args[6]).write_text("Reviewer: guessed\\nFindings\\n" + os.getenv("VERDICT", "Verdict: pass"))
+Path(args[6]).write_text("Reviewer: guessed\\nCommit: guessed\\n Ticket: guessed\\nReviewer: guessed\\nFindings\\n" + os.getenv("VERDICT", "Verdict: pass"))
 """
 
 
@@ -126,6 +130,10 @@ exec "{shutil.which('git')}" "$@"
         self.writer = "claude (claude-fable-5-2)"
         self.open_args = ("--writer", self.writer, "--summary-file", "summary", "--tests", "passed")
         self.out = self.root / "review"
+        self.head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        data = self.data()
+        data["entries"] = [dict(sha=self.head, commit=dict(message="base"))]
+        self.db.write_text(json.dumps(data))
         self.post_args = ("--pr", "71", "--file", "review")
 
     def command(self, name, *args, code=0, **env):
@@ -166,7 +174,8 @@ exec "{shutil.which('git')}" "$@"
         self.assertFalse((self.root / "question").exists())
         self.command("review", *args, self.writer)
         self.assertEqual(self.out.read_text().splitlines(),
-                         ["Reviewer: codex (m-1, reasoning high; from the run log)", "Findings", "Verdict: pass"])
+                         ["Reviewer: codex (m-1, reasoning high; from the run log)",
+                          "Ticket: RIV-051", f"Commit: {self.head}", "Findings", "Verdict: pass"])
         question = (self.root / "question").read_text()
         for part in ("git diff origin/main...HEAD", self.writer, "Summary", "git log"):
             self.assertIn(part, question)
@@ -176,11 +185,47 @@ exec "{shutil.which('git')}" "$@"
         self.assertNotIn("Verdict:", self.out.read_text())
         self.assertEqual(pr_flow.run_model("user\nmodel: guessed"), ("model unknown", "model unknown"))
 
+    def test_manual_form(self):
+        args = ("--reviewer", "claude (m)", "--out", "review")
+        self.command("form", *args)
+        body = self.out.read_text()
+        self.assertEqual(body.splitlines()[:3], ["Reviewer: claude (m)", "Ticket: RIV-051",
+                                                f"Commit: {self.head}"])
+        self.assertNotIn("Verdict:", body)
+        with self.assertRaises(ValueError):
+            pr_flow.parse_form(body)
+        self.out.write_text("keep")
+        self.command("form", *args, code=1)
+        self.assertEqual(self.out.read_text(), "keep")
+        self.out.unlink()
+        self.summary.write_text("dirty")
+        for staged in (False, True):
+            if staged:
+                self.git("add", "summary")
+            self.command("form", *args, code=1)
+            self.command("review", "--writer", self.writer, "--out", "review", code=1)
+            self.assertFalse(self.out.exists())
+            self.assertFalse((self.root / "question").exists())
+
+    def test_post_after_push(self):
+        self.command("form", "--reviewer", "claude (m)", "--out", "review")
+        body = self.out.read_text().replace("[ ]", "[pass]").replace("— ", "— x.py:1") + "Verdict: pass"
+        data = self.data()
+        later = "b" * 40
+        data["entries"].append(dict(sha=later, parents=[dict(sha=self.head)], commit=dict(message="later")))
+        self.db.write_text(json.dumps(data))
+        for sha in (self.head, "c" * 40):
+            self.out.write_text(body.replace(self.head, sha))
+            self.assertIn(later + " later", self.command("post", *self.post_args, code=1))
+        self.out.write_text(body.replace(f"Commit: {self.head}\n", ""))
+        self.assertIn("sk pr form", self.command("post", *self.post_args, code=1))
+        self.assertEqual(self.data()["writes"], [])
+
     def test_post(self):
         for bad in ("Reviewer: x", "Verdict: pass"):
             self.out.write_text(bad)
             self.command("post", *self.post_args, code=1)
-        self.out.write_text("Reviewer: x\nVerdict: pass")
+        self.out.write_text(f"Reviewer: x\nCommit: {self.head}\nVerdict: pass")
         self.command("post", *self.post_args, THROTTLE="2")
         self.command("post", *self.post_args)
         self.assertEqual(self.data()["writes"], ["71", "71", "71", "61"])
@@ -191,7 +236,7 @@ exec "{shutil.which('git')}" "$@"
         data["issues"].extend([dict(issue(126, "RIV-089 TEST: Bad"), body="bad"),
                                issue(87, "RIV-086 TEST: Good")])
         self.db.write_text(json.dumps(data))
-        self.out.write_text("Reviewer: x\nVerdict: pass")
+        self.out.write_text(f"Reviewer: x\nCommit: {self.head}\nVerdict: pass")
         self.assertIn("#126 RIV-089", self.command("post", *self.post_args))
         self.assertEqual(self.data()["writes"], ["71", "61"])
         data["issues"][0]["body"], data["issues"][1]["body"] = (
@@ -205,14 +250,14 @@ exec "{shutil.which('git')}" "$@"
         self.assertIn("missing-program", error)
 
     def test_partial(self):
-        self.out.write_text("Reviewer: x\nVerdict: changes needed")
+        self.out.write_text(f"Reviewer: x\nCommit: {self.head}\nVerdict: changes needed")
         self.command("post", *self.post_args, SK_GH_BIN="missing-program", code=2)
         self.assertIn("#61", self.command("post", *self.post_args, FAIL="61", code=1))
         self.command("post", *self.post_args)
         self.assertEqual(self.data()["writes"], ["71", "61", "61"])
 
     def test_retry_limit_and_unreadable_issue(self):
-        self.out.write_text("Reviewer: x\nVerdict: pass")
+        self.out.write_text(f"Reviewer: x\nCommit: {self.head}\nVerdict: pass")
         self.command("post", *self.post_args, THROTTLE="9", code=1)
         self.assertEqual(self.data()["writes"], ["71"] * 5)
         self.assertIn("#61", self.command("post", *self.post_args, UNREADABLE="61", code=2))
@@ -435,16 +480,16 @@ class AnyRepoTests(unittest.TestCase):
             SK_PR_PAUSE="0",
         )
 
-    def reset_db(self, *, body=None, review=None):
+    def reset_db(self, *, body=None, review=None, head="sha-1"):
         data = {
             "pr": {
                 "state": "OPEN",
                 "body": body if body is not None else "ERP-3736: Fix tax calculation\nrefs #72\n\n## Who wrote it\nclaude (m-1)",
-                "headRefOid": "sha-1",
+                "headRefOid": head,
                 "baseRefName": "trunk",
             },
             "commits": [{
-                "sha": "sha-1",
+                "sha": head,
                 "commit": {
                     "message": "fix\nWritten by: claude (m-1)",
                     "committer": {"date": "2026-12-23T00:00:00Z"},
@@ -473,9 +518,9 @@ class AnyRepoTests(unittest.TestCase):
         self.git("remote", "set-url", "origin", f"https://github.com/{pr_flow.RIVENDELL}.git")
         install_fake(self.root, [issue(61, "RIV-051 TEST: PR"), issue(87, "RIV-086 TEST: Good"),
                                  dict(issue(126, "RIV-089 TEST: Bad"), body="bad")])
-        self.reset_db(body="Ticket: RIV-051, refs #61.", review="")
+        self.reset_db(body="Ticket: RIV-051, refs #61.", review="", head="a" * 40)
         review = self.root / "review.md"
-        review.write_text(self.review_form)
+        review.write_text(self.review_form.replace("\n", "\nCommit: " + "a" * 40 + "\n", 1))
         post = self.run_pr("post", "--ticket", "RIV-051", "--pr", "101", "--file", str(review))
         self.assertIn("#126 RIV-089", post)
         self.assertEqual(self.data()["posted"], ["101", "61"])
@@ -524,12 +569,12 @@ class AnyRepoTests(unittest.TestCase):
 
     def test_post_non_rivendell_with_and_without_refs(self):
         review_file = self.root / "review.md"
-        review_file.write_text(self.review_form)
-        self.reset_db(review="")
+        review_file.write_text(self.review_form.replace("\n", "\nCommit: " + "a" * 40 + "\n", 1))
+        self.reset_db(review="", head="a" * 40)
         self.run_pr("post", "--ticket", "ERP-3736", "--pr", "101", "--file", str(review_file))
         self.assertEqual(self.data()["posted"], ["101", "72"])
 
-        self.reset_db(body="Ticket: ERP-3736\n\n## Who wrote it\nclaude (m-1)", review="")
+        self.reset_db(body="Ticket: ERP-3736\n\n## Who wrote it\nclaude (m-1)", review="", head="a" * 40)
         self.run_pr("post", "--ticket", "ERP-3736", "--pr", "101", "--file", str(review_file))
         self.assertEqual(self.data()["posted"], ["101"])
 

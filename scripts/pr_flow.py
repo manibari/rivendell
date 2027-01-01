@@ -41,6 +41,17 @@ def form_ticket(text):
         return match[1]
 
 
+def form_commit(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    indices = [i for i, line in enumerate(lines) if line.startswith("Commit:")]
+    if not indices:
+        return None
+    match = re.fullmatch(r"Commit: ([0-9a-fA-F]{40}|[0-9a-fA-F]{64})", lines[indices[0]])
+    if indices != [2 if form_ticket(text) else 1] or not match:
+        raise ValueError("審查表須在身分或票號後填一行 Commit: 完整提交雜湊值")
+    return match[1].lower()
+
+
 def declared_tickets(body):
     return set(re.findall(r"^Ticket:[ \t]+([^,\s]+)(?:, refs #\d+\.)?[ \t]*\r?$", body, re.M))
 
@@ -63,6 +74,8 @@ def parse_form(text, *, acceptance=False, legacy=False):
                 and not (acceptance and lines[-1] == "Acceptance: open"))):
         raise ValueError(f"缺少身分或結論 / Expected {role} and {end}")
     if form_ticket(text):
+        del lines[1]
+    if not acceptance and form_commit(text):
         del lines[1]
     if legacy and not any(re.match(r"^-\s*\[", line) for line in lines[1:-1]):
         if not lines[0].split(":", 1)[1].strip():
@@ -210,7 +223,7 @@ def pull(number, ticket, merging=False):
     repo = current_repo()
     for key in ticket if isinstance(ticket, list) else [ticket]:
         validate_ticket(key, repo)
-    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid,baseRefName"])
+    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid,baseRefName,createdAt"])
     if (not isinstance(pr, dict)
             or "body" not in pr
             or (pr["body"] is not None and not isinstance(pr["body"], str))
@@ -254,8 +267,7 @@ def commit_writers(message):
     return names
 
 
-def writers(number, pr, *, git_dir=None):
-    names = body_writers(pr)
+def pull_entries(number, pr):
     commits = list(pages(f"repos/{{owner}}/{{repo}}/pulls/{number}/commits"))
     for entry in commits:
         commit = entry.get("commit") if isinstance(entry, dict) else None
@@ -266,6 +278,12 @@ def writers(number, pr, *, git_dir=None):
             raise tickets.TicketsUnreadable("PR 提交資料格式錯誤 / Invalid PR commits response")
     if not commits or commits[-1]["sha"] != pr["headRefOid"]:
         raise ValueError("提交不完整 / Missing or outdated PR commits")
+    return commits
+
+
+def writers(number, pr, *, git_dir=None, entries=None):
+    names = body_writers(pr)
+    commits = pull_entries(number, pr) if entries is None else entries
     if multiple(pr["body"] or ""):
         groups = branch_flow().group(sys.modules[__name__], pr, names, commits, git_dir=git_dir)
         return groups[pr["selected_ticket"]] if "selected_ticket" in pr else groups
@@ -273,7 +291,7 @@ def writers(number, pr, *, git_dir=None):
         names.update(commit_writers(entry["commit"]["message"]))
     if not names:
         raise ValueError("缺少作者 / Missing writers")
-    return names, [dict(entry["commit"], sha=entry["sha"]) for entry in commits]
+    return names, commits
 
 
 def branch_flow():
@@ -307,10 +325,33 @@ def run_model(log_text):
     return branch_flow().run_model(log_text)
 
 
+def clean_head():
+    head = git("rev-parse", "HEAD")
+    if git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"):
+        raise ValueError("追蹤中的檔案有未提交的變更，請先處理再審查")
+    return head
+
+
+def form(args):
+    validate_ticket(args.ticket, current_repo())
+    reviewer = re.fullmatch(r"(\w+) \(([^\r\n]+)\)", args.reviewer)
+    if not reviewer or reviewer[1].lower() not in EXECUTORS or not reviewer[2].strip():
+        raise ValueError("請提供有效的審查者與模型")
+    head = clean_head()
+    try:
+        with args.out.open("x") as stream:
+            stream.write(f"Reviewer: {args.reviewer}\nTicket: {args.ticket}\nCommit: {head}\n")
+            for item in ("scope", "guards", "tests", "claims", "possible bugs"):
+                stream.write(f"- [ ] {item} — \n")
+    except FileExistsError:
+        raise ValueError("審查表檔案已存在，請指定新檔案") from None
+
+
 def review(args):
     validate_ticket(args.ticket, current_repo())
     if args.writer.lower().startswith("codex"):
         raise ValueError("codex 寫的由 claude 審 / claude reviews code that codex wrote")
+    head = clean_head()
     base = shlex.quote(args.base + "...HEAD")
     focus = args.focus_file.read_text() if args.focus_file else ""
     hashes = branch_flow().review_commits(args)
@@ -335,10 +376,12 @@ End with a line that reads Verdict: pass or Verdict: changes needed.
                            stderr=subprocess.STDOUT, check=True)
         text = answer.read_text().strip()
     model, effort = run_model(log_path.read_text(errors="replace"))
-    text = re.sub(r"^Reviewer:[^\n]*(?:\n|$)", "", text, count=1, flags=re.M)
-    # Keep legacy free text unchanged on branches without labeled commits.
-    label = f"Ticket: {args.ticket}\n" if hashes or text.startswith("- [") else ""
-    args.out.write_text(f"Reviewer: codex ({model}, reasoning {effort}; from the run log)\n{label}{text}")
+    text = "\n".join(line for line in text.splitlines()
+                     if not re.match(r"\s*(Reviewer|Ticket|Commit)\s*:", line, re.I))
+    if clean_head() != head:
+        raise ValueError("審查期間 HEAD 已變更，請重新審查")
+    args.out.write_text(f"Reviewer: codex ({model}, reasoning {effort}; from the run log)\n"
+                        f"Ticket: {args.ticket}\nCommit: {head}\n{text}")
     if not re.search(r"^Verdict:", text, re.M):
         raise ValueError("審查缺少結論 / Review has no Verdict: line")
 
@@ -356,8 +399,16 @@ def post(args):
     repo = current_repo()
     validate_ticket(args.ticket, repo)
     body = args.file.read_text()
+    commit = form_commit(body)
+    if not commit:
+        raise ValueError("缺少 Commit:，請先用 sk pr form 建立審查表再重新審查")
     legacy = parse_form(body, legacy=True) is None
-    issue = branch_flow().post_target(sys.modules[__name__], args, repo, body, legacy)
+    pr = pull(args.pr, args.ticket)
+    branch = branch_flow()
+    issue = branch.post_target(sys.modules[__name__], args, repo, body, legacy, pr)
+    entries = pull_entries(args.pr, pr)
+    branch.check_coverage(entries, commit, body.splitlines()[0], args.ticket,
+                          multiple(pr["body"] or ""), None)
     targets = [("PR", args.pr)]
     if issue is not None and issue != args.pr:
         targets.append(("issue", issue))
@@ -395,7 +446,7 @@ def post(args):
 def main():
     parser = argparse.ArgumentParser(prog="sk pr")
     commands = parser.add_subparsers(required=True)
-    for name, action in (("open", open_pr), ("review", review), ("post", post), ("merge", merge)):
+    for name, action in (("open", open_pr), ("review", review), ("form", form), ("post", post), ("merge", merge)):
         command = commands.add_parser(name)
         command.set_defaults(action=action)
         command.add_argument("--ticket", required=True, action="append" if name in ("open", "merge") else "store")
@@ -405,6 +456,9 @@ def main():
             command.add_argument("--summary-file", type=Path, required=True)
             command.add_argument("--tests", required=True)
             command.add_argument("--footer-file", type=Path)
+        elif name == "form":
+            command.add_argument("--reviewer", required=True)
+            command.add_argument("--out", type=Path, required=True)
         elif name == "review":
             command.add_argument("--base", default="origin/main")
             command.add_argument("--focus-file", type=Path)
