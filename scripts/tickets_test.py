@@ -117,6 +117,7 @@ class TicketTests(unittest.TestCase):
         shutil.copyfile(SOURCE / "scripts/tickets.py", self.cli)
         shutil.copyfile(SOURCE / "scripts/ticket_form.py", self.cli.with_name("ticket_form.py"))
         shutil.copyfile(SOURCE / "scripts/tickets_check.py", self.cli.with_name("tickets_check.py"))
+        shutil.copyfile(SOURCE / "scripts/release_guard.py", self.cli.with_name("release_guard.py"))
         self.valid_body = self.root / "valid-body.md"
         self.valid_body.write_text(VALID_BODY, encoding="utf-8")
         self.new_cmd = (*NEW_BASE, "--body-file", str(self.valid_body))
@@ -256,8 +257,9 @@ class TicketTests(unittest.TestCase):
 
     def test_no_command_except_accept_closes_an_issue(self):
         self.seed("review", None)
+        short_sha = self.seed_release("1.0.0", ("RIV-002",))
         self.ledger.write_text("")
-        for args in [("set-status", "RIV-001", "open"), ("mark-released", "RIV-002", "1.0.0", "abc1234"),
+        for args in [("set-status", "RIV-001", "open"), ("mark-released", "RIV-002", "1.0.0", short_sha),
                      ("export",), ("sync-accepted",), self.new_cmd]:
             self.command(*args)
         data = json.loads(self.db.read_text())
@@ -386,13 +388,14 @@ else:
 
     def test_mark_released_checks_before_it_writes_and_runs_twice_safely(self):
         self.seed("COMPLETED", None)
+        short_sha = self.seed_release("1.0.0", ("RIV-001", "RIV-002"))
         before = self.db.read_text()
-        self.assertIn("is closed", self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=1))
+        self.assertIn("is closed", self.command("mark-released", "RIV-001", "1.0.0", short_sha, code=1))
         self.assertEqual(self.db.read_text(), before)
-        self.command("mark-released", "RIV-002", "1.0.0", "abc1234")
-        self.command("mark-released", "RIV-002", "1.0.0", "abc1234")
-        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
-        self.assertIn("already has version", self.command("mark-released", "RIV-002", "2.0.0", "abc1234", code=1))
+        self.command("mark-released", "RIV-002", "1.0.0", short_sha)
+        self.command("mark-released", "RIV-002", "1.0.0", short_sha)
+        self.assertEqual(json.loads(self.db.read_text())["comments"], [f"released in 1.0.0 ({short_sha})"])
+        self.assertIn("already has version", self.command("mark-released", "RIV-002", "2.0.0", short_sha, code=1))
 
     def returned(self, ticket, version):
         """Change the stored issue as a failed acceptance does."""
@@ -409,7 +412,8 @@ else:
 
     def test_only_acceptance_returns_a_released_ticket(self):
         self.command(*self.new_cmd)
-        self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
+        short_sha = self.seed_release("1.2.3", ("RIV-001",))
+        self.command("mark-released", "RIV-001", "1.2.3", short_sha)
         for status in ("open", "in-progress"):
             self.assertIn("only acceptance and a release",
                           self.command("set-status", "RIV-001", status, code=1))
@@ -428,35 +432,390 @@ else:
         self.command(*self.new_cmd)
         self.command(*self.new_cmd)
         self.returned("RIV-002", "1.2.3")
-        self.command("mark-released", "RIV-001", "1.2.4", "abc1234")  # then the release stopped
+        short_sha = self.seed_release("1.2.4", ("RIV-001", "RIV-002"))
+        self.command("mark-released", "RIV-001", "1.2.4", short_sha)  # then the release stopped
         for ticket in ("RIV-001", "RIV-002"):
-            self.command("mark-released", ticket, "1.2.4", "abc1234")
+            self.command("mark-released", ticket, "1.2.4", short_sha)
             self.assertEqual(self.version(ticket), ("1.2.4", "review"))
-        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.2.4 (abc1234)"] * 2)
+        self.assertEqual(json.loads(self.db.read_text())["comments"], [f"released in 1.2.4 ({short_sha})"] * 2)
 
     def test_mark_released_sets_version_review_and_comment(self):
         self.command(*self.new_cmd)
-        self.command("mark-released", "RIV-001", "1.2.3", "abc1234")
+        short_sha = self.seed_release("1.2.3", ("RIV-001",))
+        self.command("mark-released", "RIV-001", "1.2.3", short_sha)
         row = json.loads(self.command("show", "RIV-001", "--json"))
         self.assertEqual((row["version"], row["status"]), ("1.2.3", "review"))
-        self.assertIn("released in 1.2.3 (abc1234)", json.loads(self.db.read_text())["comments"])
+        self.assertIn(f"released in 1.2.3 ({short_sha})", json.loads(self.db.read_text())["comments"])
 
     def test_mark_released_posts_the_comment_after_a_failed_comment(self):
         self.seed(None)
-        self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=2, FAKE_FAIL_COMMENT="1")
+        short_sha = self.seed_release("1.0.0", ("RIV-001",))
+        self.command("mark-released", "RIV-001", "1.0.0", short_sha, code=2, FAKE_FAIL_COMMENT="1")
         self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["status"], "open")
-        self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+        self.command("mark-released", "RIV-001", "1.0.0", short_sha)
         row = json.loads(self.command("show", "RIV-001", "--json"))
         self.assertEqual((row["version"], row["status"]), ("1.0.0", "review"))
-        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
+        self.assertEqual(json.loads(self.db.read_text())["comments"], [f"released in 1.0.0 ({short_sha})"])
 
     def test_mark_released_of_a_ticket_already_in_review_keeps_no_half_state(self):
         self.seed("review")
-        self.command("mark-released", "RIV-001", "1.0.0", "abc1234", code=2, FAKE_FAIL_COMMENT="1")
+        short_sha = self.seed_release("1.0.0", ("RIV-001",))
+        self.command("mark-released", "RIV-001", "1.0.0", short_sha, code=2, FAKE_FAIL_COMMENT="1")
         self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["version"], "-")
-        self.command("mark-released", "RIV-001", "1.0.0", "abc1234")
+        self.command("mark-released", "RIV-001", "1.0.0", short_sha)
         self.assertEqual(json.loads(self.command("show", "RIV-001", "--json"))["version"], "1.0.0")
-        self.assertEqual(json.loads(self.db.read_text())["comments"], ["released in 1.0.0 (abc1234)"])
+        self.assertEqual(json.loads(self.db.read_text())["comments"], [f"released in 1.0.0 ({short_sha})"])
+
+    def run_git(self, *args):
+        result = subprocess.run(["git", *args], cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def seed_release(self, version, ticket_ids=("RIV-001",)):
+        if not (self.root / ".git").exists():
+            self.init_release_repo()
+        record = json.dumps({"version": version, "work_ids": list(ticket_ids)})
+        _, short_sha = self.commit_ledger_tag(version, f"```json\n{record}\n```\n")
+        return short_sha
+
+    def init_release_repo(self, base_version="0.9.0"):
+        self.run_git("init", "-q", "-b", "main")
+        self.run_git("config", "user.name", "Test")
+        self.run_git("config", "user.email", "test@example.org")
+        self.run_git("config", "commit.gpgSign", "false")
+        (self.root / "VERSION").write_text(f"{base_version}\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text(
+            f"# Changelog\n\n## Unreleased\n\n## {base_version} — Base — 2026-12-28\n\n- RIV-000 base\n",
+            encoding="utf-8",
+        )
+        self.ledger.write_text(
+            f'```json\n{{"version": "{base_version}", "work_ids": ["RIV-000"]}}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git("add", "VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
+        self.run_git("commit", "-qm", "base")
+        base_sha = self.run_git("rev-parse", "HEAD")
+        self.run_git("update-ref", "refs/remotes/origin/main", base_sha)
+        self.run_git("checkout", "-qb", "feat/supersede")
+        return base_sha
+
+    def commit_ledger_tag(self, version, ledger_text, *, tag=True):
+        (self.root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+        self.ledger.write_text(ledger_text, encoding="utf-8")
+        self.run_git("add", "VERSION", "docs/development/deliveries.md")
+        self.run_git("commit", "-qm", f"release: {version}")
+        full_sha = self.run_git("rev-parse", "HEAD")
+        short_sha = self.run_git("rev-parse", "--short", full_sha)
+        if tag:
+            self.run_git("tag", "-f", "-a", f"v{version}", "-m", f"release {version}", full_sha)
+        return full_sha, short_sha
+
+    def test_mark_released_accepts_only_recorded_supersede(self):
+        self.seed(None, "COMPLETED")
+        self.init_release_repo()
+        _, first_short = self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.0", first_short)
+        _, short_sha = self.commit_ledger_tag(
+            "1.0.1",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n',
+        )
+        self.assertIn("already has version", self.command("mark-released", "RIV-001", "1.0.1", short_sha, code=1))
+
+        _, short_sha = self.commit_ledger_tag(
+            "1.0.1",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n',
+        )
+        self.assertIn("already has version", self.command("mark-released", "RIV-001", "1.0.1", short_sha, code=1))
+
+        _, short_sha = self.commit_ledger_tag(
+            "1.0.1",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-002"], "release": {"supersedes": "1.0.0"}}\n```\n',
+        )
+        self.assertIn("already has version", self.command("mark-released", "RIV-001", "1.0.1", short_sha, code=1))
+
+        _, short_sha = self.commit_ledger_tag(
+            "1.0.1",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.1", short_sha)
+        row = json.loads(self.command("show", "RIV-001", "--json"))
+        self.assertEqual((row["version"], row["status"]), ("1.0.1", "review"))
+        self.assertEqual(json.loads(self.db.read_text())["comments"][-1], f"released in 1.0.1 ({short_sha})")
+
+        self.assertIn("is closed", self.command("mark-released", "RIV-002", "1.0.1", short_sha, code=1))
+
+    def test_mark_released_supersede_refuses_edited_disk_ledger_without_tag(self):
+        self.seed(None)
+        self.init_release_repo()
+        _, first_short = self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.0", first_short)
+        before_db = self.db.read_text(encoding="utf-8")
+
+        # Edit working-tree ledger on disk with no v1.0.1 tag at all.
+        self.ledger.write_text(
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n',
+            encoding="utf-8",
+        )
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", first_short, code=1)
+        self.assertIn("v1.0.1", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+        # Even if v1.0.1 exists on a commit without supersede in its ledger, an edited disk ledger is ignored.
+        _, fake_short = self.commit_ledger_tag(
+            "1.0.1",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.ledger.write_text(
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n',
+            encoding="utf-8",
+        )
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", fake_short, code=1)
+        self.assertIn("already has version", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+    def test_mark_released_supersede_refuses_tag_with_different_commit(self):
+        self.seed(None)
+        self.init_release_repo()
+        _, first_short = self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.0", first_short)
+        valid_ledger = (
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        _, tag_short = self.commit_ledger_tag("1.0.1", valid_ledger, tag=True)
+        _, other_short = self.commit_ledger_tag("1.0.1", valid_ledger + "\n", tag=False)
+        before_db = self.db.read_text(encoding="utf-8")
+
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", other_short, code=1)
+        self.assertIn("v1.0.1", stderr)
+        self.assertIn(other_short, stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+        self.command("mark-released", "RIV-001", "1.0.1", tag_short)
+        self.assertEqual(self.version("RIV-001"), ("1.0.1", "review"))
+
+    def test_mark_released_supersede_refuses_old_version_in_origin_main(self):
+        self.seed(None)
+        base_sha = self.init_release_repo()
+        old_full, old_short = self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.0", old_short)
+        valid_ledger = (
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        _, new_short = self.commit_ledger_tag("1.0.1", valid_ledger)
+
+        # Case A: old version commit is an ancestor of refs/remotes/origin/main.
+        self.run_git("update-ref", "refs/remotes/origin/main", old_full)
+        self.run_git("branch", "origin/main", base_sha)
+        before_db = self.db.read_text(encoding="utf-8")
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", new_short, code=1)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+        # Case B: squash merge into refs/remotes/origin/main (not ancestor, recorded in deliveries.md).
+        self.run_git("checkout", "-qb", "squash-main", base_sha)
+        self.ledger.write_text(
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git("add", "docs/development/deliveries.md")
+        self.run_git("commit", "-qm", "squash 1.0.0")
+        squash_sha = self.run_git("rev-parse", "HEAD")
+        self.run_git("update-ref", "refs/remotes/origin/main", squash_sha)
+        self.run_git("checkout", "-q", "feat/supersede")
+
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", new_short, code=1)
+        self.assertIn("docs/development/deliveries.md", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+    def test_mark_released_delayed_recovery_after_merge_and_squash_merge(self):
+        superseded_ledger = (
+            '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        superseded_changelog = (
+            "# Changelog\n\n## Unreleased\n\n"
+            "## 1.0.1 — Fix — 2026-12-29\n\n- RIV-001 fix\n\n"
+            "## 1.0.0 — First — 2026-12-28\n\n此版本未上線，由 1.0.1 取代。\n\n- RIV-001 first\n\n"
+            "## 0.9.0 — Base — 2026-12-28\n\n- RIV-000 base\n"
+        )
+
+        for merge_mode in ("merge_commit", "squash_merge"):
+            with self.subTest(merge_mode=merge_mode):
+                self.setUp()
+                self.seed(None)
+                base_sha = self.init_release_repo()
+                old_full, old_short = self.commit_ledger_tag(
+                    "1.0.0",
+                    '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+                    '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+                )
+                self.command("mark-released", "RIV-001", "1.0.0", old_short)
+                (self.root / "CHANGELOG.md").write_text(superseded_changelog, encoding="utf-8")
+                self.run_git("add", "CHANGELOG.md")
+                _, new_short = self.commit_ledger_tag("1.0.1", superseded_ledger)
+
+                if merge_mode == "merge_commit":
+                    self.run_git("checkout", "-q", "main")
+                    self.run_git("merge", "--no-ff", "-qm", "Merge feat/supersede", "feat/supersede")
+                    main_sha = self.run_git("rev-parse", "HEAD")
+                    self.run_git("update-ref", "refs/remotes/origin/main", main_sha)
+                    ancestry = subprocess.run(
+                        ["git", "merge-base", "--is-ancestor", old_full, "refs/remotes/origin/main"],
+                        cwd=self.root, text=True, capture_output=True,
+                    )
+                    self.assertEqual(ancestry.returncode, 0)
+                else:
+                    self.run_git("checkout", "-qb", "squash-main", base_sha)
+                    (self.root / "VERSION").write_text("1.0.1\n", encoding="utf-8")
+                    (self.root / "CHANGELOG.md").write_text(superseded_changelog, encoding="utf-8")
+                    self.ledger.write_text(superseded_ledger, encoding="utf-8")
+                    self.run_git("add", "VERSION", "CHANGELOG.md", "docs/development/deliveries.md")
+                    self.run_git("commit", "-qm", "Squash feat/supersede")
+                    main_sha = self.run_git("rev-parse", "HEAD")
+                    self.run_git("update-ref", "refs/remotes/origin/main", main_sha)
+                    ancestry = subprocess.run(
+                        ["git", "merge-base", "--is-ancestor", old_full, "refs/remotes/origin/main"],
+                        cwd=self.root, text=True, capture_output=True,
+                    )
+                    self.assertEqual(ancestry.returncode, 1)
+
+                # First delayed recovery updates the issue to 1.0.1.
+                self.command("mark-released", "RIV-001", "1.0.1", new_short)
+                self.assertEqual(self.version("RIV-001"), ("1.0.1", "review"))
+                after_first = json.loads(self.db.read_text(encoding="utf-8"))
+                self.assertEqual(after_first["comments"][-1], f"released in 1.0.1 ({new_short})")
+
+                # Second run is safe and makes no additional writes or comments.
+                self.command("mark-released", "RIV-001", "1.0.1", new_short)
+                after_second = json.loads(self.db.read_text(encoding="utf-8"))
+                self.assertEqual(after_second["comments"], after_first["comments"])
+                self.assertEqual(after_second["writes"], after_first["writes"])
+
+        # Independently shipped old version (merge commit or squash merge, or wrong replacement in main) refuses.
+        self.setUp()
+        self.seed(None)
+        base_sha = self.init_release_repo()
+        old_full, old_short = self.commit_ledger_tag(
+            "1.0.0",
+            '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n',
+        )
+        self.command("mark-released", "RIV-001", "1.0.0", old_short)
+        _, new_short = self.commit_ledger_tag("1.0.1", superseded_ledger)
+        before_db = self.db.read_text(encoding="utf-8")
+
+        # Merge commit of 1.0.0 alone into main.
+        self.run_git("update-ref", "refs/remotes/origin/main", old_full)
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", new_short, code=1)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+        # Squash merge of 1.0.0 alone into main (even with a newer unrelated 1.0.2 on main).
+        self.run_git("checkout", "-qb", "shipped-alone", base_sha)
+        (self.root / "VERSION").write_text("1.0.2\n", encoding="utf-8")
+        self.ledger.write_text(
+            '```json\n{"version": "0.9.0", "work_ids": ["RIV-000"]}\n```\n\n'
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"]}\n```\n\n'
+            '```json\n{"version": "1.0.2", "work_ids": ["RIV-099"]}\n```\n',
+            encoding="utf-8",
+        )
+        self.run_git("add", "VERSION", "docs/development/deliveries.md")
+        self.run_git("commit", "-qm", "shipped 1.0.0 then 1.0.2")
+        self.run_git("update-ref", "refs/remotes/origin/main", self.run_git("rev-parse", "HEAD"))
+        stderr = self.command("mark-released", "RIV-001", "1.0.1", new_short, code=1)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+
+    def test_set_status_rereads_and_keeps_concurrent_label_changes(self):
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        data["labels"] = ["module:test", "keep-me", "remove-me", "added-label", "status:in-progress"]
+        target = next(item for item in data["issues"] if item["title"].startswith("RIV-001"))
+        target["labels"] = [
+            {"name": "module:test"},
+            {"name": "keep-me"},
+            {"name": "remove-me"},
+        ]
+        self.db.write_text(json.dumps(data), encoding="utf-8")
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root):
+            stale_row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            # Simulate concurrent label edits before set_status writes.
+            updated = json.loads(self.db.read_text(encoding="utf-8"))
+            live = next(item for item in updated["issues"] if item["title"].startswith("RIV-001"))
+            live["labels"] = [
+                {"name": "module:test"},
+                {"name": "keep-me"},
+                {"name": "added-label"},
+            ]
+            self.db.write_text(json.dumps(updated), encoding="utf-8")
+
+            tickets_mod.set_status(stale_row, "in-progress")
+
+        final = json.loads(self.db.read_text(encoding="utf-8"))
+        final_row = next(item for item in final["issues"] if item["title"].startswith("RIV-001"))
+        final_labels = [item["name"] for item in final_row["labels"]]
+        self.assertEqual(final_labels, ["module:test", "keep-me", "added-label", "status:in-progress"])
+        self.assertNotIn("remove-me", final_labels)
+
+    def test_check_released_validates_against_ledger_text_without_writing(self):
+        from scripts import tickets as tickets_mod
+
+        before_db = self.db.read_text(encoding="utf-8")
+        self.assertFalse(self.ledger.exists())
+        closed_row = {"id": "RIV-001", "status": "done", "version": "-"}
+        with self.assertRaisesRegex(ValueError, "is closed"):
+            tickets_mod.check_released(closed_row, "1.0.0", "")
+
+        fresh_row = {"id": "RIV-001", "status": "open", "version": "-"}
+        self.assertTrue(tickets_mod.check_released(fresh_row, "1.0.0", ""))
+
+        already_row = {"id": "RIV-001", "status": "review", "version": "1.0.0"}
+        self.assertFalse(tickets_mod.check_released(already_row, "1.0.0", ""))
+
+        returned_row = {"id": "RIV-001", "status": "in-progress", "version": "1.0.0"}
+        with self.assertRaisesRegex(ValueError, "needs a newer one"):
+            tickets_mod.check_released(returned_row, "1.0.0", "")
+        self.assertTrue(tickets_mod.check_released(returned_row, "1.0.1", ""))
+
+        review_row = {"id": "RIV-001", "status": "review", "version": "1.0.0"}
+        other_ticket_ledger = (
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-002"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        with self.assertRaisesRegex(ValueError, "already has version 1.0.0"):
+            tickets_mod.check_released(review_row, "1.0.1", other_ticket_ledger)
+
+        valid_ledger = (
+            '```json\n{"version": "1.0.0", "work_ids": ["RIV-001"], "not_shipped": true}\n```\n\n'
+            '```json\n{"version": "1.0.1", "work_ids": ["RIV-001"], "release": {"supersedes": "1.0.0"}}\n```\n'
+        )
+        self.assertTrue(tickets_mod.check_released(review_row, "1.0.1", valid_ledger))
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before_db)
+        self.assertFalse(self.ledger.exists())
 
     def test_unreadable(self):
         for args in [("list",), ("show", "RIV-001"), self.new_cmd, ("set-status", "RIV-001", "open"),
@@ -1206,6 +1565,333 @@ else:
         exported_text = "\n".join(exported_lines)
         for ticket_id in expected_ids:
             self.assertIn(f"**{ticket_id} ", exported_text)
+
+    def test_released_keeps_body_edit_and_new_label_between_comment_and_last_write(self):
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        data["labels"] = [
+            "module:test",
+            "keep-label",
+            "drop-label",
+            "added-after-comment",
+            "status:review",
+        ]
+        target = next(item for item in data["issues"] if item["title"].startswith("RIV-001"))
+        target["body"] = "zh: 舊標題\nmodule: test\nversion: -\n\n舊說明\n"
+        target["labels"] = [
+            {"name": "module:test"},
+            {"name": "keep-label"},
+            {"name": "drop-label"},
+        ]
+        self.db.write_text(json.dumps(data), encoding="utf-8")
+
+        real_write_issue = tickets_mod.write_issue
+
+        def mutate_after_comment(path="", **fields):
+            result = real_write_issue(path, **fields)
+            if path.endswith("/comments"):
+                live = json.loads(self.db.read_text(encoding="utf-8"))
+                live_issue = next(item for item in live["issues"] if item["title"].startswith("RIV-001"))
+                live_issue["body"] = "zh: 評論後新標題\nmodule: test\nversion: -\n\n舊說明\n評論後補充\n"
+                live_issue["labels"] = [
+                    {"name": "module:test"},
+                    {"name": "keep-label"},
+                    {"name": "added-after-comment"},
+                ]
+                self.db.write_text(json.dumps(live), encoding="utf-8")
+            return result
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root), \
+                patch.object(tickets_mod, "write_issue", side_effect=mutate_after_comment):
+            row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            tickets_mod.released(row, "1.0.0", "abc1234")
+
+        final = json.loads(self.db.read_text(encoding="utf-8"))
+        final_issue = next(item for item in final["issues"] if item["title"].startswith("RIV-001"))
+        self.assertEqual(
+            final_issue["body"],
+            "zh: 評論後新標題\nmodule: test\nversion: 1.0.0\n\n舊說明\n評論後補充\n",
+        )
+        final_labels = [item["name"] for item in final_issue["labels"]]
+        self.assertEqual(final_labels, ["module:test", "keep-label", "added-after-comment", "status:review"])
+        self.assertNotIn("drop-label", final_labels)
+        self.assertEqual(final["comments"], ["released in 1.0.0 (abc1234)"])
+
+    def test_released_refuses_when_newer_version_appears_between_comment_and_last_write(self):
+        from scripts import tickets as tickets_mod
+
+        for status_label, expected_error in (
+            ("status:review", "already has version 2.0.0"),
+            ("status:in-progress", "needs a newer one"),
+        ):
+            with self.subTest(status_label=status_label):
+                self.setUp()
+                self.seed(None)
+                data = json.loads(self.db.read_text(encoding="utf-8"))
+                data["labels"] = ["module:test", "status:review", "status:in-progress"]
+                self.db.write_text(json.dumps(data), encoding="utf-8")
+
+                real_write_issue = tickets_mod.write_issue
+                patch_calls = []
+
+                def mutate_to_newer_version(path="", **fields):
+                    if path and not path.endswith("/comments"):
+                        patch_calls.append((path, fields))
+                    result = real_write_issue(path, **fields)
+                    if path.endswith("/comments"):
+                        live = json.loads(self.db.read_text(encoding="utf-8"))
+                        live_issue = next(item for item in live["issues"] if item["title"].startswith("RIV-001"))
+                        live_issue["body"] = live_issue["body"].replace("version: -", "version: 2.0.0")
+                        live_issue["labels"] = [{"name": "module:test"}, {"name": status_label}]
+                        self.db.write_text(json.dumps(live), encoding="utf-8")
+                    return result
+
+                with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                        patch.object(tickets_mod, "ROOT", self.root), \
+                        patch.object(tickets_mod, "write_issue", side_effect=mutate_to_newer_version):
+                    row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        tickets_mod.released(row, "1.0.0", "abc1234")
+
+                self.assertEqual(patch_calls, [])
+                final = json.loads(self.db.read_text(encoding="utf-8"))
+                final_issue = next(item for item in final["issues"] if item["title"].startswith("RIV-001"))
+                self.assertIn("version: 2.0.0", final_issue["body"])
+                self.assertEqual([item["name"] for item in final_issue["labels"]], ["module:test", status_label])
+
+    def test_released_second_run_repairs_after_failed_patch_write(self):
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        real_write_issue = tickets_mod.write_issue
+        failed = {"once": False}
+
+        def fail_first_patch(path="", **fields):
+            if path and not path.endswith("/comments") and not failed["once"]:
+                failed["once"] = True
+                raise tickets_mod.TicketsUnreadable("patch failed")
+            return real_write_issue(path, **fields)
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root), \
+                patch.object(tickets_mod, "write_issue", side_effect=fail_first_patch):
+            row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            with self.assertRaises(tickets_mod.TicketsUnreadable):
+                tickets_mod.released(row, "1.0.0", "abc1234")
+            half = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            self.assertEqual((half["version"], half["status"]), ("-", "open"))
+            tickets_mod.released(half, "1.0.0", "abc1234")
+            repaired = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            self.assertEqual((repaired["version"], repaired["status"]), ("1.0.0", "review"))
+
+    def test_replace_version_line_keeps_comments_and_rest_of_body_byte_for_byte(self):
+        from scripts import ticket_form, tickets as tickets_mod
+
+        header_cases = [
+            ("before_after_space", "zh: 測試", "module: test", "version: <!--note-->-", "", ["<!--note-->"]),
+            ("before_no_space", "zh: 測試", "module: test", "version:<!--note--> -", "", ["<!--note-->"]),
+            ("before_two_comments", "zh: 測試", "module: test", "version: <!--a--> <!--b-->-", "", ["<!--a-->", "<!--b-->"]),
+            ("before_fake_version_comment", "zh: 測試", "module: test", "version: <!-- version: 9.9.9 -->-", "", ["<!-- version: 9.9.9 -->"]),
+            ("inside_single_comment", "zh: 測試", "module: test", "version: 1.<!--mid-->0.0", "", ["<!--mid-->"]),
+            ("inside_two_comments", "zh: 測試", "module: test", "version: 1.<!--a-->2.<!--b-->3", "", ["<!--a-->", "<!--b-->"]),
+            ("inside_nested_open_marker", "zh: 測試", "module: test", "version: 0.<!-- <!-- -->1.0", "", ["<!-- <!-- -->"]),
+            ("after_direct", "zh: 測試", "module: test", "version: -<!--after-->", "", ["<!--after-->"]),
+            ("after_with_space", "zh: 測試", "module: test", "version: - <!--after-->", "", ["<!--after-->"]),
+            ("after_two_comments", "zh: 測試", "module: test", "version: -<!--a--><!--b-->", "", ["<!--a-->", "<!--b-->"]),
+            ("after_multiline_to_blank", "zh: 測試", "module: test", "version: -<!-- multi", "closing comment -->", ["<!-- multi"]),
+            ("around_simple", "zh: 測試", "module: test", "version: <!--before-->-<!--after-->", "", ["<!--before-->", "<!--after-->"]),
+            ("around_and_inside", "zh: 測試", "module: test", "version: <!--before-->1.<!--inside-->0.0<!--after-->", "", ["<!--before-->", "<!--inside-->", "<!--after-->"]),
+            ("around_with_spaces_and_trailing", "zh: 測試", "module: test", "version: <!--before--> - <!--after--> ", "", ["<!--before-->", "<!--after-->"]),
+            ("header_comments_and_backticks", "zh: <!--z-->測試", "module: <!--m-->test", "version: <!--b-->`<!--`-<!--a-->", "<!--blank-->", ["<!--b-->", "<!--a-->"]),
+        ]
+        self.assertGreaterEqual(len(header_cases), 12)
+        split_re = re.compile(r"((?:[^\r\n]*(?:\r\n|\r|\n)){2})([^\r\n]*)(\r\n|\r|\n)?(.*)", re.S)
+        note_lines = ("第一行說明", "", "- 項目 A", "  保留縮排與尾端空白  ", "")
+
+        for name, zh_line, module_line, version_line, blank_line, comments in header_cases:
+            for eol_name, eol in (("LF", "\n"), ("CRLF", "\r\n")):
+                with self.subTest(case=name, eol=eol_name):
+                    raw_body = eol.join([zh_line, module_line, version_line, blank_line, *note_lines])
+                    orig_zh, orig_module, _, orig_note = ticket_form.parse_rivendell_body(raw_body)
+                    row = {
+                        "id": "RIV-092",
+                        "title": "RIV-092 TEST: Comments",
+                        "labels": ["module:test"],
+                        "zh": orig_zh,
+                        "module": orig_module,
+                        "version": "-",
+                        "note": orig_note or "",
+                    }
+                    updated = tickets_mod.replace_version_line(raw_body, row, "1.2.3")
+                    parsed_zh, parsed_module, parsed_version, parsed_note = ticket_form.parse_rivendell_body(updated)
+                    self.assertEqual(parsed_version, "1.2.3")
+                    self.assertEqual(parsed_zh, orig_zh)
+                    self.assertEqual(parsed_module, orig_module)
+                    self.assertEqual(parsed_note, orig_note)
+
+                    before_orig, _, ending_orig, after_orig = split_re.fullmatch(raw_body).groups()
+                    before_new, line2_new, ending_new, after_new = split_re.fullmatch(updated).groups()
+                    self.assertEqual(before_new.encode("utf-8"), before_orig.encode("utf-8"))
+                    self.assertEqual((ending_new or "").encode("utf-8"), (ending_orig or "").encode("utf-8"))
+                    self.assertEqual(after_new.encode("utf-8"), after_orig.encode("utf-8"))
+                    for comment in comments:
+                        self.assertIn(comment, line2_new)
+
+    def test_replace_version_line_refuses_mismatched_readback(self):
+        from scripts import tickets as tickets_mod
+
+        base_body = "zh: 標題\nmodule: test\nversion: -\n\n內文\n"
+        base_row = {
+            "id": "RIV-001",
+            "title": "RIV-001 TEST: Check",
+            "labels": ["module:test"],
+            "zh": "標題",
+            "module": "test",
+            "version": "-",
+            "note": "內文",
+        }
+        for bad_version in ("", " 1.2.3", "1.2.3<!--x-->", "1.2.3\nextra"):
+            with self.subTest(bad_version=bad_version):
+                with self.assertRaises(ValueError):
+                    tickets_mod.replace_version_line(base_body, base_row, bad_version)
+
+        for field, wrong_value in (("zh", "別的標題"), ("module", "other"), ("note", "別的內文")):
+            with self.subTest(wrong_field=field):
+                with self.assertRaises(ValueError):
+                    tickets_mod.replace_version_line(base_body, dict(base_row, **{field: wrong_value}), "1.2.3")
+
+        with self.assertRaises(ValueError):
+            tickets_mod.replace_version_line("zh: 標題\nmodule: test\nnot-version: -\n\n內文\n", base_row, "1.2.3")
+
+        self.seed(None)
+        before = self.db.read_text(encoding="utf-8")
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root):
+            row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            with self.assertRaises(ValueError):
+                tickets_mod.released(row, "1.2.3<!--bad-->", "abc1234")
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before)
+
+    def test_headerless_bodies_mark_released_twice_and_preserve_text(self):
+        base_form = (
+            "### 目的分類\n"
+            "讓無標頭票單可以順利出版本\n\n"
+            "### 背景與目的\n"
+            "網頁開票不帶三行標頭\n\n"
+            "### 規格說明\n"
+            "- 資料流：沒碰\n"
+            "- 權限：沒碰\n"
+            "- 不做：不改寫原內文\n\n"
+            "### 驗收標準\n"
+            "- [ ] 驗證可重複標記版本\n"
+        )
+        variants = (
+            ("leading_blank_lines", "\n\n" + base_form),
+            ("trailing_spaces", base_form.rstrip("\n") + "   \n"),
+            ("crlf", base_form.replace("\n", "\r\n")),
+            ("leading_trailing_crlf", "\r\n\r\n" + base_form.replace("\n", "\r\n").rstrip("\r\n") + "   \r\n"),
+        )
+        for name, raw_body in variants:
+            with self.subTest(variant=name):
+                self.setUp()
+                self.seed(None)
+                data = json.loads(self.db.read_text(encoding="utf-8"))
+                data["labels"] = ["module:test"]
+                target = next(item for item in data["issues"] if item["title"].startswith("RIV-001"))
+                target["body"] = raw_body
+                target["labels"] = [{"name": "module:test"}]
+                self.db.write_text(json.dumps(data), encoding="utf-8")
+                short_100 = self.seed_release("1.0.0", ("RIV-001",))
+                short_101 = self.seed_release("1.0.1", ("RIV-001",))
+
+                self.command("mark-released", "RIV-001", "1.0.0", short_100)
+                first_row = json.loads(self.command("show", "RIV-001", "--json"))
+                self.assertEqual((first_row["version"], first_row["status"]), ("1.0.0", "review"))
+                after_first = json.loads(self.db.read_text(encoding="utf-8"))
+                first_target = next(item for item in after_first["issues"] if item["title"].startswith("RIV-001"))
+                first_body = first_target["body"]
+                self.assertTrue(first_body.endswith(raw_body))
+
+                writes_after_first = len(after_first["writes"])
+                self.command("mark-released", "RIV-001", "1.0.0", short_100)
+                after_repeat = json.loads(self.db.read_text(encoding="utf-8"))
+                self.assertEqual(len(after_repeat["writes"]), writes_after_first)
+                repeat_target = next(item for item in after_repeat["issues"] if item["title"].startswith("RIV-001"))
+                self.assertEqual(repeat_target["body"], first_body)
+
+                repeat_target["labels"] = [{"name": "module:test"}, {"name": "status:in-progress"}]
+                self.db.write_text(json.dumps(after_repeat), encoding="utf-8")
+                self.command("mark-released", "RIV-001", "1.0.1", short_101)
+                second_row = json.loads(self.command("show", "RIV-001", "--json"))
+                self.assertEqual((second_row["version"], second_row["status"]), ("1.0.1", "review"))
+                after_second = json.loads(self.db.read_text(encoding="utf-8"))
+                second_body = next(item for item in after_second["issues"] if item["title"].startswith("RIV-001"))["body"]
+                self.assertTrue(second_body.endswith(raw_body))
+                self.assertIn("version: 1.0.1", second_body)
+
+    def test_set_status_refuses_when_version_and_review_appear_between_reads(self):
+        import argparse
+        from scripts import tickets as tickets_mod
+
+        self.seed(None)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        data["labels"] = ["module:test"]
+        self.db.write_text(json.dumps(data), encoding="utf-8")
+
+        real_read = tickets_mod.read_tickets
+        reads = {"count": 0}
+        mutated_snapshot = {}
+
+        def read_with_concurrent_release(*args, **kwargs):
+            rows = real_read(*args, **kwargs)
+            reads["count"] += 1
+            if reads["count"] == 1:
+                live = json.loads(self.db.read_text(encoding="utf-8"))
+                target = next(item for item in live["issues"] if item["title"].startswith("RIV-001"))
+                target["body"] = target["body"].replace("version: -", "version: 1.2.3", 1)
+                target["labels"] = [{"name": "module:test"}, {"name": "status:review"}]
+                self.db.write_text(json.dumps(live), encoding="utf-8")
+                mutated_snapshot["text"] = self.db.read_text(encoding="utf-8")
+            return rows
+
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root), \
+                patch.object(tickets_mod, "read_tickets", side_effect=read_with_concurrent_release):
+            with self.assertRaisesRegex(ValueError, "only acceptance and a release"):
+                tickets_mod.run(argparse.Namespace(command="set-status", ticket="RIV-001", status="in-progress"))
+
+        self.assertEqual(reads["count"], 2)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), mutated_snapshot["text"])
+        final = json.loads(self.db.read_text(encoding="utf-8"))
+        self.assertEqual(final["writes"], [])
+        self.assertEqual(final["labels"], ["module:test"])
+
+    def test_acceptance_return_works_and_rechecks_last_read(self):
+        from scripts import tickets as tickets_mod
+
+        args = self.acceptance()
+        failed = self.text.replace("pass", "fail")
+        self.form.write_text(failed)
+        self.command(*args, code=1)
+        data = json.loads(self.db.read_text(encoding="utf-8"))
+        self.assertEqual(data["comments"], [failed])
+        self.assertEqual(data["issues"][-1]["labels"], [{"name": "status:in-progress"}])
+
+        self.setUp()
+        self.acceptance()
+        with patch.dict(os.environ, SK_GH_BIN=str(self.binary)), \
+                patch.object(tickets_mod, "ROOT", self.root):
+            stale_row = tickets_mod.lookup(tickets_mod.read_tickets(), "RIV-001")
+            live = json.loads(self.db.read_text(encoding="utf-8"))
+            live["issues"][-1]["labels"] = [{"name": "status:in-progress"}]
+            self.db.write_text(json.dumps(live), encoding="utf-8")
+            before = self.db.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Expected open review ticket with version"):
+                tickets_mod.write_ticket_state(stale_row, "in-progress", from_acceptance=True)
+        self.assertEqual(self.db.read_text(encoding="utf-8"), before)
 
 if __name__ == "__main__":
     if Path(__file__).name == "fake-gh":

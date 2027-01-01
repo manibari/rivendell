@@ -664,7 +664,9 @@ Claude's reading, not yet confirmed by the owner:
      this tree. On failure, return to step 5. Then record the commit
      (`BASE=$(git rev-parse HEAD)`) and run the release on the branch
      (`scripts/release.py`), so the version, the changelog, the delivery and the ticket
-     snapshot are commits of the same pull request.
+     snapshot are commits of the same pull request. `scripts/release.py` runs the same
+     PR review check as `sk pr merge` before writing anything and refuses if the open PR
+     lacks passing reviews.
   7. The release commits are output of the script, not written code, so they get no
      cross review. Check them instead: `git diff --stat $BASE..HEAD` names only the files
      that the repo's release command writes (rivendell: VERSION, CHANGELOG.md, the
@@ -677,7 +679,11 @@ Claude's reading, not yet confirmed by the owner:
      to review their part. Two writers on one ticket need two distinct reviewers. Each reviewer's
      latest review for that ticket must pass after its last non-exempt commit. Then update the local main from origin. If main moved
      between the release and the merge and GitHub reports a conflict, stop and tell the
-     user: the ticket already has its version, so the release does not run a second time.
+     user. If an unmerged branch already has a version not in `origin/main` and a product
+     file changed after that tag, `scripts/release.py` can tag a newer version that
+     supersedes the unshipped one (marking the old delivery `not_shipped` and keeping the
+     old tag untouched). Once a version is in `origin/main`, only an acceptance return
+     (`status:in-progress`) allows a new version.
 - A small defect: fix it yourself and say what you fixed.
 - A larger defect: give the same executor one fix round with a new brief that
   lists the findings. If the second round fails too, stop and ask the user

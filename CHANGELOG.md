@@ -62,6 +62,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.32.1 — 審查全過才標版本，不再有空號 — 2027-01-01
+
+- RIV-092 RELEASE-AFTER-REVIEW: a version exists only after all the reviews pass (006acd5)
+
 ## 0.32.0 — 票的格式統一，開票前由程式檢查 — 2026-12-29
 
 - RIV-076 TICKET-FORM: one form for the tickets of all projects, checked before the issue exists (9aa1021)

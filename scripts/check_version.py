@@ -13,11 +13,30 @@ SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 PRODUCT = ("apps/", "bin/", "platform/", "scripts/", "agents/", "assistant/", "gateway/", "dockerfiles/")
 
 
+def is_product_file(path):
+    return path.startswith(PRODUCT) and not path.lower().endswith(".md")
+
+
+def has_product_changes(paths):
+    return any(is_product_file(path) for path in paths)
+
+
+def is_nul_command(args):
+    options = args[:args.index("--")] if "--" in args else args
+    return "-z" in options
+
+
 def git(*args):
-    result = subprocess.run(["git", *args], cwd=ROOT, text=True, capture_output=True)
+    result = subprocess.run(["git", *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"git {' '.join(args)} failed")
-    return result.stdout.strip()
+    return result.stdout if is_nul_command(args) else result.stdout.strip()
+
+
+def git_nul(run_git, *args):
+    cmd = args if is_nul_command(args) else (args[0], "-z", *args[1:])
+    output = run_git(*cmd)
+    return [entry for entry in output.split("\0") if entry]
 
 
 def check(since_tag=False):
@@ -37,9 +56,20 @@ def check(since_tag=False):
         found = False
         for block in blocks:
             try:
-                found |= json.loads(block).get("version") == version
+                record = json.loads(block)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(record, dict):
+                continue
+            if "not_shipped" in record and not isinstance(record["not_shipped"], bool):
+                errors.append("交付紀錄 not_shipped 格式錯誤 / deliveries.md not_shipped must be a boolean")
+            release_meta = record.get("release")
+            if isinstance(release_meta, dict) and "supersedes" in release_meta:
+                superseded = release_meta["supersedes"]
+                if not isinstance(superseded, str) or not SEMVER.fullmatch(superseded):
+                    errors.append("交付紀錄 supersedes 格式錯誤 / deliveries.md supersedes must use MAJOR.MINOR.PATCH")
+            if record.get("version") == version and not record.get("not_shipped"):
+                found = True
         if not found:
             errors.append(f"缺少交付記錄 / deliveries.md needs version {version}")
     if since_tag:
@@ -52,8 +82,8 @@ def check(since_tag=False):
             else:
                 raise
         if tag:
-            changed = git("diff", "--name-only", f"{tag}..HEAD").splitlines()
-            product_changed = any(path.startswith(PRODUCT) and not path.lower().endswith(".md") for path in changed)
+            changed = git_nul(git, "diff", "--no-renames", "--name-only", f"{tag}..HEAD")
+            product_changed = has_product_changes(changed)
             if product_changed and version == tag[1:]:
                 errors.append("產品程式碼變更但版本未更新 / Product code changed since the newest tag without a VERSION bump")
     return errors, warnings

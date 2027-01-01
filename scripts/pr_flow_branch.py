@@ -86,10 +86,24 @@ def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def reviews(flow, key, names, commits, comments, report, multi):
+def parse_timestamp(flow, value):
+    if not isinstance(value, str):
+        raise flow.tickets.TicketsUnreadable("時間資料格式錯誤 / Invalid timestamp response")
+    try:
+        return timestamp(value)
+    except ValueError as exc:
+        raise flow.tickets.TicketsUnreadable(f"時間資料格式錯誤 / Invalid timestamp: {value}") from exc
+
+
+def reviews(flow, key, names, commits, comments, report, multi, *, git_dir=None):
     latest = {}
     untagged = False
     for comment in comments:
+        if (not isinstance(comment, dict)
+                or "body" not in comment
+                or (comment["body"] is not None and not isinstance(comment["body"], str))
+                or not isinstance(comment.get("created_at"), str)):
+            raise flow.tickets.TicketsUnreadable("留言資料格式錯誤 / Invalid comment response")
         body = (comment["body"] or "").strip()
         match = re.match(r"Reviewer:\s*(\w+)", body, re.I)
         if not match:
@@ -103,23 +117,43 @@ def reviews(flow, key, names, commits, comments, report, multi):
         reviewer = match[1].lower()
         if reviewer not in flow.EXECUTORS or not names - {reviewer}:
             continue
-        when = timestamp(comment["created_at"])
+        when = parse_timestamp(flow, comment["created_at"])
         if reviewer not in latest or when >= latest[reviewer][0]:
             latest[reviewer] = when, body
     # A single writer cannot review itself. Two writers require two reviewers.
     if not latest and untagged:
         raise ValueError("無票號的審查不計 / Reviews without Ticket: do not count")
-    if len(latest) < min(2, len(names)):
-        raise ValueError("缺少交叉審查 / Missing independent cross review")
+    needed = min(2, len(names))
+    if len(latest) < needed:
+        candidates = sorted(name for name in flow.EXECUTORS if name not in latest and (names - {name}))
+        have = "、".join(sorted(latest)) if latest else "無"
+        need_names = "、".join(candidates)
+        raise ValueError(
+            f"缺少交叉審查：需要 {needed} 份、目前 {len(latest)} 份"
+            f"（已有：{have}；尚缺 {needed - len(latest)} 份，可由 {need_names} 審查） / "
+            f"Missing independent cross review: need {needed}, have {len(latest)} "
+            f"(need {needed - len(latest)} from {', '.join(candidates)})"
+        )
     report("交叉審查人數通過 / Independent reviewers confirmed")
-    for _, body in latest.values():
+    for reviewer, (_, body) in latest.items():
         if not flow.parse_form(body)[1]:
-            raise ValueError("審查要求修改 / Review requests changes")
+            raise ValueError(f"審查要求修改（{reviewer}） / Review requests changes ({reviewer})")
     report("列點全數通過 / All review items passed")
-    dates = [timestamp(c["committer"]["date"]) for c in commits
-             if multi or not release_only(c["message"], c["sha"])]
-    if dates and min(when for when, _ in latest.values()) <= max(dates):
-        raise ValueError("審查已過期 / Review predates or matches latest commit")
+    dates = []
+    for commit_item in commits:
+        if not multi and release_only(commit_item["message"], commit_item["sha"], git_dir=git_dir):
+            continue
+        committer = commit_item.get("committer")
+        date_value = committer.get("date") if isinstance(committer, dict) else None
+        dates.append(parse_timestamp(flow, date_value))
+    if dates:
+        newest = max(dates)
+        if min(when for when, _ in latest.values()) <= newest:
+            stale = sorted(reviewer for reviewer, (when, _) in latest.items() if when <= newest)
+            raise ValueError(
+                f"審查已過期（{'、'.join(stale)}） / "
+                f"Review predates or matches latest commit ({', '.join(stale)})"
+            )
     report("審查時間通過 / Reviews are current")
 
 
@@ -195,15 +229,17 @@ def post_target(flow, args, repo, body, legacy):
     return issue
 
 
-def release_only(message, sha):
+def release_only(message, sha, *, git_dir=None):
     if not RELEASE.match(message) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
         return False
     try:
         # Include both sides of renames and compare merges with every parent.
+        kwargs = {"cwd": git_dir} if git_dir is not None else {}
         result = subprocess.run(
             ["git", "diff-tree", "--root", "-m", "-r", "--no-renames", "--no-commit-id",
              "--name-only", "-z", sha, "--"],
             capture_output=True, check=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+            **kwargs,
         )
         paths = result.stdout.decode().split("\0")
         return paths[-1] == "" and set(paths[:-1]) <= RELEASE_FILES
@@ -211,19 +247,21 @@ def release_only(message, sha):
         return False
 
 
-def clean_merge(entry):
+def clean_merge(entry, *, git_dir=None):
     parents = entry.get("parents", [])
     if len(parents) != 2:
         return False
     try:
+        kwargs = {"cwd": git_dir} if git_dir is not None else {}
         result = subprocess.run(["git", "merge-tree", "--write-tree", *(p["sha"] for p in parents)],
-                                capture_output=True, text=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+                                capture_output=True, text=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+                                **kwargs)
         return result.returncode == 0 and result.stdout.strip() == entry["commit"]["tree"]["sha"]
     except (OSError, KeyError, UnicodeError):
         return False
 
 
-def group(flow, pr, body_names, entries):
+def group(flow, pr, body_names, entries, *, git_dir=None):
     groups = {key: (set(), []) for key in sorted(flow.declared_tickets(pr["body"]))}
     errors = []
     if not body_names:
@@ -232,9 +270,9 @@ def group(flow, pr, body_names, entries):
         commit = entry["commit"]
         message = commit["message"]
         if len(entry.get("parents", [])) >= 2:
-            if clean_merge(entry):
+            if clean_merge(entry, git_dir=git_dir):
                 continue
-        elif release_only(message, entry["sha"]):
+        elif release_only(message, entry["sha"], git_dir=git_dir):
             continue
         ref = entry["sha"][:7] + " " + message.partition("\n")[0]
         keys = [key for key in groups if mentions(message, key)]
@@ -261,27 +299,47 @@ def group(flow, pr, body_names, entries):
     return groups
 
 
+def require_reviews(flow, pr_number, ids, report=None, *, git_dir=None):
+    """Verify that a pull request has every review required to merge."""
+    scope = ", ".join(ids)
+    notify = report or (lambda _message: None)
+    try:
+        number = str(pr_number)
+        pr = flow.pull(number, ids, merging=True)
+        repo = flow.tickets.gh_json(["repo", "view", "--json", "defaultBranchRef"])
+        ref = repo.get("defaultBranchRef") if isinstance(repo, dict) else None
+        default = ref.get("name") if isinstance(ref, dict) else None
+        base = pr.get("baseRefName")
+        if not isinstance(default, str) or not default or base != default:
+            raise ValueError(
+                f"PR #{number} 的目標分支「{base or '未知'}」必須是儲存庫的預設分支「{default or '未知'}」"
+            )
+        notify("PR 與票號通過 / PR and ticket passed")
+        groups = flow.writers(number, pr, git_dir=git_dir)
+        multi = len(ids) > 1
+        if not multi:
+            groups = {ids[0]: groups}
+        notify("作者已確認 / Writers identified")
+        comments = list(flow.pages(f"{flow.tickets.ISSUES}/{number}/comments"))
+        failures = []
+        for key, (names, commits) in groups.items():
+            def progress(message):
+                notify(f"{key} {message}" if multi else message)
+            try:
+                reviews(flow, key, names, commits, comments, progress, multi, git_dir=git_dir)
+            except ValueError as exc:
+                if not multi:
+                    raise
+                failures.append(f"{key} {exc}")
+                progress(f"未通過 / Failed: {exc}")
+        if failures:
+            raise TicketFailure("\n".join(failures))
+        return pr["headRefOid"]
+    except ValueError as exc:
+        if not isinstance(exc, TicketFailure):
+            raise TicketFailure(f"{scope} {exc}") from None
+        raise
+
+
 def merge_checks(flow, args, ids, report):
-    number = str(args.pr)
-    pr = flow.pull(number, ids, merging=True)
-    report("PR 與票號通過 / PR and ticket passed")
-    groups = flow.writers(number, pr)
-    multi = len(ids) > 1
-    if not multi:
-        groups = {ids[0]: groups}
-    report("作者已確認 / Writers identified")
-    comments = list(flow.pages(f"{flow.tickets.ISSUES}/{number}/comments"))
-    failures = []
-    for key, (names, commits) in groups.items():
-        def progress(message):
-            report(f"{key} {message}" if multi else message)
-        try:
-            reviews(flow, key, names, commits, comments, progress, multi)
-        except ValueError as exc:
-            if not multi:
-                raise
-            failures.append(f"{key} {exc}")
-            progress(f"未通過 / Failed: {exc}")
-    if failures:
-        raise TicketFailure("\n".join(failures))
-    return pr["headRefOid"]
+    return require_reviews(flow, args.pr, ids, report)

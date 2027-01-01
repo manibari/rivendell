@@ -210,7 +210,13 @@ def pull(number, ticket, merging=False):
     repo = current_repo()
     for key in ticket if isinstance(ticket, list) else [ticket]:
         validate_ticket(key, repo)
-    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid"])
+    pr = tickets.gh_json(["pr", "view", str(number), "--json", "state,body,headRefOid,baseRefName"])
+    if (not isinstance(pr, dict)
+            or "body" not in pr
+            or (pr["body"] is not None and not isinstance(pr["body"], str))
+            or not isinstance(pr.get("headRefOid"), str)
+            or (merging and not isinstance(pr.get("state"), str))):
+        raise tickets.TicketsUnreadable("PR 資料格式錯誤 / Invalid PR response")
     body = pr["body"] or ""
     if multiple(body) or isinstance(ticket, list) and len(ticket) > 1:
         ids = declared_tickets(body)
@@ -232,7 +238,7 @@ def pull(number, ticket, merging=False):
 def body_writers(pr):
     names = set()
     section = False
-    for line in pr["body"].splitlines():
+    for line in (pr["body"] or "").splitlines():
         line = line.strip()
         if line.startswith("#"):
             section = line.lower() == "## who wrote it"
@@ -248,13 +254,20 @@ def commit_writers(message):
     return names
 
 
-def writers(number, pr):
+def writers(number, pr, *, git_dir=None):
     names = body_writers(pr)
     commits = list(pages(f"repos/{{owner}}/{{repo}}/pulls/{number}/commits"))
+    for entry in commits:
+        commit = entry.get("commit") if isinstance(entry, dict) else None
+        if (not isinstance(entry, dict)
+                or not isinstance(entry.get("sha"), str)
+                or not isinstance(commit, dict)
+                or not isinstance(commit.get("message"), str)):
+            raise tickets.TicketsUnreadable("PR 提交資料格式錯誤 / Invalid PR commits response")
     if not commits or commits[-1]["sha"] != pr["headRefOid"]:
         raise ValueError("提交不完整 / Missing or outdated PR commits")
-    if multiple(pr["body"]):
-        groups = branch_flow().group(sys.modules[__name__], pr, names, commits)
+    if multiple(pr["body"] or ""):
+        groups = branch_flow().group(sys.modules[__name__], pr, names, commits, git_dir=git_dir)
         return groups[pr["selected_ticket"]] if "selected_ticket" in pr else groups
     for entry in commits:
         names.update(commit_writers(entry["commit"]["message"]))
