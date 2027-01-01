@@ -63,6 +63,11 @@ Keep work in progress under `## Unreleased`.
 
 
 
+
+## 0.32.2 — 審查記住審的是哪一版，之後的改動要重審 — 2027-01-01
+
+- RIV-093 REVIEW-NAMES-COMMIT: a review counts only for the commit that it read (b440bcd)
+
 ## 0.32.1 — 審查全過才標版本，不再有空號 — 2027-01-01
 
 - RIV-092 RELEASE-AFTER-REVIEW: a version exists only after all the reviews pass (006acd5)
