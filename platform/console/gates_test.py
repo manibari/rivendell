@@ -78,6 +78,19 @@ class GateTest(unittest.TestCase):
         for g, expected in ((8, 6), (9, 9), (10, 10), (13, 12)):
             self.assertEqual(gate(Facts(stopped=(g,)))[0], expected)
 
+    def test_pause_precedes_owner_stops_and_inactivity(self):
+        for facts in (Facts(owner=True), Facts(stopped=(7, 7)), Facts(pr=1, updated=T-86400)):
+            paused = replace(facts, hold=True)
+            self.assertEqual(gate(paused), gate(facts))
+            self.assertEqual(state(paused, gate(paused)[0], T), "暫緩")
+            self.assertNotEqual(state(replace(paused, closed=T), 19, T), "暫緩")
+
+    def test_runner_hold_respects_active_and_closed(self):
+        for facts in (Facts(active=7), Facts(closed=T)):
+            self.assertEqual(describe({1: replace(facts, runner_hold=True)}, T),
+                             describe({1: facts}, T))
+        self.assertEqual(state(Facts(owner=True, runner_hold=True), 5, T), "卡住")
+
     def test_current(self):
         f = Facts(pr=1, history=[record(9, "fail"), record(9, model="b")])
         self.assertEqual(gate(f)[0], 6)

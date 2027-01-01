@@ -6,6 +6,8 @@ from unittest.mock import patch
 from test_fixtures import DEFAULT_COURT, NOW, OrgFixtureTestCase, make_issue
 from console.git_facts import history
 from console.sources import OK
+from console.closed import read_closed
+from scripts.ticket_runner_io import HOLD_LABEL
 
 GRAPH = """
 if sys.argv[1:3] == ["api", "graphql"]:
@@ -101,6 +103,34 @@ class CardFactsTest(OrgFixtureTestCase):
         self.assertEqual((card["gate"], card["state19"]), (10, "卡住"))
         self.assertIn("讀不到 GitHub 留言", card["why"])
         self.assertNotIn("沒有紀錄", card["why"])
+
+    def test_hold_and_resume_in_same_gate(self):
+        node = self.node(2)
+
+        def card(labels):
+            node["labels"]["nodes"] = [dict(name=name) for name in labels]
+            return self.build([[self.node(1), node]])["stock"]["items"][0]
+
+        before = card(["status:queued"])
+        self.assertEqual(before["state19"], "排隊")
+        stuck = card(["status:queued", HOLD_LABEL])
+        self.assertEqual((stuck["gate"], stuck["state19"]), (before["gate"], "卡住"))
+        self.assertEqual(stuck["why"], "自動派工中止，原因在票的留言")
+        for labels in (["先等"], ["先等", HOLD_LABEL]):
+            paused = card(["status:queued", *labels])
+            self.assertEqual((paused["gate"], paused["state19"]), (before["gate"], "暫緩"))
+            self.assertNotIn("等派工", paused["why"])
+        self.assertEqual(card(["status:queued"]), before)
+
+    def test_closed_with_hold_label(self):
+        node = make_issue(2, "RIV-102", "B", "Two", labels=["先等", HOLD_LABEL])
+        node.update(closedAt=NOW.isoformat(), createdAt=NOW.isoformat(), stateReason="COMPLETED",
+                    subIssues=dict(totalCount=0), comments=dict(nodes=[]))
+        with patch("console.closed.pages", return_value=[node]):
+            cards, status = read_closed("example/project", NOW.timestamp(), {})
+        self.assertTrue(status["ok"])
+        self.assertEqual((cards[0]["gate"], cards[0]["closed_at"]), (19, NOW.isoformat()))
+        self.assertNotIn("state19", cards[0])
 
     def test_failed_page(self):
         org = self.build([[self.node(1, "Gate: pass")], None])

@@ -2,11 +2,12 @@
 import json
 import re
 
-from .gates import ACTIVE, Facts, describe, label_gate, passed_three, stop_group, timestamp
+from .gates import ACTIVE, Facts, describe, label_gate, passed_three, runner_stopped, stop_group, timestamp
 from .git_facts import TICKET, WORK, iso
 from .records import row, settings
 from .sources import load_court as base_court, make_err, mask, optional_stat, parse_iso_timestamp
 from .stations import classify_runs, find_team_by_labels
+from scripts.ticket_runner_io import HOLD_LABEL
 
 PURPOSES = {"writer": 7, "write": 7, "dev": 7, "code": 7, "test": 8, "tests": 8,
             "review": 9, "reviewer": 9, "cross review": 9, "accept": 10,
@@ -149,7 +150,8 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
                   closed=parse_iso_timestamp(node.get("closedAt")) or 0,
                   updated=parse_iso_timestamp(node.get("updatedAt")) or 0,
                   recorded=tuple(court["records"]), label=label_gate(labels, court["stations"]),
-                  hold=court["hold_label"] in labels, owner="owner:decide" in labels)
+                  hold=court["hold_label"] in labels, runner_hold=HOLD_LABEL in labels,
+                  owner="owner:decide" in labels)
         f.work = max((timestamp(r) for r in history if r["gate"] == 7), default=0)
         matches = [pulls[k] for k in (f"#{number}", ticket) if k in pulls]
         pr = max(matches, key=lambda p: p.get("createdAt") or p["updatedAt"], default=None)
@@ -188,6 +190,8 @@ def build_facts(issues, snapshot, local, court, runs, runner, home, duplicates, 
     result = describe(facts, now)
     for number, card in result.items():
         card.update(links[number])
+        if card["state19"] == "暫緩" or runner_stopped(facts[number]):
+            card["waits_for_owner"] = False
         add_elapsed(card["history"], facts[number].created)
     return result
 

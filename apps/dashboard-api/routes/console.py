@@ -293,7 +293,7 @@ def _build_overview_item(entry: dict[str, Any], home: Path) -> dict[str, Any]:
     counts = _zero_counts()
     for card in org.get("cards", []):
         station = card.get("station")
-        if station in counts:
+        if station in counts and card.get("state19") != "暫緩":
             counts[station] += 1
     stock = org.get("stock") if isinstance(org.get("stock"), dict) else {}
     return {
